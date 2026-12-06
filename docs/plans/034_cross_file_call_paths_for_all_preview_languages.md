@@ -2,7 +2,7 @@
 title: "Qualify cross-file call paths for all seven preview languages"
 doc_type: "plan"
 lifecycle: "active"
-status: "planned"
+status: "in_progress"
 agent_action: "reference_for_context"
 updated: "2026-12-06"
 ---
@@ -28,7 +28,7 @@ Keep build-aware call resolution, dynamic dispatch, broader grammar coverage,
 and percentage or release claims outside this plan. A scoped opt-in run
 qualifies when the row states its option and assumptions.
 
-Open `docs/reports/034_cross_file_call_paths_for_all_preview_languages_progress.md`
+Open the [progress log](../reports/034_cross_file_call_paths_for_all_preview_languages_progress.md)
 at the first executed stage and record the measured revision there. The
 existing application work remains the source of priorities for widening the
 families beyond this milestone.
