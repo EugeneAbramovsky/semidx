@@ -16,6 +16,7 @@ then indexer improvements driven by that workflow.
 ## Entry Points
 
 - **Cross-file coverage.** [Plan 034](plans/034_cross_file_call_paths_for_all_preview_languages.md) qualifies one exact call path across files for each preview language and links the Swift and Clojure work.
+- **Clojure development tools.** [Plan 035](plans/035_clojure_development_tools_and_optional_packages.md) covers REPL reuse and launch, focused tests, and optional runtime and tool packages. [ADR 029](adr/029_clojure_tools_with_optional_local_packages.md) is proposed.
 - **Kotlin application work.** Start with [Plan 026's progress log](reports/026_kotlin_cross_file_symbols_within_explicit_jvm_roots_progress.md) for stage acceptance and [Follow-up 024](followups/024_kotlin_package_and_receiver_coverage.md) for remaining language gaps. [Idea 010](ideas/010_kotlin_compiler_evidence_on_application_tasks.md) proposes comparing local compiler evidence with native semidx on actual application tasks.
 - **Impact analysis.** [Plan 032](plans/032_bounded_call_paths_for_impact_analysis.md) covers established call paths. [Follow-up 029](followups/029_potential_impact_through_dynamic_dispatch.md) tracks possible runtime dispatch targets.
 - **Adoption and reliability.** [Plan 017](plans/017_adoption_baseline_and_priority_selection.md) owns the paired adoption baseline. [Follow-up 028](followups/028_java_new_package_refresh_allocation_failure.md) tracks the Java sync recovery crash.
