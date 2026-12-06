@@ -10,18 +10,20 @@ coding agents can ask better questions before reading piles of files.
 
 ## Language Coverage
 
-Preview coverage in the current source tree. Each language links to its
-detailed coverage and limitations.
+Preview coverage in the current source tree. The
+[call coverage score](docs/spec/capability_matrix.md#call-coverage-scores)
+summarizes five capabilities for navigating calls. Language links give the
+exact scope, limitations, and evidence.
 
-| Language | Examples |
-| --- | --- |
-| [Java](docs/spec/capability_matrix.md#java) | Classes, interfaces, type references, and selected method calls |
-| [Kotlin](docs/spec/capability_matrix.md#kotlin) | Top-level types and functions, direct methods, and selected member calls |
-| [Swift](docs/spec/capability_matrix.md#swift) | Types, protocols, and selected calls within private classes and structs |
-| [Python](docs/spec/capability_matrix.md#python) | Functions, classes, selected imported calls, and type evidence from `.pyi` stubs |
-| [Zig](docs/spec/capability_matrix.md#zig) | Functions, containers, and selected calls through local import aliases |
-| [Clojure](docs/spec/capability_matrix.md#clojure) | `ns`, `def`, `defn`, and selected calls and references within a file |
-| [Elixir](docs/spec/capability_matrix.md#elixir) | Modules, protocols, implementations, and ExUnit tests |
+| Language | Call coverage /10 | What works |
+| --- | --- | --- |
+| [Java](docs/spec/capability_matrix.md#java) | **8/10** | Selected static and typed-receiver calls within Java source-root visibility |
+| [Kotlin](docs/spec/capability_matrix.md#kotlin) | **4/10** default, **7/10** opt-in | Selected same-type calls and, with `--kotlin-closed-root`, selected zero-argument top-level and typed-parameter calls |
+| [Swift](docs/spec/capability_matrix.md#swift) | **6/10** | Selected calls across files and extensions of one type within a conventional SwiftPM target |
+| [Python](docs/spec/capability_matrix.md#python) | **7/10** | Local and imported function and class calls within indexed modules and packages |
+| [Zig](docs/spec/capability_matrix.md#zig) | **4/10** | Local bare calls and selected calls through relative `@import` aliases |
+| [Clojure](docs/spec/capability_matrix.md#clojure) | **3/10** default, **6/10** opt-in | Selected same-file calls and, with `--clojure-closed-root`, direct calls through explicit `:require` aliases |
+| [Elixir](docs/spec/capability_matrix.md#elixir) | **9/10** | Local, imported, delegated, and remote calls with arity-aware resolution in covered Mix scopes |
 
 ## What It Helps With
 

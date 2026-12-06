@@ -45,6 +45,48 @@ Each preview language has one replayed `semidx_call_path` with an exact
 It demonstrates one call family per language, not breadth; the sections below
 state each language's coverage.
 
+## Call Coverage Scores
+
+The score adds five criteria worth up to two points each. Score the current
+preview in the stated configuration. **0** means the criterion has no
+demonstrated coverage, **1** means a narrow scenario is established, and **2**
+means the cases described in the last column are established. The score is an
+ordinal summary of capabilities. The replay above and the evidence links below
+give the tested inputs and outcomes.
+
+| Criterion | 1 point | 2 points |
+| --- | --- | --- |
+| Definitions | Find a supported callable declaration | Find a callable and its language-specific owner or namespace |
+| Same-file calls | Resolve one narrow call family | Resolve two lookup families or kinds of callable target within a file |
+| Cross-file calls | Resolve a call with a known boundary between files | Resolve two cross-file lookup families, including one that handles ordinary calls with value arguments |
+| Target selection | Use a limited arity, typed-receiver, or member-context check | Use call applicability to select among same-name declarations, such as by arity and default parameters or by argument types |
+| Project context | Apply a source-root, package, application, or target visibility model | Apply declared build and dependency information to resolve calls across module boundaries |
+
+| Language and mode | Definitions | Same-file | Cross-file | Target selection | Project context | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Java](#java) | 2 | 2 | 2 | 1 | 1 | **8/10** |
+| [Kotlin](#kotlin), default | 2 | 1 | 0 | 1 | 0 | **4/10** |
+| Kotlin, `--kotlin-closed-root` | 2 | 2 | 1 | 1 | 1 | **7/10** |
+| [Swift](#swift) | 2 | 1 | 1 | 1 | 1 | **6/10** |
+| [Python](#python) | 2 | 2 | 2 | 0 | 1 | **7/10** |
+| [Zig](#zig) | 2 | 1 | 1 | 0 | 0 | **4/10** |
+| [Clojure](#clojure), default | 2 | 1 | 0 | 0 | 0 | **3/10** |
+| Clojure, `--clojure-closed-root` | 2 | 1 | 1 | 1 | 1 | **6/10** |
+| [Elixir](#elixir) | 2 | 2 | 2 | 2 | 1 | **9/10** |
+
+The second cross-file point comes from Java class-qualified and typed-receiver
+calls, Python directly imported and module-qualified calls, and Elixir
+closed imports and qualified remote calls. Kotlin's cross-file rules cover
+zero-argument calls. Swift's cross-file rule covers members of the enclosing
+type. Zig and Clojure each have one cross-file alias rule. Elixir earns the
+second target-selection point by matching a call's arity against declarations
+and their default-argument ranges. Python's type analysis contributes to
+`REFERENCES`, while its calls still leave method targets unresolved.
+
+Use the language sections and linked reports for compiler or runtime
+oracles, negative cases, and comparisons after edits. Update the score after
+the corresponding capability and its evidence are recorded.
+
 ## Source Ingestion
 
 Producer `source-ingestion`.
