@@ -311,7 +311,8 @@ documents that own history, rationale, and evidence.
   closed after independent verification of the Swift fixes and seven paths.
 - Active: [Plan 037](docs/plans/037_first_installable_mcp_preview.md) ships
   `v0.1.0-preview.5` through GitHub Releases, npm, Homebrew and the MCP
-  Registry. The Swift gate passed. [Stage 2 review](docs/reports/037_first_installable_mcp_preview_progress.md#independent-stage-2-review-2026-12-06)
+  Registry. The Swift gate passed. Candidate `0a1af6b` predates Follow-up 030.
+  [Stage 2 review](docs/reports/037_first_installable_mcp_preview_progress.md#independent-stage-2-review-2026-12-06)
   tracks verification on released macOS 15.0 before the tag.
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and

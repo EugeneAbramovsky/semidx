@@ -88,8 +88,8 @@ static.
 
 No supported evidence proves a skipped directory outside the compilation,
 because the root directory the operator names covers its descendants. A root
-stays closed by naming a directory without excluded directories in it; a root
-of `.` in a Git working copy stays open while `.git` exists.
+stays closed by naming a directory without excluded directories in it. A root
+of `.` with an excluded `.git` directory stays open, as described in ADR 023.
 
 Compiler check, `kotlinc-jvm 2.4.21` with `kotlinc <root> -d <jar>` on the
 reproduction above: an overload of `pick` under `build`, `.cache`, `.git`, or
@@ -107,3 +107,6 @@ Required tests, all passing with `zig build test test-mcp`:
 | Skipped directory outside every root | both tests above, and `Scope keeps a root open over each skipped directory inside it and names the byte-least one` | `build`, `outside/.cache`, `comp_b/build` and a root-prefix sibling change no call; the source state still changes |
 | Other roots independent | all three | root `b` keeps its fact while `a` is open, and opens alone for `b/src/target` |
 | Existing diagnostic and unit-budget cases | the vertical test, and `Kotlin closed-root closure responds to empty, broken, Java, scan-blocked, unavailable, and moved units` | a symbolic link and a spent unit budget still open their roots, and their explanation takes precedence over a named gap |
+
+The [independent review](../reports/038_kotlin_closed_root_skipped_directories_review.md)
+accepted the implementation at `538d16e`.

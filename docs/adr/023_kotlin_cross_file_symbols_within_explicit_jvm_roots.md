@@ -320,8 +320,9 @@ No supported evidence proves a skipped directory outside the compilation.
 The configured directory is the operator's assertion of the compilation's
 inputs, and that assertion covers its descendants. A root stays closed by
 naming a directory that contains no excluded directory, such as a source-set
-directory, instead of the project or repository root. A root of `.` in a Git
-working copy stays open while `.git` exists.
+directory, instead of the project or repository root. A root of `.` with an
+excluded `.git` directory stays open. In a linked Git working tree, `.git` is
+a regular file and does not trigger this directory rule.
 
 The change removes facts the compiler contradicts and adds no kind,
 dependency or identity rule; the constitutional answers above still hold.
