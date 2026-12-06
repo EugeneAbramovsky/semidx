@@ -1,10 +1,10 @@
 ---
 title: "Resolve Swift member calls within one SwiftPM target"
 doc_type: "adr"
-lifecycle: "active"
-status: "proposed"
+lifecycle: "accepted"
+status: "accepted"
 agent_action: "reference_for_context"
-updated: "2026-12-02"
+updated: "2026-12-06"
 ---
 
 # 022: Resolve Swift Member Calls Within One SwiftPM Target

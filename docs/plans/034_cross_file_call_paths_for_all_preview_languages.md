@@ -61,14 +61,12 @@ regression through its owning plan or follow-up.
 
 ## Stage 1: Deliver The Existing Swift Plan
 
-Review [ADR 022](../adr/022_swift_member_calls_within_swiftpm_targets.md).
-Once the operator accepts it, run Plan 025 through closure and reference its
-own progress log here. Select one same-target class or struct member call
-whose declaration is in another file. Reuse its provider edit or removal
-history. In the Plan 034 replay, observe the path before the edit, its
-withdrawal, and recovery after restoring the provider. Swift Stage 1 of
-Plan 025 remains gated by ADR 022. Stage 0 and the Clojure oracle can proceed
-while that decision is pending.
+With [ADR 022](../adr/022_swift_member_calls_within_swiftpm_targets.md)
+accepted, run Plan 025 through closure and reference its progress log here.
+Select one same-target class or struct member call whose declaration is in
+another file. Reuse its provider edit or removal history. In the Plan 034
+replay, observe the path before the edit, its withdrawal, and recovery after
+restoring the provider.
 
 ## Stage 2: Deliver The Clojure Alias Slice
 
