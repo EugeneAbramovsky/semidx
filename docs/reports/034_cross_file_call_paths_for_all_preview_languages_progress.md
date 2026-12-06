@@ -211,6 +211,7 @@ ADR 028's exploratory run, so the readiness gate has no hard fail.
 | C6 | A scan diagnostic about a path inside the root, or a directory containing it, withholds every alias fact until a complete scan; the change reaches every reader. | ADR 028's partial-scan rule. |
 | C7 | A reader depends on a provider that is not current, as on one a fact names. | So the provider's analysis later in the same batch reaches it. |
 | C8 | A Clojure move inside the root is a relocation even within one directory. | It changes the resource path the unit occupies. |
+| C9 | Another unit of the root that declares the same namespace makes the call unresolved, and such a unit is also filed under the canonical resource key of the namespace it declares. | Closure review finding R1 below. |
 
 ### Tests
 
@@ -243,7 +244,14 @@ source-state identity note, `MEMORY.md`, `GLOSSARY.md` ("closed source root"),
 and [Follow-up 008](../followups/008_clojure_lexical_scope_coverage.md) with its
 index row. ADR 028 needs no change: the implementation stays inside its rule.
 
-## Next
+## Closure Review Of The Clojure Slice, 2026-12-06
 
-Stage 3: replay all seven frozen paths with one final ReleaseSafe binary,
-including the Swift and Clojure withdrawal and recovery sequences, then close.
+Reviewed scope: `42016be` against ADR 028 and the oracle. Self-review by the
+executing agent; the plan's independent closure review is still to come.
+
+| # | Finding | Evidence | Disposition |
+| --- | --- | --- | --- |
+| R1 | Confirmed, P1: a second unit in the root declaring `(ns demo.provider)` at another path, loaded after the caller, redefines `demo.provider/value`; semidx still named `demo/provider.clj`. ADR 028 asks the rule to inspect the surface for namespace changes. | On Clojure 1.12.6, in an nREPL on the oracle classpath: after `(load "demo/impostor")`, `ns-resolve` of `p/value` gives `demo/impostor.clj` line 2 and `(run 1)` returns `impostor:1`. A plain `require` of such a file fails with `namespace 'demo.impostor' not found`, so only loading the operator excludes reaches it. | **Fixed** (decision C9): the lookup scans the root's units for another declaration of the namespace, and that unit's aspects are filed under the namespace's canonical resource key too. Tests: the table case "a namespace redeclared at another path" and the edit-history steps "a redeclaring unit added" and "removed". Before and after: without the canonical-key aspect, the edit history fails at "a redeclaring unit added"; with it, every test passes (394/395, the existing skip). |
+
+Accepted at this revision after 1 fix cycle, subject to the independent
+review.

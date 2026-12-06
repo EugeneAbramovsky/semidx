@@ -133,6 +133,9 @@ pub const ProviderState = union(enum) {
     not_current,
     other_namespace,
     unsupported_surface,
+    /// Another unit of the root declares the same namespace, which loading it
+    /// would redefine; carries that unit's path.
+    redeclared: []const u8,
     available: []const ProviderFunction,
 };
 
@@ -749,6 +752,10 @@ fn decideAlias(
         .unsupported_surface => return .{ .unresolved = try builder.print(
             "the resource `{s}` has a file surface outside the admitted shape",
             .{provider.resource},
+        ) },
+        .redeclared => |path| return .{ .unresolved = try builder.print(
+            "`{s}` also declares namespace `{s}`, and loading it would redefine its vars",
+            .{ path, namespace },
         ) },
         .available => |functions| {
             var found: ?ProviderFunction = null;

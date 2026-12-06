@@ -10816,6 +10816,7 @@ test "Clojure alias calls resolve through a closed source root under ADR 028" {
         .{ .label = "a variadic provider", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn value [& xs] xs)\n" }, clj_caller }, .reason = "has no single fixed arity" },
         .{ .label = "a wrong arity", .files = &.{ clj_provider, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [x]\n  (p/value x 2))\n" } }, .reason = "takes 1 arguments and the call passes 2" },
         .{ .label = "a provider with a .cljc twin", .files = &.{ clj_provider, .{ "demo/provider.cljc", clj_provider[1] }, clj_caller }, .reason = "a `.cljc` resource of the same name" },
+        .{ .label = "a namespace redeclared at another path", .files = &.{ clj_provider, .{ "demo/impostor.clj", "(ns demo.provider)\n(defn value [x] (str \"impostor:\" x))\n" }, clj_caller }, .reason = "`demo/impostor.clj` also declares namespace `demo.provider`" },
         .{ .label = "an alias bound twice", .files = &.{ clj_provider, clj_other, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]\n            [demo.other :as p]))\n(defn run [x]\n  (p/value x))\n" } }, .reason = "binds the alias more than once" },
         .{ .label = "a caller surface with another form", .files = &.{ clj_provider, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(def limit 1)\n(defn run [x]\n  (p/value x))\n" } }, .reason = "file surface is not the admitted shape" },
         .{ .label = "a caller with a :refer clause", .files = &.{ clj_provider, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p :refer [value]]))\n(defn run [x]\n  (p/value x))\n" } }, .reason = "file surface is not the admitted shape" },
@@ -10911,6 +10912,11 @@ test "Clojure alias calls after provider and alias edits equal a fresh index, an
     try expectClojureRunCall(&tree, "a .cljc twin added", null, "a `.cljc` resource of the same name");
     try tree.remove("demo/provider.cljc");
     try expectClojureRunCall(&tree, "the .cljc twin removed", .{ "demo/provider.clj", "value" }, "");
+
+    try tree.write("demo/impostor.clj", "(ns demo.provider)\n(defn value [x] (str \"impostor:\" x))\n");
+    try expectClojureRunCall(&tree, "a redeclaring unit added", null, "also declares namespace `demo.provider`");
+    try tree.remove("demo/impostor.clj");
+    try expectClojureRunCall(&tree, "the redeclaring unit removed", .{ "demo/provider.clj", "value" }, "");
 
     try tree.write(clj_provider[0], "(ns demo.provider)\n(defn value [x] (str x)\n");
     try expectClojureRunCall(&tree, "provider parse broken", null, "is not current");

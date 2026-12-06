@@ -141,7 +141,7 @@ pub const Resources = struct {
         for (namespaces) |namespace| {
             const resource = (try self.resourcePath(allocator, namespace)) orelse continue;
             try self.hints.note(unit, try resourceKey(allocator, resource));
-            try providers.append(allocator, try lookUp(graph, namespace, resource, allocator));
+            try providers.append(allocator, try self.lookUp(graph, unit, namespace, resource, allocator));
         }
         return .{ .enabled = true, .blocked = self.scan_blocked, .providers = providers.items };
     }
@@ -175,6 +175,7 @@ pub const Resources = struct {
         const resource = (try occupiedResource(arena, record.path)) orelse return;
         var descriptor: std.ArrayList(u8) = .empty;
         try descriptor.print(arena, "{s}\x00{t}", .{ record.path, record.analysis() });
+        var declared: ?[]const u8 = null;
         if (record.analysis() == .current) {
             var definitions: std.ArrayList(model.EntityId) = .empty;
             try graph.definitionsInUnit(unit, &definitions, arena);
@@ -182,6 +183,7 @@ pub const Resources = struct {
                 const entity = graph.entity(id) orelse continue;
                 if (entity.identity.language != .clojure or !isClojureFact(graph, id)) continue;
                 const labels = entity.extension;
+                if (eql(u8, entity.identity.role, "namespace")) declared = entity.identity.name;
                 try descriptor.print(arena, "\x00{s}:{s}:{s}:{s}:{s}:{d}", .{
                     entity.identity.role,
                     entity.identity.name orelse "",
@@ -193,6 +195,13 @@ pub const Resources = struct {
             }
         }
         try reader_hints.addAspect(gpa, out, try resourceKey(arena, resource), descriptor.items);
+        // A unit declaring a namespace away from that namespace's resource can
+        // redefine its vars, so readers of that resource are told too.
+        if (declared) |namespace| {
+            if (try self.resourcePath(arena, namespace)) |canonical| {
+                if (!eql(u8, canonical, resource)) try reader_hints.addAspect(gpa, out, try resourceKey(arena, canonical), descriptor.items);
+            }
+        }
     }
 
     /// The hint keys a unit's aspects are filed under at its current path,
@@ -210,10 +219,44 @@ pub const Resources = struct {
             try out.append(gpa, key);
         }
     }
+
+    /// The namespace a unit's current `ns` fact declares, if any.
+    fn declaredNamespace(graph: *Graph, unit: model.SourceUnitId, allocator: Allocator) Allocator.Error!?[]const u8 {
+        var definitions: std.ArrayList(model.EntityId) = .empty;
+        defer definitions.deinit(allocator);
+        try graph.definitionsInUnit(unit, &definitions, allocator);
+        for (definitions.items) |id| {
+            const entity = graph.entity(id) orelse continue;
+            if (entity.identity.language != .clojure or !eql(u8, entity.identity.role, "namespace")) continue;
+            if (!isClojureFact(graph, id)) continue;
+            return entity.identity.name;
+        }
+        return null;
+    }
+
+    /// What the resource of `namespace` at `resource` currently holds, for
+    /// the reader `reader`.
+    fn lookUp(self: *const Resources, graph: *Graph, reader: model.SourceUnitId, namespace: []const u8, resource: []const u8, allocator: Allocator) Allocator.Error!clojure.Provider {
+        var provider = try lookUpResource(graph, namespace, resource, allocator);
+        if (provider.state != .available) return provider;
+        // Any other unit of the root declaring the namespace could redefine its
+        // vars when loaded, so the declaration is no longer the only one.
+        var known: std.ArrayList(core.graph.SourceUnitRecord) = .empty;
+        try graph.knownUnits(&known, allocator);
+        for (known.items) |record| {
+            if (record.language != .clojure or record.id == provider.unit.? or record.id == reader) continue;
+            if (!self.contains(record.path)) continue;
+            const declared = (try declaredNamespace(graph, record.id, allocator)) orelse continue;
+            if (!eql(u8, declared, namespace)) continue;
+            provider.state = .{ .redeclared = record.path };
+            return provider;
+        }
+        return provider;
+    }
 };
 
 /// What the resource of `namespace` at `resource` currently holds.
-fn lookUp(graph: *Graph, namespace: []const u8, resource: []const u8, allocator: Allocator) Allocator.Error!clojure.Provider {
+fn lookUpResource(graph: *Graph, namespace: []const u8, resource: []const u8, allocator: Allocator) Allocator.Error!clojure.Provider {
     var provider: clojure.Provider = .{ .namespace = namespace, .resource = resource, .state = .missing };
     const twin = try std.fmt.allocPrint(allocator, "{s}c", .{resource});
     if (graph.unitByPath(twin)) |id| {

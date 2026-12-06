@@ -47,6 +47,7 @@ java -cp "$CP:fixtures/clojure-cross-file" clojure.main -e \
 | As committed | `demo/provider.clj 2 nil ([x])`, then `provider:1` |
 | `demo/provider.clj` with `defn-` | `Syntax error (IllegalStateException) compiling p/value at (demo/caller.clj:4:3). var: #'demo.provider/value is not public` |
 | `demo/caller.clj` requiring `[demo.other :as p]` | `demo/other.clj 2`, then `other:1` |
+| An added `demo/impostor.clj` declaring `(ns demo.provider)` with its own `value`, loaded after the caller (REPL on the same runtime) | `p/value` then resolves to `demo/impostor.clj` line 2 and returns `impostor:1`, so semidx leaves the call unresolved while such a unit exists |
 
 `zig build test` needs none of this: its Clojure tests use the same shapes
 with the parser alone.
