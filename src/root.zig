@@ -315,18 +315,24 @@ pub const Index = struct {
         defer upkeep.deinit();
 
         const kt_count = self.analyzer.kotlin_scope.rootCount();
-        const prev_kt_scan_blocked = if (kt_count > 0)
-            try gpa.dupe(bool, self.analyzer.kotlin_scope.scan_blocked)
-        else
-            &.{};
-        defer if (kt_count > 0) gpa.free(prev_kt_scan_blocked);
+        // A Kotlin closed root is closed only over every file its compilation
+        // reads (ADR 023), so a scan diagnostic or a directory the exclusion
+        // policy skipped inside it keeps it open; its readers owe a pass when
+        // either comes, goes, or names another directory.
         if (kt_count > 0) {
-            self.analyzer.kotlin_scope.resetScanBlockers();
+            const kotlin_scope = &self.analyzer.kotlin_scope;
+            const prev_kt_scan_blocked = try gpa.dupe(bool, kotlin_scope.scan_blocked);
+            defer gpa.free(prev_kt_scan_blocked);
+            const kt_gap_changed = try gpa.alloc(bool, kt_count);
+            defer gpa.free(kt_gap_changed);
+            @memset(kt_gap_changed, false);
+            kotlin_scope.resetScanBlockers();
             for (found.diagnostics) |diagnostic| {
-                self.analyzer.kotlin_scope.noteScanDiagnostic(diagnostic.path, diagnostic.message);
+                kotlin_scope.noteScanDiagnostic(diagnostic.path, diagnostic.message);
             }
-            for (prev_kt_scan_blocked, self.analyzer.kotlin_scope.scan_blocked, 0..) |was, now, sid| {
-                if (was != now) {
+            try kotlin_scope.noteOmittedDirectories(found.omitted_directories, kt_gap_changed);
+            for (prev_kt_scan_blocked, kotlin_scope.scan_blocked, kt_gap_changed, 0..) |was, now, gap_changed, sid| {
+                if (was != now or gap_changed) {
                     upkeep.step += 1;
                     try upkeep.noteChangedKotlinScope(@intCast(sid));
                 }

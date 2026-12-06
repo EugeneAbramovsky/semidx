@@ -144,7 +144,8 @@ documents that own history, rationale, and evidence.
   [matrix](docs/spec/capability_matrix.md#kotlin)). The opt-in
   `--kotlin-closed-root` adds [ADR 023](docs/adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md)'s
   cross-file signature `REFERENCES`, zero-argument top-level `CALLS`, and
-  zero-argument calls on simply typed parameters (Plan 026, completed).
+  zero-argument calls on simply typed parameters (Plan 026, completed); a
+  directory the scan skips inside a root keeps it open ([030](docs/followups/030_kotlin_closed_root_skipped_directories.md)).
 - Swift covers top-level types, protocols, functions, file-scope extensions
   (merged by header), typealiases, and a `Package.swift` package binding, plus
   direct methods. A call is a fact inside a closed `private`/`fileprivate` type
@@ -308,8 +309,6 @@ documents that own history, rationale, and evidence.
   and keep dogfood-only coverage such as [006](docs/followups/006_zig_cross_unit_and_member_calls.md) behind application needs.
 - [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
   closed after independent verification of the Swift fixes and seven paths.
-  [Follow-up 030](docs/followups/030_kotlin_closed_root_skipped_directories.md)
-  tracks Kotlin's omitted-directory gap.
 - Active: [Plan 037](docs/plans/037_first_installable_mcp_preview.md) ships
   `v0.1.0-preview.5` through GitHub Releases, npm, Homebrew and the MCP
   Registry. The Swift gate passed. [Stage 2 review](docs/reports/037_first_installable_mcp_preview_progress.md#independent-stage-2-review-2026-12-06)

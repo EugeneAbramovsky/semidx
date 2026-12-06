@@ -3331,6 +3331,122 @@ test "the java class-shape and modifier labels reach a tool result" {
     try testing.expectEqual(@as(usize, 4), checked);
 }
 
+/// Sends one `tools/call` to `server` and returns its `result`.
+fn callServerTool(server: *Server, arena: Allocator, name: []const u8, arguments: []const u8) !std.json.ObjectMap {
+    const line = try std.fmt.allocPrint(arena, "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{" ++
+        "{s},\"name\":\"{s}\",\"arguments\":{s}}}}}", .{ modern_meta, name, arguments });
+    var out: Writer.Allocating = .init(arena);
+    try server.handleLine(line, &out.writer);
+    const response = try std.json.parseFromSliceLeaky(std.json.Value, arena, out.written(), .{});
+    const result = response.object.get("result").?.object;
+    try testing.expect(!result.get("isError").?.bool);
+    return result;
+}
+
+/// The resolution of the one call `caller` in `path` makes, as
+/// `semidx_references` renders it in full.
+fn kotlinCallerResolution(server: *Server, arena: Allocator, path: []const u8) !std.json.ObjectMap {
+    const arguments = try std.fmt.allocPrint(arena, "{{\"name\":\"caller\",\"path\":\"{s}\",\"direction\":\"outgoing\",\"detail\":\"full\"}}", .{path});
+    const result = try callServerTool(server, arena, "semidx_references", arguments);
+    // The other outgoing relationship is the reference to the return type.
+    var call: ?std.json.ObjectMap = null;
+    for (result.get("structuredContent").?.object.get("relationships").?.array.items) |item| {
+        if (!std.mem.eql(u8, item.object.get("kind").?.string, "calls")) continue;
+        try testing.expect(call == null);
+        call = item.object;
+    }
+    return call.?.get("resolution").?.object;
+}
+
+/// Syncs the long-lived `server`, then requires a server started fresh on
+/// the same tree to project the same graph and closed-root state and to
+/// render each root's `caller` call identically. A `null` reason expects
+/// that call to be a fact; text expects it unresolved with that text in its
+/// explanation.
+fn expectKotlinGapSync(
+    server: *Server,
+    arena: Allocator,
+    root: []const u8,
+    step: []const u8,
+    reasons: [2]?[]const u8,
+) !void {
+    errdefer std.debug.print("step: {s}\n", .{step});
+    const synced = (try callServerTool(server, arena, "semidx_sync", "{}")).get("structuredContent").?.object;
+    try testing.expectEqualStrings("in_sync", synced.get("working_copy").?.object.get("status").?.string);
+
+    var log: Writer.Allocating = .init(arena);
+    var fresh = try Server.init(std.heap.c_allocator, test_io, .{ .root = root, .kotlin_closed_roots = kotlin_gap_roots }, &log.writer, null);
+    defer fresh.deinit();
+    try testing.expectEqualStrings(try projectServer(arena, &fresh), try projectServer(arena, server));
+
+    for (kotlin_gap_roots, reasons) |rel, reason| {
+        const path = try std.fmt.allocPrint(arena, "{s}/demo/Caller.kt", .{rel});
+        const observed = try kotlinCallerResolution(server, arena, path);
+        const expected = try kotlinCallerResolution(&fresh, arena, path);
+        try testing.expectEqualStrings(
+            try std.json.Stringify.valueAlloc(arena, std.json.Value{ .object = expected }, .{}),
+            try std.json.Stringify.valueAlloc(arena, std.json.Value{ .object = observed }, .{}),
+        );
+        if (reason) |text| {
+            try testing.expectEqualStrings("unresolved", observed.get("category").?.string);
+            const explanation = observed.get("explanation").?.string;
+            if (std.mem.indexOf(u8, explanation, text) == null) {
+                std.debug.print("explanation: {s}\n", .{explanation});
+                return error.WrongReason;
+            }
+        } else {
+            try testing.expectEqualStrings("fact", observed.get("category").?.string);
+        }
+    }
+}
+
+const kotlin_gap_roots: []const []const u8 = &.{ "comp_a/src", "comp_b/src" };
+
+test "a long-lived server keeps a Kotlin closed root open over a skipped directory inside it, as a fresh server does at each sync" {
+    // Follow-up 030: a directory the scan skips inside the root may hold
+    // compilation inputs, here an overload `kotlinc-jvm 2.4.21` reports as
+    // ambiguous, so the root's call stays unresolved and names it.
+    var arena_state = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    for (kotlin_gap_roots) |rel| {
+        try tmp.dir.createDirPath(test_io, try std.fmt.allocPrint(arena, "{s}/demo", .{rel}));
+        try tmp.dir.writeFile(test_io, .{ .sub_path = try std.fmt.allocPrint(arena, "{s}/demo/Caller.kt", .{rel}), .data = "package demo\n\nfun caller(): Int = pick()\n" });
+        try tmp.dir.writeFile(test_io, .{ .sub_path = try std.fmt.allocPrint(arena, "{s}/demo/Provider.kt", .{rel}), .data = "package demo\n\nfun pick(): Int = 41\n" });
+    }
+    const overload = "package demo\n\nfun pick(): Int = 107\n";
+    const root = try tmp.dir.realPathFileAlloc(test_io, ".", arena);
+    var log: Writer.Allocating = .init(arena);
+    var server = try Server.init(testing.allocator, test_io, .{ .root = root, .kotlin_closed_roots = kotlin_gap_roots }, &log.writer, null);
+    defer server.deinit();
+
+    try expectKotlinGapSync(&server, arena, root, "initial", .{ null, null });
+
+    try tmp.dir.createDirPath(test_io, "comp_a/src/build");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "comp_a/src/build/Overload.kt", .data = overload });
+    try expectKotlinGapSync(&server, arena, root, "overload under build", .{ "the scan did not ingest `comp_a/src/build` inside the explicit Kotlin closed root", null });
+    try tmp.dir.deleteTree(test_io, "comp_a/src/build");
+    try expectKotlinGapSync(&server, arena, root, "build removed", .{ null, null });
+
+    try tmp.dir.createDirPath(test_io, "comp_a/src/.cache");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "comp_a/src/.cache/Overload.kt", .data = overload });
+    try expectKotlinGapSync(&server, arena, root, "overload under .cache", .{ "the scan did not ingest `comp_a/src/.cache` inside the explicit Kotlin closed root", null });
+    try tmp.dir.deleteTree(test_io, "comp_a/src/.cache");
+    try expectKotlinGapSync(&server, arena, root, ".cache removed", .{ null, null });
+
+    // Outside every root, a skipped directory changes the source state but
+    // neither root's calls.
+    try tmp.dir.createDirPath(test_io, "build");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "build/Overload.kt", .data = overload });
+    try tmp.dir.createDirPath(test_io, "comp_b/build");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "comp_b/build/Overload.kt", .data = overload });
+    const before = server.source_state_id;
+    try expectKotlinGapSync(&server, arena, root, "skipped directories outside every root", .{ null, null });
+    try testing.expect(!std.mem.eql(u8, &before, &server.source_state_id));
+}
+
 test "Server validates kotlin_closed_roots, preserves source_state_id, tracks availability, and keeps options across rebuild" {
     var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();

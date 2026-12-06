@@ -9253,20 +9253,25 @@ const kotlin_parity_roots: []const []const u8 = &.{ "a/src", "b/src" };
 /// requires both to publish the same Kotlin references and calls. Returns
 /// the reference lines.
 fn expectKotlinParity(tree: *Tree) !std.ArrayList([]u8) {
-    return expectKotlinParityOf(tree, .references);
+    return expectKotlinParityOf(tree, .references, .{});
 }
 
 /// As `expectKotlinParity`, returning the call lines.
 fn expectKotlinCallParity(tree: *Tree) !std.ArrayList([]u8) {
-    return expectKotlinParityOf(tree, .calls);
+    return expectKotlinParityOf(tree, .calls, .{});
 }
 
-fn expectKotlinParityOf(tree: *Tree, returned: model.RelationshipKind) !std.ArrayList([]u8) {
+/// Both indexes take a scan with `scan_options`.
+fn expectKotlinParityOf(tree: *Tree, returned: model.RelationshipKind, scan_options: semidx.source.scan.Options) !std.ArrayList([]u8) {
     const gpa = testing.allocator;
-    _ = try tree.rescan();
+    {
+        var rescanned = try semidx.source.discovery.scanDir(gpa, testing.io, tree.tmp.dir, "tree", scan_options);
+        defer rescanned.deinit();
+        _ = try tree.index.applyScan(rescanned);
+    }
     var fresh = try semidx.Index.initWithOptions(gpa, "tree", .{ .kotlin_closed_roots = kotlin_parity_roots });
     defer fresh.deinit();
-    var found = try semidx.source.discovery.scanDir(gpa, testing.io, tree.tmp.dir, "tree", .{});
+    var found = try semidx.source.discovery.scanDir(gpa, testing.io, tree.tmp.dir, "tree", scan_options);
     defer found.deinit();
     _ = try fresh.applyScan(found);
 
@@ -9817,6 +9822,124 @@ test "Kotlin top-level calls match a fresh index across provider, competitor, cl
         defer freeLines(gpa, &lines);
         try testing.expect(hasLine(lines.items, &.{ "outside/Plain.kt:.plain -> ?peer [unresolved", "no established member receiver" }));
     }
+}
+
+/// One step of the skipped-directory sequence: rescans with `scan_options`,
+/// requires a fresh index to publish the same Kotlin claims, then requires
+/// each root's `caller` to call its own `pick` as a fact (`null`) or to stay
+/// unresolved with an explanation containing the given text.
+fn expectKotlinGapStep(
+    tree: *Tree,
+    step: []const u8,
+    scan_options: semidx.source.scan.Options,
+    a_reason: ?[]const u8,
+    b_reason: ?[]const u8,
+) !void {
+    errdefer std.debug.print("step: {s}\n", .{step});
+    var lines = try expectKotlinParityOf(tree, .calls, scan_options);
+    defer freeLines(testing.allocator, &lines);
+    errdefer for (lines.items) |line| std.debug.print("  {s}\n", .{line});
+    const roots = [_][2]?[]const u8{ .{ "a", a_reason }, .{ "b", b_reason } };
+    for (roots) |root| {
+        var caller_buf: [64]u8 = undefined;
+        const caller = try std.fmt.bufPrint(&caller_buf, "{s}/src/demo/Caller.kt:.caller -> ", .{root[0].?});
+        if (root[1]) |reason| {
+            try testing.expect(hasLine(lines.items, &.{ caller, "?pick [unresolved: ", reason }));
+        } else {
+            var fact_buf: [96]u8 = undefined;
+            const fact = try std.fmt.bufPrint(&fact_buf, "{s}{s}/src/demo/Provider.kt:function:pick [fact", .{ caller, root[0].? });
+            try testing.expect(hasLine(lines.items, &.{fact}));
+        }
+    }
+}
+
+test "a directory the scan skips inside a Kotlin closed root keeps that root open and is named, as a fresh index does" {
+    // Follow-up 030. `kotlinc-jvm 2.4.21` given the root directory compiles
+    // an overload of `pick` under `build`, `.cache` or `.git` with the
+    // others and reports overload ambiguity in `caller`.
+    const gpa = testing.allocator;
+    var tree = try Tree.initWithOptions(gpa, .{ .kotlin_closed_roots = kotlin_parity_roots });
+    defer tree.deinit();
+    const overload = "package demo\n\nfun pick(): Int = 107\n";
+    for ([_][]const u8{ "a", "b" }) |root| {
+        var buf: [64]u8 = undefined;
+        try tree.write(try std.fmt.bufPrint(&buf, "{s}/src/demo/Caller.kt", .{root}), "package demo\n\nfun caller(): Int = pick()\n");
+        try tree.write(try std.fmt.bufPrint(&buf, "{s}/src/demo/Provider.kt", .{root}), "package demo\n\nfun pick(): Int = 41\n");
+    }
+    const build_gap = "the scan did not ingest `a/src/build` inside the explicit Kotlin closed root";
+    const cache_gap = "the scan did not ingest `a/src/.cache` inside the explicit Kotlin closed root";
+    const incomplete = "the scan of the explicit Kotlin closed root is incomplete";
+    try expectKotlinGapStep(&tree, "initial", .{}, null, null);
+
+    // A skipped directory is a gap whether or not it holds anything yet.
+    try tree.tmp.dir.createDirPath(testing.io, "a/src/build");
+    try expectKotlinGapStep(&tree, "an empty skipped directory created in root a", .{}, build_gap, null);
+    try tree.write("a/src/build/Overload.kt", overload);
+    try expectKotlinGapStep(&tree, "an overload written into it", .{}, build_gap, null);
+    try tree.tmp.dir.deleteTree(testing.io, "a/src/build");
+    try expectKotlinGapStep(&tree, "the directory removed", .{}, null, null);
+
+    // A hidden directory the policy skips is a gap like any other, and the
+    // byte-least gap is the one named.
+    try tree.write("a/src/.cache/Overload.kt", overload);
+    try expectKotlinGapStep(&tree, "a skipped hidden directory", .{}, cache_gap, null);
+    try tree.write("a/src/deep/build/Overload.kt", overload);
+    try expectKotlinGapStep(&tree, "a second, nested gap", .{}, cache_gap, null);
+    try tree.tmp.dir.deleteTree(testing.io, "a/src/.cache");
+    try expectKotlinGapStep(&tree, "the named gap removed while another stays", .{}, "the scan did not ingest `a/src/deep/build`", null);
+    try tree.tmp.dir.deleteTree(testing.io, "a/src/deep");
+    try expectKotlinGapStep(&tree, "the last gap removed", .{}, null, null);
+
+    // A hidden directory the scan enters is ingested, so its overload is a
+    // known competitor rather than a gap.
+    try tree.write("a/src/.generated/Overload.kt", overload);
+    try expectKotlinGapStep(&tree, "an ingested hidden directory", .{}, "[unresolved: ", null);
+    {
+        var lines = try expectKotlinParityOf(&tree, .calls, .{});
+        defer freeLines(gpa, &lines);
+        try testing.expect(!hasLine(lines.items, &.{"did not ingest"}));
+    }
+    try tree.tmp.dir.deleteTree(testing.io, "a/src/.generated");
+    try expectKotlinGapStep(&tree, "the ingested hidden directory removed", .{}, null, null);
+
+    // Skipped directories outside every root change nothing, a sibling of
+    // root b's `src` included.
+    try tree.write("build/Overload.kt", overload);
+    try tree.write("outside/.cache/Overload.kt", overload);
+    try tree.write("b/build/Overload.kt", overload);
+    try expectKotlinGapStep(&tree, "skipped directories outside every root", .{}, null, null);
+
+    // A gap in root b opens it alone.
+    try tree.write("b/src/target/Overload.kt", overload);
+    try expectKotlinGapStep(&tree, "a gap in root b", .{}, null, "the scan did not ingest `b/src/target`");
+    try tree.tmp.dir.deleteTree(testing.io, "b/src/target");
+
+    // The existing scan diagnostics still open their roots, before any gap.
+    try tree.tmp.dir.createDirPath(testing.io, "a/src/build");
+    tree.tmp.dir.symLink(testing.io, ".", "a/src/loop", .{ .is_directory = true }) catch |err| switch (err) {
+        error.AccessDenied, error.Unexpected => return error.SkipZigTest,
+        else => return err,
+    };
+    try expectKotlinGapStep(&tree, "a symbolic link beside a gap", .{}, incomplete, null);
+    try tree.tmp.dir.deleteFile(testing.io, "a/src/loop");
+    try expectKotlinGapStep(&tree, "the symbolic link removed", .{}, build_gap, null);
+    // A spent unit budget opens every root. The four Kotlin units are the
+    // only units; which one the walk drops follows directory order, so every
+    // caller left must be open.
+    {
+        var lines = try expectKotlinParityOf(&tree, .calls, .{ .budgets = .{ .max_units = 3 } });
+        defer freeLines(gpa, &lines);
+        var callers: usize = 0;
+        for (lines.items) |line| {
+            if (std.mem.indexOf(u8, line, "/src/demo/Caller.kt:.caller -> ") == null) continue;
+            callers += 1;
+            try testing.expect(std.mem.indexOf(u8, line, incomplete) != null);
+        }
+        try testing.expect(callers > 0);
+    }
+    try expectKotlinGapStep(&tree, "the budget restored", .{}, build_gap, null);
+    try tree.tmp.dir.deleteTree(testing.io, "a/src/build");
+    try expectKotlinGapStep(&tree, "back to the start", .{}, null, null);
 }
 
 test "a Kotlin provider edit in one closed root reanalyzes no top-level caller of the other" {

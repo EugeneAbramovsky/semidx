@@ -4,7 +4,7 @@ doc_type: "adr"
 lifecycle: "active"
 status: "accepted"
 agent_action: "reference_for_context"
-updated: "2026-12-04"
+updated: "2026-12-06"
 ---
 
 # 023: Resolve Kotlin Cross-File Symbols Within Explicit JVM Roots
@@ -51,8 +51,11 @@ configured symlink paths. Compare membership by path segment. Files outside
 the configured roots retain ADR 017 behavior. Startup and sync recovery use
 the same validated options. A configured directory must exist and be
 readable at startup. If it is missing, unsafe or unreadable on a later scan,
-its scope loses closure until a complete scan succeeds. Changing configuration
-takes a new index instance.
+its scope loses closure until a complete scan succeeds. A directory the scan's
+exclusion policy skips inside a configured root, hidden or not, keeps that root
+open while it exists
+([amendment](#skipped-directories-amendment-2026-12-06)). Changing
+configuration takes a new index instance.
 `source_state_id` continues to identify the discovery input and scan policy.
 Its equality across two instances does not establish equal compilation options.
 
@@ -72,7 +75,8 @@ A pending, stale, unreadable, unclassified, or incompletely inventoried unit
 can conceal a competitor. When it cannot be ruled out of the lookup, leave
 the result unresolved. Start by treating an unknown unit or a scan diagnostic
 that can hide input under the scope as a scope-wide blocker, including
-repository-wide discovery limits when their effect cannot be localized.
+repository-wide discovery limits when their effect cannot be localized, and
+treat a directory the scan skipped inside the root the same way.
 A clean package-only or comment-only
 file can explicitly establish an empty surface. Unknown declarations with
 recoverable names can block just those names. Java input inside a configured
@@ -283,3 +287,47 @@ which these rules never select, so it stays unresolved. The written alias keeps
 its explicit binding. The Plan 026 fixture keeps compiled controls for the
 hidden function, type, same-file function and superclass, and for both aliases
 in `labeled_queries.json`.
+
+### Skipped directories amendment, 2026-12-06
+
+[Follow-up 030](../followups/030_kotlin_closed_root_skipped_directories.md)
+found a root that stayed closed over a directory the scan's exclusion policy
+skips by name, such as `build`, `target`, `.cache` or `.git`. That policy
+belongs to the scanner, not to the compilation: given the root directory,
+the compiler reads its descendants whatever their names. Probes with
+`kotlinc-jvm 2.4.21` used `fun caller(): Int = pick()` and
+`fun pick(): Int = 41` in package `demo`, compiled as `kotlinc <root> -d
+<jar>`, then added `fun pick(): Int = 107` in the same package:
+
+| Added declaration | Scan | Compiler | semidx after this amendment |
+| --- | --- | --- | --- |
+| none | — | compiles | `CALLS` fact to `pick` |
+| under `<root>/build` | skipped | conflicting overloads; overload resolution ambiguity in `caller` | root open, the call unresolved and naming `<root>/build` |
+| under `<root>/.cache` or `<root>/.git` | skipped | the same | root open, naming that directory |
+| under `<root>/.generated` | ingested | the same | a competing declaration in the root, the call unresolved |
+| under `build` beside the root | skipped, outside every root | compiles | `CALLS` fact |
+
+A directory the exclusion policy skipped inside a configured root opens that
+root, as a scan diagnostic there does, and no other root. It counts whether
+or not it holds a file, because the scan did not look. The explanation of
+each lookup the open root leaves unresolved names the byte-least such
+directory, so a long-lived index and a fresh one give the same text. A scan
+diagnostic or a spent unit budget in the root takes precedence in the
+explanation. Readers of the root are reanalyzed when such a directory
+appears or disappears, or when the one named changes.
+
+No supported evidence proves a skipped directory outside the compilation.
+The configured directory is the operator's assertion of the compilation's
+inputs, and that assertion covers its descendants. A root stays closed by
+naming a directory that contains no excluded directory, such as a source-set
+directory, instead of the project or repository root. A root of `.` in a Git
+working copy stays open while `.git` exists.
+
+The change removes facts the compiler contradicts and adds no kind,
+dependency or identity rule; the constitutional answers above still hold.
+Verification: the Zig tests `Scope keeps a root open over each skipped
+directory inside it and names the byte-least one`, `a directory the scan
+skips inside a Kotlin closed root keeps that root open and is named, as a
+fresh index does`, and the MCP test `a long-lived server keeps a Kotlin
+closed root open over a skipped directory inside it, as a fresh server does
+at each sync`.

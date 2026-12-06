@@ -1,9 +1,9 @@
 ---
 title: "Kotlin closed roots and directories the scan skips"
 doc_type: "follow_up"
-lifecycle: "active"
-status: "open"
-agent_action: "use_as_input_for_future_plan_only"
+lifecycle: "completed"
+status: "fixed"
+agent_action: "historical_reference_only"
 updated: "2026-12-06"
 ---
 
@@ -69,3 +69,41 @@ compilation excludes it.
   long-lived index, compared with a fresh index at each step.
 - Controls: a skipped directory outside every root, a hidden directory inside
   the root, and the existing diagnostic and unit-budget cases.
+
+## Resolution
+
+Fixed on 2026-12-06 under the
+[ADR 023 skipped directories amendment](../adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md#skipped-directories-amendment-2026-12-06).
+A directory the scan's exclusion policy skipped inside a Kotlin closed root,
+hidden or not, now keeps that root open in the same pass that reads scan
+diagnostics (`Index.applyScan`). `kotlin_scope.Scope.noteOmittedDirectories`
+records, per root, the byte-least such directory, and the new
+`omitted_directory` closure blocker leaves every lookup of that root
+unresolved with the explanation "the scan did not ingest `<dir>` inside the
+explicit Kotlin closed root, and the compilation may include what it holds".
+Other roots keep resolving. When a directory comes, goes, or the named one
+changes, the root's readers are reanalyzed. The Kotlin frontend now copies
+resolver explanations into the batch, since this one is formatted rather than
+static.
+
+No supported evidence proves a skipped directory outside the compilation,
+because the root directory the operator names covers its descendants. A root
+stays closed by naming a directory without excluded directories in it; a root
+of `.` in a Git working copy stays open while `.git` exists.
+
+Compiler check, `kotlinc-jvm 2.4.21` with `kotlinc <root> -d <jar>` on the
+reproduction above: an overload of `pick` under `build`, `.cache`, `.git`, or
+the ingested hidden directory `.generated` inside the root reports overload
+resolution ambiguity in `caller`; the same overload under `build` beside the
+root compiles.
+
+Required tests, all passing with `zig build test test-mcp`:
+
+| Requirement | Test | Outcome |
+| --- | --- | --- |
+| Skipped directory created and removed in one long-lived index, fresh index at each step | `a directory the scan skips inside a Kotlin closed root keeps that root open and is named, as a fresh index does` (`tests/vertical_slice_test.zig`) | fact, then unresolved naming `a/src/build` for an empty and then a populated `build`, then fact after removal; Kotlin claims equal a fresh index in all 18 comparisons |
+| The same through long-lived MCP | `a long-lived server keeps a Kotlin closed root open over a skipped directory inside it, as a fresh server does at each sync` (`src/mcp/root.zig`) | `semidx_sync` then `semidx_references`: fact → unresolved naming `comp_a/src/build` → fact, then the same for `comp_a/src/.cache`; projection, closure verdicts and both roots' rendered resolutions equal a fresh server at each sync |
+| Hidden directory inside the root | both tests above | a skipped `.cache` opens the root and is named; a hidden directory the scan enters is ingested and its overload competes instead |
+| Skipped directory outside every root | both tests above, and `Scope keeps a root open over each skipped directory inside it and names the byte-least one` | `build`, `outside/.cache`, `comp_b/build` and a root-prefix sibling change no call; the source state still changes |
+| Other roots independent | all three | root `b` keeps its fact while `a` is open, and opens alone for `b/src/target` |
+| Existing diagnostic and unit-budget cases | the vertical test, and `Kotlin closed-root closure responds to empty, broken, Java, scan-blocked, unavailable, and moved units` | a symbolic link and a spent unit budget still open their roots, and their explanation takes precedence over a named gap |

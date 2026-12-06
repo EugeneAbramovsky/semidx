@@ -368,6 +368,10 @@ pub const ClosureBlocker = enum {
     unconfigured,
     root_unavailable,
     scan_incomplete,
+    /// The exclusion policy kept the scan out of a directory inside the root
+    /// (`Scope.omittedGap` names it), and the compilation may include what it
+    /// holds.
+    omitted_directory,
     java_input,
     pending_or_stale_unit,
     unclosed_unit,
@@ -383,6 +387,9 @@ pub const Scope = struct {
     roots: Roots = .empty,
     root_unavailable: []bool = &.{},
     scan_blocked: []bool = &.{},
+    /// Per root, the byte-least directory the last scan's exclusion policy
+    /// skipped inside it, owned; `null` when the scan skipped none there.
+    omitted_gaps: []?[]u8 = &.{},
     unit_scopes: std.AutoHashMapUnmanaged(model.SourceUnitId, TrackedUnit) = .empty,
     scope_units: []std.ArrayList(model.SourceUnitId) = &.{},
     inventories: std.AutoHashMapUnmanaged(model.SourceUnitId, UnitInventory) = .empty,
@@ -413,6 +420,10 @@ pub const Scope = struct {
         errdefer gpa.free(scan_blocked);
         @memset(scan_blocked, false);
 
+        const omitted_gaps = try gpa.alloc(?[]u8, n);
+        errdefer gpa.free(omitted_gaps);
+        @memset(omitted_gaps, null);
+
         const scope_units = try gpa.alloc(std.ArrayList(model.SourceUnitId), n);
         errdefer gpa.free(scope_units);
         @memset(scope_units, .empty);
@@ -426,6 +437,7 @@ pub const Scope = struct {
             .roots = roots,
             .root_unavailable = root_unavailable,
             .scan_blocked = scan_blocked,
+            .omitted_gaps = omitted_gaps,
             .scope_units = scope_units,
             .scope_readers = scope_readers,
         };
@@ -434,6 +446,8 @@ pub const Scope = struct {
     pub fn deinit(self: *Scope) void {
         if (self.root_unavailable.len > 0) self.gpa.free(self.root_unavailable);
         if (self.scan_blocked.len > 0) self.gpa.free(self.scan_blocked);
+        for (self.omitted_gaps) |gap| if (gap) |owned| self.gpa.free(owned);
+        if (self.omitted_gaps.len > 0) self.gpa.free(self.omitted_gaps);
         for (self.scope_units) |*list| list.deinit(self.gpa);
         if (self.scope_units.len > 0) self.gpa.free(self.scope_units);
         for (self.scope_readers) |*list| list.deinit(self.gpa);
@@ -501,6 +515,43 @@ pub const Scope = struct {
                 self.scan_blocked[idx] = true;
             }
         }
+    }
+
+    /// Takes the directories a new scan's exclusion policy kept the walk out
+    /// of (`SourceScan.omitted_directories`). A root with one inside it is
+    /// open, and names the byte-least such directory: the root's directory
+    /// argument to the compiler includes its descendants whatever their names,
+    /// hidden ones too, so the scan cannot say what the compilation holds
+    /// there. Sets `changed[i]` for every root whose named gap came, went or
+    /// changed; other roots are untouched.
+    pub fn noteOmittedDirectories(
+        self: *Scope,
+        omitted: []const []const u8,
+        changed: []bool,
+    ) Allocator.Error!void {
+        std.debug.assert(changed.len == self.roots.items.len);
+        for (self.roots.items, self.omitted_gaps, changed) |root_rel, *gap, *root_changed| {
+            var next: ?[]const u8 = null;
+            for (omitted) |path| {
+                if (!pathAffectsRoot(path, root_rel)) continue;
+                if (next == null or std.mem.lessThan(u8, path, next.?)) next = path;
+            }
+            const same = if (gap.*) |current|
+                next != null and std.mem.eql(u8, current, next.?)
+            else
+                next == null;
+            if (same) continue;
+            const owned: ?[]u8 = if (next) |path| try self.gpa.dupe(u8, path) else null;
+            if (gap.*) |current| self.gpa.free(current);
+            gap.* = owned;
+            root_changed.* = true;
+        }
+    }
+
+    /// The skipped directory that keeps root `scope_id` open, if any.
+    pub fn omittedGap(self: *const Scope, scope_id: ScopeId) ?[]const u8 {
+        if (scope_id >= self.omitted_gaps.len) return null;
+        return self.omitted_gaps[scope_id];
     }
 
     pub fn trackUnit(
@@ -619,6 +670,7 @@ pub const Scope = struct {
         if (scope_id >= self.roots.items.len) return .unconfigured;
         if (self.root_unavailable[scope_id]) return .root_unavailable;
         if (self.scan_blocked[scope_id]) return .scan_incomplete;
+        if (self.omitted_gaps[scope_id] != null) return .omitted_directory;
 
         for (self.scope_units[scope_id].items) |uid| {
             const rec = graph.unit(uid) orelse continue;
@@ -662,6 +714,7 @@ pub const Scope = struct {
         if (scope_id >= self.roots.items.len) return .unconfigured;
         if (self.root_unavailable[scope_id]) return .root_unavailable;
         if (self.scan_blocked[scope_id]) return .scan_incomplete;
+        if (self.omitted_gaps[scope_id] != null) return .omitted_directory;
 
         // The verdict must not depend on membership order, which removals
         // permute, so the blocker listed first in `ClosureBlocker` wins.
@@ -1183,6 +1236,64 @@ test "Scope tracks membership, closure blockers, and reader hints per root" {
 
     try scope.noteMemberReader(0, "demo", "Token", "value", a_kt);
     try testing.expectEqual(@as(usize, 1), (try scope.readersOfMember(0, "demo", "Token", "value", testing.allocator)).len);
+}
+
+test "Scope keeps a root open over each skipped directory inside it and names the byte-least one" {
+    var scope = try Scope.initWithRoots(testing.allocator, &.{ "mod_a", "mod_b" }, &.{ "build", ".cache" });
+    defer scope.deinit();
+    var graph = try Graph.init(testing.allocator, "repo");
+    defer graph.deinit();
+    var changed = [_]bool{ false, false };
+
+    // Skipped directories outside every root, and one whose name only
+    // shares a root's prefix, change nothing.
+    try scope.noteOmittedDirectories(&.{ "build", "mod_ab/build", "other/.cache" }, &changed);
+    try testing.expectEqualSlices(bool, &.{ false, false }, &changed);
+    try testing.expectEqual(ClosureBlocker.closed, scope.closureStatus(&graph, 0));
+
+    // One inside `mod_a` opens it alone and is named.
+    try scope.noteOmittedDirectories(&.{"mod_a/deep/build"}, &changed);
+    try testing.expectEqualSlices(bool, &.{ true, false }, &changed);
+    try testing.expectEqual(ClosureBlocker.omitted_directory, scope.closureStatus(&graph, 0));
+    try testing.expectEqual(ClosureBlocker.closed, scope.closureStatus(&graph, 1));
+    try testing.expectEqualStrings("mod_a/deep/build", scope.omittedGap(0).?);
+    try testing.expectEqual(@as(?[]const u8, null), scope.omittedGap(1));
+
+    // A hidden one added there is byte-less than the first, so it is named
+    // instead, whatever order the list gives.
+    changed = .{ false, false };
+    try scope.noteOmittedDirectories(&.{ "mod_a/deep/build", "mod_a/.cache" }, &changed);
+    try testing.expectEqualSlices(bool, &.{ true, false }, &changed);
+    try testing.expectEqualStrings("mod_a/.cache", scope.omittedGap(0).?);
+
+    // The same gap again is no change.
+    changed = .{ false, false };
+    try scope.noteOmittedDirectories(&.{ "mod_a/.cache", "mod_a/deep/build" }, &changed);
+    try testing.expectEqualSlices(bool, &.{ false, false }, &changed);
+
+    // A scan diagnostic is reported before the gap; the gap outlives its reset.
+    scope.noteScanDiagnostic("mod_a/sub/sym", "symbolic links are not followed");
+    try testing.expectEqual(ClosureBlocker.scan_incomplete, scope.closureStatus(&graph, 0));
+    scope.resetScanBlockers();
+    try testing.expectEqual(ClosureBlocker.omitted_directory, scope.closureStatus(&graph, 0));
+
+    // Removed, the root closes again.
+    try scope.noteOmittedDirectories(&.{}, &changed);
+    try testing.expectEqualSlices(bool, &.{ true, false }, &changed);
+    try testing.expectEqual(ClosureBlocker.closed, scope.closureStatus(&graph, 0));
+    try testing.expectEqual(@as(?[]const u8, null), scope.omittedGap(0));
+}
+
+test "Scope keeps the whole-root scope open over any skipped directory" {
+    var scope = try Scope.initWithRoots(testing.allocator, &.{"."}, &.{".git"});
+    defer scope.deinit();
+    var graph = try Graph.init(testing.allocator, "repo");
+    defer graph.deinit();
+    var changed = [_]bool{false};
+    try scope.noteOmittedDirectories(&.{".git"}, &changed);
+    try testing.expect(changed[0]);
+    try testing.expectEqual(ClosureBlocker.omitted_directory, scope.closureStatus(&graph, 0));
+    try testing.expectEqualStrings(".git", scope.omittedGap(0).?);
 }
 
 test "Scope reports a unit's graph freshness before its inventory" {
