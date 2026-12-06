@@ -14,9 +14,6 @@ documents that own history, rationale, and evidence.
 - The constitution is **RATIFIED - 2026-09-13** and frozen by §18. Do not edit,
   clarify, relax, strengthen, or reinterpret it in place. A contradiction means
   fork, not local exception.
-- The constitution owns exactly five terms: entity, node, relationship,
-  assertion, and fact. Detailed mechanisms, schemas, fixture shapes, delivery
-  plans, and verification procedures live in companion documents.
 - [ARCHITECTURE_RATIONALE.md](ARCHITECTURE_RATIONALE.md) owns explanatory design
   reasoning, [CONFORMANCE.md](CONFORMANCE.md) owns constitutional scenario
   families, [SPEC.md](SPEC.md) owns changing requirements and semantic contract
@@ -216,11 +213,8 @@ documents that own history, rationale, and evidence.
   aliases.
 - Product `0.1.0-preview.4` is tagged and pushed at `e095d95`, without a GitHub
   release; history belongs to the [release notes](docs/releases/v0.1.0-preview.4.md).
-- `build.zig.zon` says `0.1.0-preview.5`, which is not tagged or published.
-  `scripts/package-release.sh` builds its macOS 15+ arm64 archive, npm tarball,
-  Homebrew formula and registry `server.json` into the ignored `dist/`; the
-  candidate from `0a1af6b` passed install qualification
-  ([Plan 037 Stage 2](docs/reports/037_first_installable_mcp_preview_progress.md#stage-2--qualify-the-installed-preview-2026-12-06)).
+- `scripts/package-release.sh` creates the unpublished `0.1.0-preview.5`
+  candidate's macOS arm64 archive and package metadata in the ignored `dist/`.
 
 ## What Does Not Exist
 
@@ -271,11 +265,7 @@ documents that own history, rationale, and evidence.
   [docs/agent-policy/documentation.md](docs/agent-policy/documentation.md):
   source-of-truth edits, ADRs, staged plans, release handoffs, and plan closure
   must check the relevant owners and either align them or record residual risk.
-- The root README is the public project presentation and routing entry point.
-  Proof workflows, release gates, stage evidence, and plan-specific checklists
-  stay in their owning references, plans, reports, releases, or policies.
-  `scripts/check-readme-stewardship.sh` guards the obvious drift markers in
-  pre-commit and pre-push.
+- README presentation and routing follow the [stewardship policy](docs/agent-policy/documentation.md#readme-stewardship).
 - `MEMORY.md` is intentionally bounded. Compress stale detail into links to
   ADRs, reports, plans, follow-ups, specs, or implementation files instead of
   appending history.
@@ -316,14 +306,14 @@ documents that own history, rationale, and evidence.
   Prioritize indexer improvements by gaps that repeatedly block real work in
   that workflow. Follow [the adoption strategy](docs/design/002_product_adoption_strategy.md)
   and keep dogfood-only coverage such as [006](docs/followups/006_zig_cross_unit_and_member_calls.md) behind application needs.
-- Active: [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
-  qualifies one cross-file `semidx_call_path` per preview language; seven paths
-  replayed, review fixes 1 and 2 (plugins, `unsafeFlags`) await an independent
-  recheck in the [progress log](docs/reports/034_cross_file_call_paths_for_all_preview_languages_progress.md#review-fix-cycle-2-2026-12-06).
+- [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
+  closed after independent verification of the Swift fixes and seven paths.
+  [Follow-up 030](docs/followups/030_kotlin_closed_root_skipped_directories.md)
+  tracks Kotlin's omitted-directory gap.
 - Active: [Plan 037](docs/plans/037_first_installable_mcp_preview.md) ships
   `v0.1.0-preview.5` through GitHub Releases, npm, Homebrew and the MCP
-  Registry. The candidate is qualified; the tag waits for the Plan 034 Swift
-  recheck, and publication (Stage 3) for an explicit operator request.
+  Registry. The Swift gate passed. [Stage 2 review](docs/reports/037_first_installable_mcp_preview_progress.md#independent-stage-2-review-2026-12-06)
+  tracks verification on released macOS 15.0 before the tag.
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.

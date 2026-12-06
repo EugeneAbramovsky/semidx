@@ -1,9 +1,9 @@
 ---
 title: "Cross-file call paths for all seven preview languages progress"
 doc_type: "progress_log"
-lifecycle: "active"
-status: "in_progress"
-agent_action: "reference_for_context"
+lifecycle: "completed"
+status: "completed"
+agent_action: "historical_reference_only"
 updated: "2026-12-06"
 ---
 
@@ -593,6 +593,54 @@ and its independent recheck.
 
 The plan and this log stay `in_progress` until an independent reviewer
 rechecks these fixes and accepts closure.
+
+## Independent Recheck Of Fix Cycle 2 And Closure, 2026-12-06
+
+Reviewed `33d3f69`. Independently ran Apple Swift 6.4.2 against a local package
+with both an attachable plugin and a plain member in `More.swift`. Replayed it
+with the ReleaseSafe fix binary and the exact `0.1.0-preview.5` archive binary
+from `0a1af6b`. The archive binary SHA-256 is
+`e8ddd7ab9ab31a25f4bfed9af7061a0a274c4a1db418b853db7a2e7ab14a7d20`.
+
+| Finding | Decision | Root cause | Before and after | Neighboring counterexample | Positive control |
+| --- | --- | --- | --- | --- | --- |
+| SwiftPM plugin-generated overload | fixed | 2. `plugins` now excludes the manifest from target-scope resolution. | 2. The earlier oracle prints `107` and the previous binary points to `More.swift`. The fixed binary gives `unresolved` before and after reattachment. | 2. `unsafeFlags` can also add an unindexed source and now opens the scope. The compiler selects `Core.Box.pick()` and the linker reports the missing symbol. | 2. A declared but detached plugin prints `41` and restores the correct `More.swift` fact. A fresh process matches on every step. |
+
+The visible-source control, excluded `build` overload, literal package
+dependency path, and dependency argument with a closure also reproduced
+their expected outcomes. The archive binary returned the seven frozen paths
+as current facts. The Swift and Clojure provider withdrawal and recovery
+sequences agreed with a fresh process.
+
+| Language | Hops | Reproduced call site |
+| --- | --- | --- |
+| Java | 3 | `SingleRouterChain.java:289` on Dubbo `df9c5e1` |
+| Kotlin | 1 | `Callers.kt:51` |
+| Python | 1 | `consumer.py:3` |
+| Elixir | 1 | `lib/service.ex:8` |
+| Zig | 1 | `session.zig:44` |
+| Swift | 1 | `Sources/Core/Box.swift:6` |
+| Clojure | 1 | `demo/caller.clj:4` |
+
+`./scripts/check-zig-version.sh` reported Zig 0.17.1. `zig fmt --check
+build.zig src tests` passed. The fresh-cache `zig build test-core test test-mcp
+preview-gate -Dtree-sitter-prefix=/opt/homebrew/opt/tree-sitter -j5 --summary all`
+passed 42 of 42 steps with 534 tests passing and two expected skips.
+
+| Criterion | Score | Evidence |
+| --- | --- | --- |
+| Semantic correctness | 2 | SwiftPM plugin and compiler flag probes both withhold the exact target. |
+| Supported coverage | 2 | All seven frozen paths and the detached plugin control reproduce. |
+| Incremental equivalence | 2 | Plugin attach, detach and reattach, and both provider withdrawal and restoration histories, match fresh indexing. |
+| Failure handling | 2 | Scan gaps withhold facts, and the deep Clojure input starts and exits normally in both modes. |
+
+**Decision: closure accepted.** Accepted runtime revision `33d3f69`, with
+the packaged replay from `0a1af6b` and two completed fix cycles. The Kotlin
+scan completeness gap remains open in [Follow-up 030](../followups/030_kotlin_closed_root_skipped_directories.md).
+Keep the affected Kotlin root open when it overlaps an omitted directory and
+surface the path in the reason. A narrower explicitly configured source root
+can still qualify on a complete scan. The independent Clojure MCP capability
+discovery gap remains recorded above.
 
 ## Review Fix Cycle 2, 2026-12-06
 

@@ -226,3 +226,60 @@ removed afterwards.
 
 `dist/0.1.0-preview.5/server.json` validates against the registry schema
 `2025-12-11` with no errors. Submission belongs to Stage 3.
+
+## Independent Stage 2 Review, 2026-12-06
+
+Reviewed `7150428` and the candidate built from `0a1af6b`. The Swift gate is
+accepted. The exact packaged `0.1.0-preview.5` binary reproduced the plugin
+attach, detach and reattach sequence, the `unsafeFlags` case, and all seven
+call paths on the review host. The source contains the reviewed Swift fix
+`33d3f69`. See the
+[Plan 034 closure evidence](034_cross_file_call_paths_for_all_preview_languages_progress.md#independent-recheck-of-fix-cycle-2-and-closure-2026-12-06).
+
+### Findings
+
+1. **P2, release qualification gap.** The plan requires a clean run on the
+   oldest advertised macOS version. The tested guest was seed `24A5289g`,
+   whereas the release notes advertise macOS 15.0 or later. `LC_BUILD_VERSION`
+   confirms the binary targets `minos 15.0` and `otool -L` shows only
+   `/usr/lib/libSystem.B.dylib`. This leaves runtime execution on the public
+   15.0 build `24A335` unverified. Before tagging with that minimum, use the
+   same candidate bytes on released macOS 15.0 arm64 and repeat the three
+   installation and stdio checks. Record the exact build, or set the advertised
+   minimum from a verified released environment and align all channel metadata.
+   The draft release notes now identify the seed and the pending public OS run.
+2. **P3, future packaging check.** The `ts_minos` guard at
+   [package-release.sh](../../scripts/package-release.sh#L117) can accept missing
+   output. Running the existing line-count and comparison expressions with an
+   empty value returned `1` and `no`, the values that pass both checks. The
+   current build record contains an observed runtime minimum of 15.0. Require
+   valid minimum-version metadata before comparing versions in a future build.
+
+The review checked both tarball digests, checked the native binary inside
+each package against the recorded SHA-256, and confirmed the local Homebrew
+formula differs only in the archive URL. The archive's version, Mach-O
+minimum, linked library and code signature were checked on the host. An
+offline install of the npm tarball into a new prefix also returned the
+expected version and native binary digest. The guest and Claude Code
+transcript are prior execution evidence. This review did not repeat those
+runs. The link between the public Homebrew install and Claude Code remains
+a Stage 3 public smoke check.
+
+The archive quarantine observation establishes `spctl` rejection and SSH
+execution on the seed. Keep Homebrew and npm as the documented quick start.
+Test a browser download from a normal user session before describing that
+route as verified, and tell users to verify archive integrity before any
+manual override. The `MEMORY.md` line-count finding was resolved as part of
+recording the review and Plan 034 closure.
+
+| Criterion | Score | Evidence |
+| --- | --- | --- |
+| Semantic correctness | 2 | The exact candidate passes the Swift and seven-language probes with the expected resolution. |
+| Supported coverage | 1 | Archive, npm and Homebrew were exercised on the seed. The advertised public minimum OS remains to be verified. |
+| Incremental equivalence | 2 | The packaged binary matches fresh results after Swift manifest changes and Swift and Clojure provider withdrawal and recovery. |
+| Failure handling | 1 | Prior unsupported-platform checks passed. The empty archive deployment-target guard accepts missing evidence. |
+
+**Decision: Stage 2 acceptance blocked on the minimum advertised macOS
+version.** The Swift prerequisite is satisfied. Resume with the public
+minimum OS proof and align the release notes. Stage 3 publication requires
+the operator's explicit instruction.
