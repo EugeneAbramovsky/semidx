@@ -2,9 +2,8 @@
 
 For the current queues, run `./scripts/docs-active.sh` from the repository root.
 The command lists unfinished plans, proposed ADRs, open follow-ups, and ideas.
-The delivery order is Plan 032, the first end-to-end application workflow,
-then indexer improvements driven by that workflow.
-[Current priorities](../MEMORY.md#near-term-priorities)
+See [current priorities](../MEMORY.md#near-term-priorities) and the
+[proposed order after Plan 037](#after-plan-037).
 
 | Looking for | Open |
 | --- | --- |
@@ -12,6 +11,29 @@ then indexer improvements driven by that workflow.
 | A confirmed gap or deferred fix | [Follow-up register](followups/README.md) |
 | A hypothesis to evaluate | [Research ideas](ideas/) |
 | A decision to review | [ADR register](adr/README.md) |
+
+## After Plan 037
+
+Proposed order after the public installation and README quick start are verified.
+
+1. **Prove one workflow in real use.** Use the installed preview to explain the
+   impact of a change in an application repository. Start
+   [Plan 017 Stage 0](plans/017_adoption_baseline_and_priority_selection.md#stage-0-establish-an-executable-experiment)
+   and prepare the paired Petclinic and Dubbo tasks. Compare answer correctness,
+   manual file reads, time, and token use on the same tasks with and without semidx.
+2. **Improve discovery and verification in parallel.** Expose the configured
+   Kotlin and Clojure roots, their effective state, and blockers in full MCP
+   health. Run the test baseline and GitHub Actions work from Plan 033 Stages 0
+   and 1. [MCP discovery requirement](../SPEC.md#mcp-capability-discovery) ·
+   [Plan 033](plans/033_test_suite_reliability.md#stage-0-establish-the-execution-baseline)
+3. **Choose one expansion from the evidence.** Add Linux installation if
+   platform availability blocks early users. Extend the language rule that
+   repeatedly interrupts useful call paths if coverage is the main constraint.
+   If Clojure work is the priority, begin with existing nREPL attachment, file
+   loading, and a focused test. That work can start after ADR 029 is accepted.
+   Plan 035 packaging uses the shared installer in Plan 036 Stage 2.
+   [Plan 035](plans/035_clojure_development_tools_and_optional_packages.md) ·
+   [Plan 036](plans/036_on_demand_language_analyzer_packages.md)
 
 ## Entry Points
 
