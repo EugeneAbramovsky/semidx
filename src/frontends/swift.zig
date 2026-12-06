@@ -886,14 +886,19 @@ fn readManifest(analysis: *Analysis, root: ts.Node) !?Manifest {
     };
 }
 
+/// Names that let a manifest change which Swift sources a target compiles:
+/// `path`, `sources`, `exclude`, and `resources` move or remove files;
+/// `plugins` attaches a build tool plugin, which can add generated sources
+/// (Probe B); `unsafeFlags` can hand the compiler more source files (Probe U).
+const layout_names = [_][]const u8{ "path", "sources", "exclude", "resources", "plugins", "unsafeFlags" };
+
 /// The rest of ADR 022's `conventional` layout: no `#if`, exactly one
-/// `Package(...)` construction, and no `path`, `sources`, `exclude`, or
-/// `resources` name at all, whether written as an argument label or as a
-/// member assigned later. Reading the name anywhere over-approximates both
-/// forms. The one exemption is a `.package(...)` dependency's `path:` argument
-/// whose value is a plain string literal; every other part of a dependency
-/// call is read too, since its arguments are expressions that can run code
-/// which changes a target.
+/// `Package(...)` construction, and no `layout_names` name at all, whether
+/// written as an argument label or as a member assigned later. Reading the
+/// name anywhere over-approximates both forms. The one exemption is a
+/// `.package(...)` dependency's `path:` argument whose value is a plain string
+/// literal; every other part of a dependency call is read too, since its
+/// arguments are expressions that can run code which changes a target.
 fn conventionalManifest(analysis: *Analysis, root: ts.Node) !bool {
     const gpa = analysis.builder.gpa;
     const source = analysis.source;
@@ -910,7 +915,7 @@ fn conventionalManifest(analysis: *Analysis, root: ts.Node) !bool {
         if (isPackageConstruction(node, source)) constructions += 1;
         if (kind(node, "simple_identifier")) {
             const name = identifierText(node, source);
-            for ([_][]const u8{ "path", "sources", "exclude", "resources" }) |forbidden| {
+            for (layout_names) |forbidden| {
                 if (eql(u8, name, forbidden)) return false;
             }
         }

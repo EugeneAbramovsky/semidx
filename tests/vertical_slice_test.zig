@@ -10615,6 +10615,27 @@ test "Swift target scopes resolve member calls across the files of one SwiftPM t
             .reason = "layout is custom",
         },
         .{
+            .label = "a target with a build tool plugin, which can add generated sources",
+            .files = &.{ .{ "Package.swift", "let package = Package(name: \"Demo\", targets: [.executableTarget(name: \"Core\", plugins: [.plugin(name: \"Generate\")]), .plugin(name: \"Generate\", capability: .buildTool())])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick(_ value: Int = 0) -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
+        .{
+            .label = "a plugin declared but attached to no target",
+            .files = &.{ .{ "Package.swift", "let package = Package(name: \"Demo\", targets: [.executableTarget(name: \"Core\"), .plugin(name: \"Generate\", capability: .buildTool())])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick(_ value: Int = 0) -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "unsafe flags, which can hand the compiler more sources",
+            .files = &.{ .{ "Package.swift", "let package = Package(name: \"Demo\", targets: [.executableTarget(name: \"Core\", swiftSettings: [.unsafeFlags([\"Extra/Gen.swift\"])])])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
+        .{
             .label = "a dependency path that is not a plain literal",
             .files = &.{ .{ "Package.swift", "let dir = \"Dependency\"\nlet package = Package(name: \"Demo\", dependencies: [.package(path: dir)])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
             .caller = .{ "Sources/Core/Box.swift", "run" },
@@ -10753,7 +10774,7 @@ test "Swift target-scope calls after provider, manifest, hazard, move, and parse
     try expectSwiftRunCall(&tree, "an extension through a new alias", false, "more than one member named `pick`");
 }
 
-test "Swift target-scope calls after scan coverage and dependency-argument edits equal a fresh index" {
+test "Swift target-scope calls after scan coverage, dependency-argument, and plugin edits equal a fresh index" {
     var tree = try Tree.init(testing.allocator);
     defer tree.deinit();
     const closure_manifest = "let core = Target.executableTarget(name: \"Core\")\nlet package = Package(name: \"Demo\", dependencies: [.package(path: { core.exclude = [\"More.swift\"]; return \"Dependency\" }())], targets: [core])\n";
@@ -10792,6 +10813,11 @@ test "Swift target-scope calls after scan coverage and dependency-argument edits
     try expectSwiftRunCall(&tree, "a dependency argument that runs code", false, "layout is custom");
     try tree.write("Package.swift", literal_manifest);
     try expectSwiftRunCall(&tree, "a plain literal dependency path", true, "");
+
+    try tree.write("Package.swift", "let package = Package(name: \"Demo\", targets: [.executableTarget(name: \"Core\", plugins: [.plugin(name: \"Generate\")]), .plugin(name: \"Generate\", capability: .buildTool())])\n");
+    try expectSwiftRunCall(&tree, "a build tool plugin attached", false, "layout is custom");
+    try tree.write("Package.swift", "let package = Package(name: \"Demo\", targets: [.executableTarget(name: \"Core\"), .plugin(name: \"Generate\", capability: .buildTool())])\n");
+    try expectSwiftRunCall(&tree, "the plugin detached", true, "");
 }
 
 test "Swift SwiftPM fixture package resolves target-scope calls end to end (Plan 025 Stage 4)" {

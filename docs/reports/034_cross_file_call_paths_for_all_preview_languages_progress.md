@@ -593,3 +593,58 @@ and its independent recheck.
 
 The plan and this log stay `in_progress` until an independent reviewer
 rechecks these fixes and accepts closure.
+
+## Review Fix Cycle 2, 2026-12-06
+
+Fixes the open finding of the recheck above, made on `dev` after `5faa8b3` by
+the executing agent. An independent recheck is still required.
+
+### Finding and resolution
+
+| Finding | Reproduced before the fix | Resolution |
+| --- | --- | --- |
+| P1: Swift treats a target with build-tool-generated source as closed | ReleaseSafe build of `79a4687`: with `swift-tools-version:6.0`, `swift run` printed `107` and MCP returned a current fact to `pick(_:)` in `More.swift` | `plugins` joins the names that make a manifest `custom` (ADR 022 section 1, Probe B). Declaring a plugin target without attaching it stays `conventional`. |
+| Neighbor found in this cycle: `unsafeFlags` can hand the compiler more sources | Without a plugin, `swiftSettings: [.unsafeFlags(["<abs>/Extra/Gen.swift"])]` made the type checker select `Box.pick()` from that file: the link failed on the undefined symbol `Core.Box.pick() -> Swift.Int`, referenced from `Core.Box.run()` | `unsafeFlags` joins the same names (Probe U). |
+
+### Tests and mutation checks
+
+- Target-scope table:
+  - an attached build tool plugin and `unsafeFlags` are `custom`;
+  - a plugin target declared but not attached keeps the fact.
+- Coverage parity test: attaching the plugin and detaching it again each
+  match a fresh index.
+- Mutations, each applied alone, made `zig build test` fail on the expected
+  tests:
+
+  | Mutation | Failing tests |
+  | --- | --- |
+  | `plugins` admitted | the table case and the parity step "a build tool plugin attached" |
+  | `unsafeFlags` admitted | the table case |
+
+### Replay
+
+One ReleaseSafe build of the fixed tree was used (`semidx-mcp` SHA-256
+`87b48d3d54eb8c0de577c82897ad6d72ff878f95f09abc9715a5cca132d3450f`). The
+plugin probe was run in one long-lived server, with each step compared against
+a fresh process:
+
+| Step | `swift run` | Long-lived server | Fresh process |
+| --- | --- | --- | --- |
+| Plugin attached | `107` | `unresolved` (custom layout) | same |
+| Plugin detached | `41` | fact to `More.swift` | same |
+| Plugin attached again | `107` | `unresolved` | same |
+
+The `unsafeFlags` probe is `unresolved` with a custom layout. The first fix
+cycle's `build/` and dependency-closure repros stay `unresolved`. The Swift
+fixture path still returns `found`, with its fact at `Sources/Core/Box.swift:6`.
+
+### Verification
+
+| Command | Result |
+| --- | --- |
+| `zig fmt --check build.zig src tests` | pass |
+| `zig build test-core test test-mcp --summary all` | 28/28 steps succeeded |
+| `zig build preview-gate` | exit 0 |
+
+The plan and this log stay `in_progress` until an independent reviewer
+rechecks these fixes and accepts closure.

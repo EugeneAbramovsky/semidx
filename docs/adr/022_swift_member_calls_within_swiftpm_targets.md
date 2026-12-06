@@ -85,15 +85,19 @@ covers:
   - parses;
   - has exactly one top-level `let package = Package(...)`;
   - contains no `#if`;
-  - has no `path`, `sources`, `exclude`, or `resources` name anywhere,
-    except a `path:` argument of a `.package(...)` dependency call whose value
-    is a plain string literal;
+  - has no `path`, `sources`, `exclude`, `resources`, `plugins`, or
+    `unsafeFlags` name anywhere, except a `path:` argument of a
+    `.package(...)` dependency call whose value is a plain string literal;
 - `custom` otherwise.
 
 `path:` can point a target anywhere, `sources:` can split a directory, and
 `exclude:` can remove a file. `resources:` with `.copy` or `.process` takes
-the Swift files of the named directory out of compilation (Probe S). Each one
-breaks "directory equals module", so any of them turns the whole package off.
+the Swift files of the named directory out of compilation (Probe S).
+`plugins:` attaches a build tool plugin, whose generated files SwiftPM compiles
+into the target (Probe B), and `unsafeFlags` can hand the compiler more source
+files (Probe U); semidx reads neither. Each one breaks "directory equals
+module", so any of them turns the whole package off. Declaring a plugin target
+without attaching it changes no target's sources.
 The frontend reads these names anywhere, so a
 later assignment such as `package.targets[0].path = ...` counts too. A
 dependency's literal `path:` names another package's directory and executes
@@ -464,6 +468,22 @@ new fact. Same toolchain, offline, `swift run --disable-sandbox Core`.
   returning 99. The build excluded `More.swift` and printed `99`. With
   `.package(path: "Dependency")` and no closure, the same sources printed `41`.
 
+The independent recheck of the first fix cycle found one more way, and the
+fix cycle found a neighbor (`swift-tools-version:6.0`):
+
+- **Probe B:** `.executableTarget(name: "Core", plugins: [.plugin(name:
+  "Generate")])` with a local `.plugin(name: "Generate", capability:
+  .buildTool())` whose build command writes `extension Box { func pick() ->
+  Int { 107 } }` to `Generated.swift` in its work directory and declares it as
+  an output. `More.swift` declares `extension Box { func pick(_ value: Int = 0)
+  -> Int { 41 } }`, and `Box.run()` calls `pick()`. `swift run` printed `107`;
+  with the plugin declared but not attached it printed `41`.
+- **Probe U:** With no plugin and `swiftSettings: [.unsafeFlags(["<abs>/Extra/Gen.swift"])]`,
+  where `Extra/Gen.swift` lies outside `Sources` and declares
+  `extension Box { func pick() -> Int { 107 } }`, the type checker selected
+  that declaration: the link failed on the undefined symbol
+  `Core.Box.pick() -> Swift.Int` referenced from `Core.Box.run()`.
+
 ### Not probed
 
 - Whether a file-scope freestanding or `peer` macro can expand to an
@@ -479,7 +499,8 @@ new fact. Same toolchain, offline, `swift run --disable-sandbox Core`.
 Plan 025 must add tests proving:
 - manifest reading:
   - `conventional` and `custom` (`path:`, `sources:`, `exclude:`,
-    `resources:`, `#if`, two bindings, no literal name);
+    `resources:`, `plugins:`, `unsafeFlags`, `#if`, two bindings, no literal
+    name), and `conventional` with an unattached plugin target;
   - `.package(path: "<literal>")` stays conventional, and any other
     `.package(...)` argument is read like the rest of the manifest;
   - the nearest manifest decides;

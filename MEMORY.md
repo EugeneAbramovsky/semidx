@@ -312,10 +312,9 @@ documents that own history, rationale, and evidence.
   that workflow. Follow [the adoption strategy](docs/design/002_product_adoption_strategy.md)
   and keep dogfood-only coverage such as [006](docs/followups/006_zig_cross_unit_and_member_calls.md) behind application needs.
 - Active: [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
-  qualifies one cross-file `semidx_call_path` per preview language. The seven
-  paths replayed and the recheck verified the first three fixes. Closure awaits
-  the Swift build-tool-generated source finding in the
-  [progress log](docs/reports/034_cross_file_call_paths_for_all_preview_languages_progress.md#independent-recheck-of-fix-cycle-1-2026-12-06).
+  qualifies one cross-file `semidx_call_path` per preview language; seven paths
+  replayed, review fixes 1 and 2 (plugins, `unsafeFlags`) await an independent
+  recheck in the [progress log](docs/reports/034_cross_file_call_paths_for_all_preview_languages_progress.md#review-fix-cycle-2-2026-12-06).
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.
