@@ -405,3 +405,148 @@ pub fn scopeKey(allocator: Allocator, scope_dir: []const u8) Allocator.Error![]c
 pub fn nameKey(allocator: Allocator, scope_dir: []const u8, name: []const u8) Allocator.Error![]const u8 {
     return std.fmt.allocPrint(allocator, "name\x00{s}\x00{s}", .{ scope_dir, name });
 }
+
+/// One thing a Swift unit exposes to target-scope readers, under the reader
+/// hint key it changes (ADR 022 section 5). Two aspects are the same when
+/// their keys, descriptors, and counts are.
+pub const Aspect = struct {
+    key: []u8,
+    descriptor: []u8,
+    count: u32 = 1,
+
+    pub fn eql(a: Aspect, b: Aspect) bool {
+        return std.mem.eql(u8, a.key, b.key) and std.mem.eql(u8, a.descriptor, b.descriptor) and a.count == b.count;
+    }
+};
+
+pub fn freeAspects(gpa: Allocator, aspects: *std.ArrayList(Aspect)) void {
+    for (aspects.items) |aspect| {
+        gpa.free(aspect.key);
+        gpa.free(aspect.descriptor);
+    }
+    aspects.clearRetainingCapacity();
+}
+
+fn addAspect(gpa: Allocator, out: *std.ArrayList(Aspect), key: []const u8, descriptor: []const u8) Allocator.Error!void {
+    for (out.items) |*existing| {
+        if (std.mem.eql(u8, existing.key, key) and std.mem.eql(u8, existing.descriptor, descriptor)) {
+            existing.count += 1;
+            return;
+        }
+    }
+    const owned_key = try gpa.dupe(u8, key);
+    errdefer gpa.free(owned_key);
+    const owned_descriptor = try gpa.dupe(u8, descriptor);
+    errdefer gpa.free(owned_descriptor);
+    try out.append(gpa, .{ .key = owned_key, .descriptor = owned_descriptor });
+}
+
+/// Whether `path` names a manifest SwiftPM may read: `Package.swift` or a
+/// version-specific `Package@swift-*.swift`.
+pub fn isManifestPath(path: []const u8) bool {
+    const base = baseName(path);
+    return eql(u8, base, "Package.swift") or std.mem.startsWith(u8, base, "Package@swift");
+}
+
+/// Everything `unit` exposes to target-scope readers. A manifest changes the
+/// package of its own directory and may carve units out of every package
+/// above it, so it is keyed by all of those directories. Any other unit is
+/// keyed by its scope: its closure when it keeps the scope open, its
+/// typealiases, and by name its file-scope types and extensions with their
+/// labels and methods.
+pub fn aspectsOf(graph: *Graph, unit: model.SourceUnitId, gpa: Allocator, out: *std.ArrayList(Aspect)) Allocator.Error!void {
+    const record = graph.unit(unit) orelse return;
+    if (!record.isLive() or record.language != .swift) return;
+    var scratch = std.heap.ArenaAllocator.init(gpa);
+    defer scratch.deinit();
+    const arena = scratch.allocator();
+
+    if (isManifestPath(record.path)) {
+        const layout = if (record.analysis() == .current) (try packageLayout(graph, unit, arena)) orelse "none" else "not current";
+        const descriptor = try std.fmt.allocPrint(arena, "manifest\x00{s}\x00{s}", .{ baseName(record.path), layout });
+        var directory = directoryOf(record.path);
+        while (true) {
+            try addAspect(gpa, out, try packageKey(arena, directory), descriptor);
+            if (directory.len == 0) break;
+            directory = directoryOf(directory);
+        }
+        return;
+    }
+
+    const package_dir = (try nearestManifest(graph, record.path, arena)) orelse return;
+    const scope = scopePath(package_dir, record.path) orelse return;
+    const scope_key = try scopeKey(arena, scope.scope_dir);
+    var owners: std.ArrayList(swift.ExternalOwner) = .empty;
+    var aliases: std.ArrayList(swift.ExternalAlias) = .empty;
+    if (try readUnit(graph, record, arena, &owners, &aliases)) |_| {
+        // Which hazard keeps the scope open does not change a reader's answer.
+        try addAspect(gpa, out, scope_key, "open");
+        return;
+    }
+    for (aliases.items) |alias| {
+        var descriptor: std.ArrayList(u8) = .empty;
+        try descriptor.print(arena, "alias\x00{s}\x00{}", .{ alias.name, alias.file_scope });
+        for (alias.aliased) |name| try descriptor.print(arena, "\x00{s}", .{name});
+        try addAspect(gpa, out, scope_key, descriptor.items);
+    }
+    for (owners.items) |owner| {
+        var descriptor: std.ArrayList(u8) = .empty;
+        try descriptor.print(arena, "{s}\x00{s}\x00{s}\x00{}\x00{}\x00{}", .{
+            owner.role,
+            owner.name,
+            owner.access,
+            owner.supertypes,
+            owner.member_scope_closed,
+            owner.constrained,
+        });
+        for (owner.members) |name| try descriptor.print(arena, "\x00m:{s}", .{name});
+        const methods = try arena.dupe(swift.ExternalMethod, owner.methods);
+        std.mem.sort(swift.ExternalMethod, methods, {}, lessMethod);
+        for (methods) |method| {
+            try descriptor.print(arena, "\x00f:{s}/{}/{s}/{}/{d}", .{
+                method.name,
+                method.is_static,
+                method.access,
+                method.attributed,
+                @backingInt(method.target.entity),
+            });
+        }
+        if (eql(u8, owner.role, "extension")) {
+            for (owner.extended) |name| try addAspect(gpa, out, try nameKey(arena, scope.scope_dir, name), descriptor.items);
+        } else {
+            try addAspect(gpa, out, try nameKey(arena, scope.scope_dir, owner.name), descriptor.items);
+        }
+    }
+}
+
+fn lessMethod(_: void, a: swift.ExternalMethod, b: swift.ExternalMethod) bool {
+    return @backingInt(a.target.entity) < @backingInt(b.target.entity);
+}
+
+/// The hint keys a unit's aspects are filed under at its current path, for a
+/// move: the keys it leaves behind need their readers told too.
+pub fn keysOf(graph: *Graph, unit: model.SourceUnitId, gpa: Allocator, out: *std.ArrayList([]u8)) Allocator.Error!void {
+    var aspects: std.ArrayList(Aspect) = .empty;
+    defer {
+        freeAspects(gpa, &aspects);
+        aspects.deinit(gpa);
+    }
+    try aspectsOf(graph, unit, gpa, &aspects);
+    const record = graph.unit(unit) orelse return;
+    // A unit with a scope always tells the scope it left, even when it kept
+    // nothing open there.
+    if (!isManifestPath(record.path)) {
+        if (try nearestManifest(graph, record.path, gpa)) |package_dir| {
+            if (scopePath(package_dir, record.path)) |scope| {
+                const key = try scopeKey(gpa, scope.scope_dir);
+                errdefer gpa.free(key);
+                try out.append(gpa, @constCast(key));
+            }
+        }
+    }
+    for (aspects.items) |aspect| {
+        const key = try gpa.dupe(u8, aspect.key);
+        errdefer gpa.free(key);
+        try out.append(gpa, key);
+    }
+}

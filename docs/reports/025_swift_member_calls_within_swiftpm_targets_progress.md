@@ -170,7 +170,55 @@ of a Swift unit that has a manifest above it, so a large Swift repository pays
 that walk per unit. It is a measurement question for Stage 4, not a
 correctness one.
 
+## Stage 3: Invalidation, 2026-12-06
+
+Status: **completed**.
+
+### What changed
+
+- `swift_modules.aspectsOf`: what a unit exposes, filed under the reader hint
+  key it can change. A manifest (`Package.swift` or `Package@swift-*.swift`)
+  is filed under the `pkg` key of its directory and of every directory above
+  it, with its layout. Any other unit with a scope is filed under its `scope`
+  key when it keeps the scope open, and with each typealias; and under the
+  `name` key of each file-scope type and of each name an extension's extended
+  type writes, with the labels and methods the rule reads.
+- `src/root.zig` `Upkeep`: Swift aspects are captured before and after every
+  removal and analysis, every changed key is noted with its step, and the
+  readers hinted under it are owed a reanalysis in the first round and in
+  every later round. `recordRenames` takes the keys a moved Swift unit leaves
+  behind and adds the keys it lands on.
+- A Swift move within one directory is a relocation when the unit becomes or
+  stops being a manifest (`swiftManifestMoved`), because that changes what the
+  frontend records and which package the directory has.
+
+Every reader hints the `pkg` key of every directory above it, so a manifest
+change reaches every Swift unit below the root of that manifest's ancestors.
+That is broader than needed and errs toward reanalysis; manifest edits are
+rare.
+
+### Tests
+
+| Matrix row | Test |
+| --- | --- |
+| Incrementality | `Swift target-scope calls after provider, manifest, hazard, move, and parse edits equal a fresh index (ADR 022 section 5)`: one edit history over an extension added, edited with an overload, made private, removed, and restored; a hazard unit added and removed; the manifest made custom and back; the extension moved to another target and back into a subdirectory; the provider's parse broken and restored; and an extension through a newly added alias. After every step every current Swift call, by caller path, name, call-site byte, and target path and name or designator and explanation, equals a fresh index of the same files. |
+
+Before and after: with the Swift reader wake-up in `Upkeep` disabled, the
+same test fails at the step "extension added", because the reader that never
+depended on the new unit keeps its unresolved call. With it enabled, every
+step passes.
+
+### Verification
+
+| Command | Result |
+| --- | --- |
+| `zig fmt --check build.zig src tests` | pass |
+| `zig build test-core -Dgrammars-dir=/nonexistent -Dtree-sitter-prefix=/nonexistent --summary all` | 6/6 steps succeeded |
+| `zig build test --summary all` | 26/26 steps, 272/273 tests passed, 1 skipped (the existing skip) |
+| `zig build test-mcp --summary all` | 15/15 steps succeeded |
+
 ### Next
 
-Stage 3: Swift aspects, the `Upkeep` comparison and `recordRenames` arm, and
-incremental-against-fresh tests.
+Stage 4: the SwiftPM fixture package with targets `Core` and `Tool` and test
+target `CoreTests`, compiled once offline; its end-to-end test; a manual
+`semidx-mcp` run; and the closure documentation.

@@ -189,6 +189,7 @@ pub const Index = struct {
         upkeep.shape_before.clearRetainingCapacity();
         upkeep.elixir_shape_before.clearRetainingCapacity();
         frontends.kotlin_scope.freeAspects(self.graph.gpa, &upkeep.kotlin_shape_before);
+        frontends.swift_modules.freeAspects(self.graph.gpa, &upkeep.swift_shape_before);
         _ = try self.analyzer.indexUnit(&self.graph, unit);
         try upkeep.recordAnalysis(unit);
     }
@@ -340,6 +341,11 @@ pub const Index = struct {
         }
         var moved_kt_scopes: std.ArrayList(frontends.kotlin_scope.ScopeId) = .empty;
         defer moved_kt_scopes.deinit(gpa);
+        var moved_old_swift_keys: std.ArrayList([]u8) = .empty;
+        defer {
+            for (moved_old_swift_keys.items) |key| gpa.free(key);
+            moved_old_swift_keys.deinit(gpa);
+        }
         for (correspondence.decisions) |decision| {
             switch (decision) {
                 .renamed => |match| {
@@ -358,6 +364,9 @@ pub const Index = struct {
                         }
                     }
 
+                    // A Swift unit leaves its target scope and, as a manifest,
+                    // its package; their readers are told at the old place too.
+                    if (lang == .swift) try frontends.swift_modules.keysOf(&self.graph, match.id, gpa, &moved_old_swift_keys);
                     try self.analyzer.kotlin_scope.moveUnit(match.id, lang, destination);
                     const new_kt_scope = self.analyzer.kotlin_scope.scopeOfUnit(match.id);
                     if (old_kt_scope != new_kt_scope) {
@@ -367,6 +376,7 @@ pub const Index = struct {
 
                     const relocated = relocatedPath(origin, destination) or
                         (is_python and !std.mem.eql(u8, origin, destination)) or
+                        (lang == .swift and swiftManifestMoved(origin, destination)) or
                         old_kt_scope != new_kt_scope;
                     _ = try self.graph.setSourceUnitPath(match.id, destination);
                     outcome.renamed += 1;
@@ -419,9 +429,9 @@ pub const Index = struct {
                 _ = try self.analyzer.indexUnit(&self.graph, unit);
                 outcome.analyzed += 1;
             }
-            try upkeep.recordRenames(moved.items, moved_old_py_mods.items, moved_kt_scopes.items);
+            try upkeep.recordRenames(moved.items, moved_old_py_mods.items, moved_kt_scopes.items, moved_old_swift_keys.items);
         } else if (moved_kt_scopes.items.len != 0) {
-            try upkeep.recordRenames(&.{}, &.{}, moved_kt_scopes.items);
+            try upkeep.recordRenames(&.{}, &.{}, moved_kt_scopes.items, &.{});
         }
 
         try upkeep.finish(&outcome);
@@ -489,6 +499,13 @@ pub const Index = struct {
             null;
         defer if (old_py_mod) |m| self.graph.gpa.free(m);
 
+        var old_swift_keys: std.ArrayList([]u8) = .empty;
+        defer {
+            for (old_swift_keys.items) |key| self.graph.gpa.free(key);
+            old_swift_keys.deinit(self.graph.gpa);
+        }
+        if (lang == .swift) try frontends.swift_modules.keysOf(&self.graph, unit, self.graph.gpa, &old_swift_keys);
+
         const old_kt_scope = self.analyzer.kotlin_scope.scopeOfUnit(unit);
         try self.analyzer.kotlin_scope.moveUnit(unit, lang, path);
         const new_kt_scope = self.analyzer.kotlin_scope.scopeOfUnit(unit);
@@ -508,6 +525,7 @@ pub const Index = struct {
 
         const relocated = relocatedPath(origin, path) or
             (is_python and !std.mem.eql(u8, origin, path)) or
+            (lang == .swift and swiftManifestMoved(origin, path)) or
             old_kt_scope != new_kt_scope;
         var upkeep = try Upkeep.begin(self, &.{unit});
         defer upkeep.deinit();
@@ -515,7 +533,7 @@ pub const Index = struct {
         if (relocated) {
             _ = try self.analyzer.indexUnit(&self.graph, unit);
             const old_slice: []const []const u8 = if (old_py_mod) |m| &.{m} else &.{};
-            try upkeep.recordRenames(&.{unit}, old_slice, kt_scopes_buf[0..kt_scopes_len]);
+            try upkeep.recordRenames(&.{unit}, old_slice, kt_scopes_buf[0..kt_scopes_len], old_swift_keys.items);
         }
         try upkeep.finish(null);
     }
@@ -552,6 +570,13 @@ fn directoryOf(path: []const u8) []const u8 {
 /// Whether moving `origin` to `destination` can change visibility or cross-unit
 /// provider eligibility (different directory, or a different file extension such
 /// as `.ex` vs `.exs`).
+/// Whether a Swift move in one directory still changes what a frontend reads:
+/// the unit becomes, or stops being, a manifest SwiftPM may read.
+fn swiftManifestMoved(origin: []const u8, destination: []const u8) bool {
+    if (std.mem.eql(u8, origin, destination)) return false;
+    return frontends.swift_modules.isManifestPath(origin) or frontends.swift_modules.isManifestPath(destination);
+}
+
 fn relocatedPath(origin: []const u8, destination: []const u8) bool {
     return !std.mem.eql(u8, directoryOf(origin), directoryOf(destination)) or
         !std.mem.eql(u8, std.fs.path.extension(origin), std.fs.path.extension(destination));
@@ -642,6 +667,12 @@ const Upkeep = struct {
     changed_kotlin_scopes: std.AutoHashMapUnmanaged(frontends.kotlin_scope.ScopeId, u64),
     changed_kotlin_names: std.StringHashMapUnmanaged(u64),
     changed_kotlin_members: std.StringHashMapUnmanaged(u64),
+    /// The Swift target-scope aspects the same unit exposed, before and after
+    /// (ADR 022 section 5), and the reader hint keys whose answer may have
+    /// changed, with when. Keys are owned.
+    swift_shape_before: std.ArrayList(frontends.swift_modules.Aspect),
+    swift_shape_after: std.ArrayList(frontends.swift_modules.Aspect),
+    changed_swift_keys: std.StringHashMapUnmanaged(u64),
     /// Units owed reanalysis because a unit they read is changing.
     dependents: []const model.SourceUnitId,
     exhausted: bool,
@@ -678,6 +709,9 @@ const Upkeep = struct {
             .changed_kotlin_scopes = .empty,
             .changed_kotlin_names = .empty,
             .changed_kotlin_members = .empty,
+            .swift_shape_before = .empty,
+            .swift_shape_after = .empty,
+            .changed_swift_keys = .empty,
             .dependents = dependents,
             .exhausted = exhausted,
         };
@@ -712,6 +746,13 @@ const Upkeep = struct {
         var kt_mem_it = self.changed_kotlin_members.keyIterator();
         while (kt_mem_it.next()) |key| self.gpa.free(key.*);
         self.changed_kotlin_members.deinit(self.gpa);
+        frontends.swift_modules.freeAspects(self.gpa, &self.swift_shape_before);
+        self.swift_shape_before.deinit(self.gpa);
+        frontends.swift_modules.freeAspects(self.gpa, &self.swift_shape_after);
+        self.swift_shape_after.deinit(self.gpa);
+        var swift_key_it = self.changed_swift_keys.keyIterator();
+        while (swift_key_it.next()) |key| self.gpa.free(key.*);
+        self.changed_swift_keys.deinit(self.gpa);
         self.gpa.free(self.dependents);
         self.* = undefined;
     }
@@ -729,6 +770,8 @@ const Upkeep = struct {
         try frontends.python_modules.aspectsOf(&self.index.graph, &self.index.analyzer.python_modules, unit, self.gpa, &self.python_shape_before);
         frontends.kotlin_scope.freeAspects(self.gpa, &self.kotlin_shape_before);
         try frontends.kotlin_scope.aspectsOf(&self.index.graph, &self.index.analyzer.kotlin_scope, unit, self.gpa, &self.kotlin_shape_before);
+        frontends.swift_modules.freeAspects(self.gpa, &self.swift_shape_before);
+        try frontends.swift_modules.aspectsOf(&self.index.graph, unit, self.gpa, &self.swift_shape_before);
     }
 
     /// The captured unit left the index and exports nothing now.
@@ -739,6 +782,7 @@ const Upkeep = struct {
         self.elixir_shape_after.clearRetainingCapacity();
         frontends.python_modules.freeAspects(self.gpa, &self.python_shape_after);
         frontends.kotlin_scope.freeAspects(self.gpa, &self.kotlin_shape_after);
+        frontends.swift_modules.freeAspects(self.gpa, &self.swift_shape_after);
         try self.markChanges();
     }
 
@@ -757,6 +801,8 @@ const Upkeep = struct {
         try frontends.python_modules.aspectsOf(&self.index.graph, &self.index.analyzer.python_modules, unit, self.gpa, &self.python_shape_after);
         frontends.kotlin_scope.freeAspects(self.gpa, &self.kotlin_shape_after);
         try frontends.kotlin_scope.aspectsOf(&self.index.graph, &self.index.analyzer.kotlin_scope, unit, self.gpa, &self.kotlin_shape_after);
+        frontends.swift_modules.freeAspects(self.gpa, &self.swift_shape_after);
+        try frontends.swift_modules.aspectsOf(&self.index.graph, unit, self.gpa, &self.swift_shape_after);
         try self.markChanges();
     }
 
@@ -781,8 +827,10 @@ const Upkeep = struct {
         units: []const model.SourceUnitId,
         old_py_mods: []const []const u8,
         moved_kt_scopes: []const frontends.kotlin_scope.ScopeId,
+        old_swift_keys: []const []const u8,
     ) !void {
         self.step += 1;
+        for (old_swift_keys) |key| try self.noteChangedSwiftKey(key);
         for (old_py_mods) |old_mod| {
             try self.noteMovedPythonModule(old_mod);
         }
@@ -821,6 +869,14 @@ const Upkeep = struct {
             if (self.index.analyzer.kotlin_scope.scopeOfUnit(unit)) |sid| {
                 try self.noteChangedKotlinScope(sid);
             }
+
+            var swift_keys: std.ArrayList([]u8) = .empty;
+            defer {
+                for (swift_keys.items) |key| self.gpa.free(key);
+                swift_keys.deinit(self.gpa);
+            }
+            try frontends.swift_modules.keysOf(&self.index.graph, unit, self.gpa, &swift_keys);
+            for (swift_keys.items) |key| try self.noteChangedSwiftKey(key);
         }
     }
 
@@ -931,6 +987,8 @@ const Upkeep = struct {
         try self.markPythonShapeMissing(self.python_shape_after.items, self.python_shape_before.items);
         try self.markKotlinShapeMissing(self.kotlin_shape_before.items, self.kotlin_shape_after.items);
         try self.markKotlinShapeMissing(self.kotlin_shape_after.items, self.kotlin_shape_before.items);
+        try self.markSwiftShapeMissing(self.swift_shape_before.items, self.swift_shape_after.items);
+        try self.markSwiftShapeMissing(self.swift_shape_after.items, self.swift_shape_before.items);
     }
 
     /// Every aspect present on one side and not answered identically on the
@@ -988,6 +1046,46 @@ const Upkeep = struct {
             .callable = callable_name,
             .step = self.step,
         });
+    }
+
+    fn markSwiftShapeMissing(
+        self: *Upkeep,
+        from: []const frontends.swift_modules.Aspect,
+        against: []const frontends.swift_modules.Aspect,
+    ) !void {
+        outer: for (from) |candidate| {
+            for (against) |other| {
+                if (candidate.eql(other)) continue :outer;
+            }
+            try self.noteChangedSwiftKey(candidate.key);
+        }
+    }
+
+    fn noteChangedSwiftKey(self: *Upkeep, key: []const u8) !void {
+        const gop = try self.changed_swift_keys.getOrPut(self.gpa, key);
+        if (!gop.found_existing) {
+            errdefer _ = self.changed_swift_keys.remove(key);
+            gop.key_ptr.* = try self.gpa.dupe(u8, key);
+        }
+        gop.value_ptr.* = self.step;
+    }
+
+    /// Readers of a Swift hint key that changed after `round_start` and after
+    /// they were last analyzed.
+    fn collectSwiftOwed(
+        self: *Upkeep,
+        round_start: u64,
+        owed: *std.ArrayList(model.SourceUnitId),
+        graph: *Graph,
+    ) !void {
+        var it = self.changed_swift_keys.iterator();
+        while (it.next()) |entry| {
+            if (entry.value_ptr.* <= round_start) continue;
+            for (self.index.analyzer.swift_modules.readersOf(entry.key_ptr.*)) |unit| {
+                if ((self.analyzed_at.get(unit) orelse 0) >= entry.value_ptr.*) continue;
+                try appendOwed(self.gpa, owed, graph, unit);
+            }
+        }
     }
 
     fn markMissing(
@@ -1094,6 +1192,7 @@ const Upkeep = struct {
             }
         }
         try self.collectKotlinOwed(0, &owed, graph);
+        try self.collectSwiftOwed(0, &owed, graph);
 
         // Reanalysis used to settle a batch in one round, because the only
         // thing it could change was a claim, and a claim reaches its readers
@@ -1167,6 +1266,7 @@ const Upkeep = struct {
                 }
             }
             try self.collectKotlinOwed(round_start, &owed, graph);
+            try self.collectSwiftOwed(round_start, &owed, graph);
         }
 
         if (self.exhausted) {

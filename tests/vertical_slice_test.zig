@@ -10550,3 +10550,127 @@ test "Swift target scopes resolve member calls across the files of one SwiftPM t
     };
     for (cases) |case| try expectSwiftScopeCase(case);
 }
+
+/// Every current `calls` claim made by a Swift definition, one sorted line
+/// each: the caller's path and name and the call site's byte, then the
+/// target's path and name, or the designator and the unresolved explanation.
+/// Entity ids are process-local, so nothing here names one.
+fn swiftCallLines(gpa: std.mem.Allocator, snap: *const semidx.core.Snapshot) ![]u8 {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    var lines: std.ArrayList([]const u8) = .empty;
+    var calls = snap.relationships(.{ .kind = .calls, .freshness = .current });
+    while (calls.next()) |assertion| {
+        const relationship = assertion.relationship().?;
+        const source = snap.entityById(relationship.source) orelse continue;
+        if (source.identity.language != .swift) continue;
+        const source_path = snap.unit(source.evidence.?.unit).?.path;
+        const site = assertion.evidence.?.range.start_byte;
+        const line = switch (relationship.target) {
+            .entity => |id| blk: {
+                const target = snap.entityById(id).?;
+                break :blk try std.fmt.allocPrint(scratch, "{s}:{s}@{d} -> {s}:{s} {s}", .{
+                    source_path,                              source.identity.name.?, site,
+                    snap.unit(target.evidence.?.unit).?.path, target.identity.name.?, @tagName(assertion.resolution.category()),
+                });
+            },
+            .designator => |designator| try std.fmt.allocPrint(scratch, "{s}:{s}@{d} -> ?{s} {s}", .{
+                source_path, source.identity.name.?, site, designator.name, assertion.resolution.unresolved.explanation,
+            }),
+        };
+        try lines.append(scratch, line);
+    }
+    std.mem.sort([]const u8, lines.items, {}, struct {
+        fn less(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.less);
+    return std.mem.join(gpa, "\n", lines.items);
+}
+
+/// Checks the tree's incremental Swift calls against a fresh index of the
+/// same files, and returns how many of them are facts.
+fn expectSwiftMatchesFresh(tree: *Tree, step: []const u8) !usize {
+    errdefer std.debug.print("step: {s}\n", .{step});
+    var incremental = try tree.index.publish();
+    defer incremental.deinit();
+    const observed = try swiftCallLines(testing.allocator, &incremental);
+    defer testing.allocator.free(observed);
+
+    var fresh = try semidx.Index.init(testing.allocator, "tree");
+    defer fresh.deinit();
+    var found = try semidx.source.discovery.scanDir(testing.allocator, testing.io, tree.tmp.dir, "tree", .{});
+    defer found.deinit();
+    _ = try fresh.applyScan(found);
+    var oracle = try fresh.publish();
+    defer oracle.deinit();
+    const expected = try swiftCallLines(testing.allocator, &oracle);
+    defer testing.allocator.free(expected);
+    try testing.expectEqualStrings(expected, observed);
+    return incremental.countRelationships(.{ .kind = .calls, .resolution = .fact });
+}
+
+fn expectSwiftRunCall(tree: *Tree, step: []const u8, fact: bool, reason: []const u8) !void {
+    errdefer std.debug.print("step: {s}\n", .{step});
+    _ = try tree.rescan();
+    _ = try expectSwiftMatchesFresh(tree, step);
+    var snap = try tree.index.publish();
+    defer snap.deinit();
+    const run = snap.findDefinition("Sources/Core/Box.swift", "run").?;
+    if (fact) {
+        try testing.expectEqual(@as(usize, 1), snap.countRelationships(.{ .kind = .calls, .source = run.id, .resolution = .fact }));
+        return;
+    }
+    const call = snap.firstRelationship(.{ .kind = .calls, .source = run.id, .designator = "pick" }) orelse return error.CallNotRecorded;
+    if (std.mem.indexOf(u8, call.resolution.unresolved.explanation, reason) == null) {
+        std.debug.print("explanation: {s}\n", .{call.resolution.unresolved.explanation});
+        return error.WrongReason;
+    }
+}
+
+test "Swift target-scope calls after provider, manifest, hazard, move, and parse edits equal a fresh index (ADR 022 section 5)" {
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+    const more = "extension Box {\n    func pick() -> Int { 41 }\n}\n";
+    try tree.write(swift_manifest[0], swift_manifest[1]);
+    try tree.write("Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n    func again() -> Int { self.twin() }\n}\n");
+    try tree.write("Sources/Core/Twin.swift", "extension Box {\n    func twin() -> Int { 2 }\n}\n");
+    try tree.write("Sources/Tool/Main.swift", "struct Tool {\n    func go() -> Int { pick() }\n}\n");
+    try expectSwiftRunCall(&tree, "initial", false, "declares a member named `pick`");
+
+    try tree.write("Sources/Core/More.swift", more);
+    try expectSwiftRunCall(&tree, "extension added", true, "");
+    try tree.write("Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n    func pick(_ n: Int) -> Int { n }\n}\n");
+    try expectSwiftRunCall(&tree, "extension edited with an overload", false, "more than one member named `pick`");
+    try tree.write("Sources/Core/More.swift", "extension Box {\n    private func pick() -> Int { 41 }\n}\n");
+    try expectSwiftRunCall(&tree, "extension member made private", false, "private to another file");
+    try tree.remove("Sources/Core/More.swift");
+    try expectSwiftRunCall(&tree, "extension removed", false, "declares a member named `pick`");
+    try tree.write("Sources/Core/More.swift", more);
+    try expectSwiftRunCall(&tree, "extension restored", true, "");
+
+    try tree.write("Sources/Core/Debug.swift", "@MainActor func start() {}\n");
+    try expectSwiftRunCall(&tree, "hazard added", false, "has an open file scope");
+    try tree.remove("Sources/Core/Debug.swift");
+    try expectSwiftRunCall(&tree, "hazard removed", true, "");
+
+    try tree.write("Package.swift", "let package = Package(name: \"Demo\", targets: [.target(name: \"Core\", path: \"Sources/Core\")])\n");
+    try expectSwiftRunCall(&tree, "manifest made custom", false, "layout is custom");
+    try tree.write(swift_manifest[0], swift_manifest[1]);
+    try expectSwiftRunCall(&tree, "manifest made conventional again", true, "");
+
+    try tree.move("Sources/Core/More.swift", "Sources/Tool/More.swift");
+    try expectSwiftRunCall(&tree, "extension moved to another target", false, "declares a member named `pick`");
+    try tree.move("Sources/Tool/More.swift", "Sources/Core/sub/More.swift");
+    try expectSwiftRunCall(&tree, "extension moved back into a subdirectory", true, "");
+
+    try tree.write("Sources/Core/sub/More.swift", "extension Box {\n    func pick( -> Int { 41 }\n}\n");
+    try expectSwiftRunCall(&tree, "provider parse broken", false, "is not current");
+    try tree.write("Sources/Core/sub/More.swift", more);
+    try expectSwiftRunCall(&tree, "provider parse restored", true, "");
+
+    try tree.write("Sources/Core/Alias.swift", "typealias Crate = Box\n");
+    try tree.write("Sources/Core/Other.swift", "extension Crate {\n    func pick(_ s: String) -> Int { 0 }\n}\n");
+    try expectSwiftRunCall(&tree, "an extension through a new alias", false, "more than one member named `pick`");
+}
