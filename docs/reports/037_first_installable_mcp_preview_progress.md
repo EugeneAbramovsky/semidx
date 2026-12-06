@@ -283,3 +283,82 @@ recording the review and Plan 034 closure.
 version.** The Swift prerequisite is satisfied. Resume with the public
 minimum OS proof and align the release notes. Stage 3 publication requires
 the operator's explicit instruction.
+
+## Candidate 2 And Stage 2 Rerun, 2026-12-06
+
+### Decisions
+
+After the Stage 2 review the operator decided to:
+
+- include `538d16e`, the Kotlin closed-root fix of
+  [Follow-up 030](../followups/030_kotlin_closed_root_skipped_directories.md)
+  accepted in [review 038](038_kotlin_closed_root_skipped_directories_review.md),
+  because the first candidate can still publish a false `CALLS` fact;
+- report the opt-in closed roots in full `semidx_health` (`46c839a`), the
+  discovery gap review 038 deferred;
+- build one new candidate and qualify it on the public macOS 15.0 build.
+
+Finding 2 of the Stage 2 review is fixed in `3a29aef`: the packaging script
+now refuses an empty or malformed `minos` of `libtree-sitter.a` before
+comparing it. An empty value, `garbage`, `15`, `15.0` and `15.0.1` were run
+through the new check: the first two are refused.
+
+### Candidate 2
+
+Built by `./scripts/package-release.sh --commit 3a29aef` into
+`dist/0.1.0-preview.5/`. The first candidate was set aside as
+`dist/0.1.0-preview.5-superseded-0a1af6b/` and is not to be published.
+
+| Item | Value |
+| --- | --- |
+| Commit | `3a29aef942566d98de6e22d32f711cf62267fe11` |
+| Target, toolchain, grammar pins, linked libraries | unchanged from the first candidate |
+| `bin/semidx-mcp` SHA-256 | `ce0390610d04b9d1b9bae6277c091fb2c9215b0e8e7b5a4df7a65ea401e4e55a` |
+| `semidx-0.1.0-preview.5-macos-arm64.tar.gz` SHA-256 | `cdb01a7699603cd221fc728aae94829d74f5e816afd40760d4aa6f72b580a7b7` |
+| `semidx-0.1.0-preview.5.tgz` SHA-256 | `4ab3e4fe0ce2fd4084992461f4a03f80ef5fe4a5285f97e0742422be64a9b3fa` |
+
+The npm tarball's binary has the archive binary's digest. The release
+formula differs from the first candidate's only in `sha256`; `server.json` is
+unchanged.
+
+Host gates at `3a29aef`, with a new empty Zig cache: the Zig pin check and
+`zig fmt --check` passed; `zig build test-core -Dgrammars-dir=/nonexistent`
+passed 117 of 118 tests with 1 skipped; `zig build test test-mcp
+preview-gate` passed 41 of 41 steps, 423 of 424 tests with 1 skipped, and no
+`gate: FAIL`.
+
+Host npm, npm 11.11.0 and Node 25.6.1: the tarball installs into a new prefix
+with `--version` `semidx-mcp 0.1.0-preview.5` and the candidate digest, the
+`linux`/`x64` override probe exits 1 with `EBADPLATFORM`, and a stdio session
+answers `semidx_health` with `detail: "full"` on two lines with no other
+stdout. For a root `kt` holding a skipped `kt/build`, it reports
+`{"path":"kt","state":"open","reason":"omitted_directory","reason_path":"kt/build"}`.
+
+Claude Code 2.1.332 with model `claude-opus-5-5` repeated the recorded
+client protocol through the npm-installed candidate 2 binary: revision 6
+`found` with call sites `start.zig:9` and `middle.zig:4`, both `fact`;
+revision 11 `no_path` after the chain was broken; revision 16 `found` with
+the same steps and endpoint ids 10 and 7. Cost USD 0.36. The local
+registration was removed afterwards.
+
+### macOS 15.0.1 Guest
+
+The cirruslabs tag `15.0-rc` was expected to hold the release build of 15.0.
+Its guest reports macOS 15.0.1, build `24A348`, a public release build but not
+the advertised minimum. The same scripts as the first run, over SSH, with no
+Zig, tree-sitter, Node, npm, Homebrew or Command Line Tools before the
+Homebrew flow:
+
+| Flow | Result |
+| --- | --- |
+| Archive | checksum OK; `--version` `semidx-mcp 0.1.0-preview.5`; digest `ce039061…e4e55a`; stdio exit 0, 3 responses, 0 non-protocol lines, `semidx_sync` `isError:false` |
+| Homebrew 7.0.19 | release formula with only `url` pointed at the local archive; `brew install` and `brew test` exit 0; same version and digest; stdio exit 0 with 0 non-protocol lines; only `semidx` installed, Zig, tree-sitter, Node and npm absent |
+| npm, Node 26.14.0 and npm 11.21.3 from Homebrew | install exit 0; same version and digest; stdio exit 0 with 0 non-protocol lines; the `linux`/`x64` probe exits 1 with `EBADPLATFORM` |
+
+As on the seed, a quarantined copy of the archive binary still started from
+the SSH session, and `spctl --assess --type exec` reported it `rejected`.
+
+The public 15.0 build `24A335` remains to be run. The operator chose to
+create a guest from Apple's `UniversalMac_15.0_24A335_Restore.ipsw`, which
+Apple no longer signs, and to complete Setup Assistant by hand if the
+installation succeeds.
