@@ -2,7 +2,7 @@
 title: "Resolve Clojure calls through explicit aliases within a closed source root"
 doc_type: "adr"
 lifecycle: "active"
-status: "proposed"
+status: "accepted"
 agent_action: "reference_for_context"
 updated: "2026-12-06"
 ---
@@ -21,7 +21,7 @@ declaration selected by the compiler under stated source inputs.
 [Using Libs](https://clojure.org/reference/libs) ·
 [Namespaces and aliases](https://clojure.org/guides/learn/namespaces#_require)
 
-## Proposed Decision
+## Decision
 
 Add one optional `--clojure-closed-root <dir>` to the local MCP server.
 The directory is relative to `--root`, with `.` allowed. The operator asserts

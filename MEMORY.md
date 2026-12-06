@@ -57,6 +57,9 @@ documents that own history, rationale, and evidence.
   `import`, narrowed Rule 5, isolated `if`/`unless`/`for` regions, OTP/`ExUnit.Case`
   `use` + test/callback entities, `defdelegate`, `defguard`, structs/protocols/multi-target
   `defimpl`, `@behaviour` & `&fun/n` `REFERENCES`, and Mix-scoped `.ex` `Upkeep` invalidation.
+- [ADR 028](docs/adr/028_clojure_aliased_calls_within_a_closed_source_root.md)
+  accepts explicit Clojure alias calls in a closed source root for the upcoming
+  [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md).
 
 ## Implementation Reality
 

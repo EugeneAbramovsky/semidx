@@ -47,4 +47,4 @@ The status column repeats each record's frontmatter `status`;
 | [025](025_python_mro_super_typed_receivers_and_reexports.md) | accepted | Python C3 MRO, `super()`, Typed Receivers, Re-exports, and Stdlib Decorators |
 | [026](026_python_type_checking_generics_stubs_and_coverage.md) | accepted | Python Level 4 Type Checking, Generics, Stubs, and Coverage |
 | [027](027_explain_impact_with_bounded_call_paths.md) | accepted | Explain Impact With Bounded Call Paths |
-| [028](028_clojure_aliased_calls_within_a_closed_source_root.md) | proposed | Resolve Clojure Calls Through Explicit Aliases Within A Closed Source Root |
+| [028](028_clojure_aliased_calls_within_a_closed_source_root.md) | accepted | Resolve Clojure Calls Through Explicit Aliases Within A Closed Source Root |

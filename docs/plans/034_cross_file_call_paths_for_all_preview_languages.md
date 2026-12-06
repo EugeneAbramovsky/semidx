@@ -21,7 +21,7 @@ levels and product adoption levels keep their own meanings.
 
 Qualify the existing families in Java, Kotlin, Python, Elixir, and Zig.
 Deliver Swift through [Plan 025](025_swift_member_calls_within_swiftpm_targets.md).
-Add the Clojure alias family proposed in
+Add the Clojure alias family specified by
 [ADR 028](../adr/028_clojure_aliased_calls_within_a_closed_source_root.md).
 Reuse the `CALLS` kind and [bounded call path query](../adr/027_explain_impact_with_bounded_call_paths.md).
 Keep build-aware call resolution, dynamic dispatch, broader grammar coverage,
@@ -82,9 +82,9 @@ the fixture. Change the provider to `defn-` and use a fresh JVM for the
 negative. Keep compiler and parser versions separate. Clojure 1.12.6 is
 the planning oracle for the positive and private twin.
 
-Apply the readiness gate to the proposed rule and its inputs. Implement
-after [ADR 028](../adr/028_clojure_aliased_calls_within_a_closed_source_root.md)
-is accepted. A parser or oracle disagreement stops that rule until the ADR
+Apply the readiness gate to the accepted rule and its inputs before implementing
+[ADR 028](../adr/028_clojure_aliased_calls_within_a_closed_source_root.md).
+A parser or oracle disagreement stops that rule until the ADR
 and fixture agree. Stage 1 may proceed on its own decision. Integrate Swift
 and Clojure changes to shared dispatch and upkeep files in separate commits.
 
@@ -141,7 +141,7 @@ available.
 ## Drift Control
 
 The constitution, `CORE.md`, and existing `CONFORMANCE.md` scenarios cover
-`CALLS`, resolution, and fresh-index parity. The proposed Clojure behavior
+`CALLS`, resolution, and fresh-index parity. The Clojure behavior
 belongs to ADR 028 and its implemented capability entry at closure. Update
 the Clojure capability matrix, `SPEC.md` implemented-slice row, local preview
 launch and scan-identity documentation, `MEMORY.md`, and the relevant notes in
