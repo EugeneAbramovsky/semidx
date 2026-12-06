@@ -216,6 +216,11 @@ documents that own history, rationale, and evidence.
   aliases.
 - Product `0.1.0-preview.4` is tagged and pushed at `e095d95`, without a GitHub
   release; history belongs to the [release notes](docs/releases/v0.1.0-preview.4.md).
+- `build.zig.zon` says `0.1.0-preview.5`, which is not tagged or published.
+  `scripts/package-release.sh` builds its macOS 15+ arm64 archive, npm tarball,
+  Homebrew formula and registry `server.json` into the ignored `dist/`; the
+  candidate from `0a1af6b` passed install qualification
+  ([Plan 037 Stage 2](docs/reports/037_first_installable_mcp_preview_progress.md#stage-2--qualify-the-installed-preview-2026-12-06)).
 
 ## What Does Not Exist
 
@@ -315,6 +320,10 @@ documents that own history, rationale, and evidence.
   qualifies one cross-file `semidx_call_path` per preview language; seven paths
   replayed, review fixes 1 and 2 (plugins, `unsafeFlags`) await an independent
   recheck in the [progress log](docs/reports/034_cross_file_call_paths_for_all_preview_languages_progress.md#review-fix-cycle-2-2026-12-06).
+- Active: [Plan 037](docs/plans/037_first_installable_mcp_preview.md) ships
+  `v0.1.0-preview.5` through GitHub Releases, npm, Homebrew and the MCP
+  Registry. The candidate is qualified; the tag waits for the Plan 034 Swift
+  recheck, and publication (Stage 3) for an explicit operator request.
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.

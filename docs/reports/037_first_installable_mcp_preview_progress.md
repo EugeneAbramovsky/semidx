@@ -131,3 +131,98 @@ those bytes are what every channel ships. The release notes state the limit.
 
 Script checks: `--help` prints the header, an unknown argument exits 1, and
 a non-empty output directory exits 1 before building.
+
+## Stage 2 — Qualify The Installed Preview, 2026-12-06
+
+Status: complete for the candidate built from `0a1af6b`, except the Plan 034
+Swift recheck, which the operator runs in a separate session before the tag.
+If that recheck changes the source, the candidate is rebuilt and this stage
+is repeated for the new bytes.
+
+### Host Gates
+
+Run on the macOS 27 build host from the candidate commit, with an empty Zig
+cache for the full run:
+
+| Command | Result |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Zig 0.17.1 matches `.zigversion` |
+| `zig fmt --check build.zig src tests` | exit 0 |
+| `zig build test-core -Dgrammars-dir=/nonexistent` | 6/6 steps, exit 0 |
+| `zig build test test-mcp preview-gate` with the pinned grammar checkouts | 41/41 steps, 534 of 536 tests passed, 2 skipped, no `gate: FAIL`, exit 0 |
+
+### Clean macOS 15.0 Guest
+
+The guest is a tart 2.42.0 VM cloned from
+`ghcr.io/cirruslabs/macos-sequoia-vanilla:15.0`: macOS 15.0, build `24A5289g`
+(a 15.0 seed build, not the release build `24A335`), arm64. Before the
+Homebrew flow it had no Zig, tree-sitter, Node, npm, Homebrew or Command Line
+Tools; `/usr/bin/python3` is the system stub. The candidate files reached it
+through a read-only shared directory, and the commands ran over SSH.
+
+| Flow | Install | `--version` | `semidx-mcp` SHA-256 | Stdio session |
+| --- | --- | --- | --- | --- |
+| Archive | `shasum -a 256 -c` on the `.sha256` file: OK; `tar -xzf` | `semidx-mcp 0.1.0-preview.5` | `e8ddd7ab…4a7d20` | exit 0, 3 responses, 0 non-protocol stdout lines, `semidx_sync` `isError:false`, 4 source units indexed |
+| Homebrew | Homebrew 7.0.19 installed by its official script, then the release formula in a local tap with only `url` pointed at `file://` of the candidate archive; `brew install` exit 0 | `semidx-mcp 0.1.0-preview.5`; `brew test` exit 0 | `e8ddd7ab…4a7d20` | exit 0, 3 responses, 0 non-protocol stdout lines, `semidx_sync` `isError:false` |
+| npm | Node 26.14.0 and npm 11.21.3 from Homebrew; `npm install -g --prefix <dir> semidx-0.1.0-preview.5.tgz` exit 0, output `added 1 package` | `semidx-mcp 0.1.0-preview.5` | `e8ddd7ab…4a7d20` | exit 0, 2 responses, 0 non-protocol stdout lines, `serverInfo.version` `0.1.0-preview.5` |
+
+The formula kept the release checksum: the only line that differs from
+`dist/0.1.0-preview.5/semidx.rb` is `url`. Homebrew printed two warnings that
+did not affect the install: the guest's Command Line Tools are older than the
+ones it recommends, and the configuration is Tier 2. The Homebrew install
+placed `LICENSE` in the keg and `THIRD_PARTY_NOTICES.md` in
+`share/doc/semidx`. After the Homebrew flow, `brew list --formula` showed only
+`semidx`, and Zig, tree-sitter, Node and npm were still absent.
+
+Unsupported platform, in the guest with npm 11.21.3: the same install with
+`process.platform` and `process.arch` overridden to `linux` and `x64` through
+a `NODE_OPTIONS` preload exits 1 with `EBADPLATFORM` and `wanted
+{"os":"darwin","cpu":"arm64"} (current: {"os":"linux","cpu":"x64"})`. On the
+host with npm 11.11.0 and Node 25.6.1, the same probe for `linux`/`x64` and
+for `darwin`/`x64` refuses the package the same way, and a normal install
+passes the same version, digest and stdio checks as in the guest.
+
+Quarantine, as a browser download leaves it: an archive with
+`com.apple.quarantine` set extracts to a binary that carries the attribute.
+`spctl --assess --type exec` reports that binary `rejected`, because its
+signature is ad hoc and linker-generated with no team identifier. Started
+directly from the SSH session, the quarantined binary still printed its
+version and exited 0. Its behavior when started from Terminal.app in a
+graphical session was not observed. The Homebrew and npm installs carried no
+quarantine attribute. The release notes state the observed assessment and the
+`xattr -d` remedy, not a claim about Terminal.app.
+
+### Claude Code Exercising The Call Path
+
+Client: Claude Code 2.1.326 with model `claude-opus-5-5`, run with `claude -p`
+on the host. The server was the binary installed from the candidate npm
+tarball into a temporary prefix, registered from the fixture root with:
+
+```sh
+claude mcp add --transport stdio --scope local semidx -- "$(command -v semidx-mcp)" --root "$PWD"
+```
+
+The fixture root is a separate copy of `fixtures/call_path/units`, outside the
+repository. The registration was removed after the run.
+
+| Step | Tool calls | Outcome |
+| --- | --- | --- |
+| 1 | `semidx_sync`, `semidx_find_definitions` for `begin` in `start.zig` and `arrive` in `finish.zig` (ids 10 and 7), `semidx_call_path` | revision 6; `found`, 2 hops `begin` → `relay` → `arrive`: call sites `start.zig:9` and `middle.zig:4`, each `fact` and `current` |
+| 2 | Replace `middle.zig` and `detour.zig` with versions that break the chain, then the same four calls | revision 11, 2 changed units, endpoint ids unchanged; `no_path` after 3 inspected candidates |
+| 3 | Restore both files, then the same four calls | revision 16 with the source state id of revision 6; `found` with the same steps and call sites |
+
+The two runs cost USD 0.43 and USD 0.33. The first stopped when a file copy
+outside the session directory needed approval; the second, run with
+`--add-dir` for the edit sources, is the one recorded above.
+
+### Homebrew Dry Run On The Host
+
+Before the guest run, the local formula was installed through a temporary tap
+on the host: `brew install` and `brew test` passed, the installed binary had
+the candidate digest, and `brew audit --strict` reported nothing. The tap was
+removed afterwards.
+
+### MCP Registry Metadata
+
+`dist/0.1.0-preview.5/server.json` validates against the registry schema
+`2025-12-11` with no errors. Submission belongs to Stage 3.
