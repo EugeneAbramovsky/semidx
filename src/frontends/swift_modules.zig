@@ -83,6 +83,13 @@ pub fn scopePath(package_dir: []const u8, path: []const u8) ?ScopePath {
     if (target.len == 0) return null;
     const rest = parts.rest();
     if (rest.len == 0) return null;
+    // SwiftPM compiles no hidden file and nothing in a hidden directory
+    // (ADR 022 Probe H), so such a unit is in no target.
+    if (target[0] == '.') return null;
+    var segments = std.mem.splitScalar(u8, rest, '/');
+    while (segments.next()) |segment| {
+        if (segment.len == 0 or segment[0] == '.') return null;
+    }
     return .{
         .package_dir = package_dir,
         .scope_dir = path[0 .. offset + root.len + 1 + target.len],
@@ -234,14 +241,21 @@ fn readUnit(
     return null;
 }
 
-/// The units of `scope` other than `analyzed`: live Swift units under the
-/// scope directory whose nearest manifest is the scope's.
+const ScopeUnits = struct {
+    members: []const core.graph.SourceUnitRecord,
+    /// A `Package.swift` below the scope directory: SwiftPM compiles the
+    /// files under it as sources of this target too (ADR 022 Probe P).
+    nested_manifest: ?core.graph.SourceUnitRecord = null,
+};
+
+/// The units of `scope` other than `analyzed`: live, non-hidden Swift units
+/// under the scope directory whose nearest manifest is the scope's.
 fn scopeUnits(
     graph: *Graph,
     scope: ScopePath,
     analyzed: model.SourceUnitId,
     allocator: Allocator,
-) Allocator.Error![]const core.graph.SourceUnitRecord {
+) Allocator.Error!ScopeUnits {
     var known: std.ArrayList(core.graph.SourceUnitRecord) = .empty;
     try graph.knownUnits(&known, allocator);
     var members: std.ArrayList(core.graph.SourceUnitRecord) = .empty;
@@ -249,10 +263,12 @@ fn scopeUnits(
         if (record.language != .swift or record.id == analyzed) continue;
         if (record.path.len <= scope.scope_dir.len + 1) continue;
         if (!std.mem.startsWith(u8, record.path, scope.scope_dir) or record.path[scope.scope_dir.len] != '/') continue;
+        if (scopePath(scope.package_dir, record.path) == null) continue;
+        if (isManifestPath(record.path)) return .{ .members = members.items, .nested_manifest = record };
         if (!try belongsTo(graph, record.path, scope.package_dir, allocator)) continue;
         try members.append(allocator, record);
     }
-    return members.items;
+    return .{ .members = members.items };
 }
 
 /// Whether the manifest directory holds a version-specific manifest, which
@@ -310,7 +326,18 @@ pub fn contextFor(
 
     var owners: std.ArrayList(swift.ExternalOwner) = .empty;
     var aliases: std.ArrayList(swift.ExternalAlias) = .empty;
-    for (try scopeUnits(graph, scope_path, analyzed, allocator)) |record| {
+    const units = try scopeUnits(graph, scope_path, analyzed, allocator);
+    if (units.nested_manifest) |nested| {
+        scope.open_reason = try std.fmt.allocPrint(
+            allocator,
+            "`{s}` lies inside the target directory, and SwiftPM compiles it and its directory's files as sources of this target",
+            .{nested.path},
+        );
+        scope.blocking = nested.id;
+        context.scope = scope;
+        return context;
+    }
+    for (units.members) |record| {
         if (try readUnit(graph, record, allocator, &owners, &aliases)) |why| {
             scope.open_reason = why;
             scope.blocking = record.id;

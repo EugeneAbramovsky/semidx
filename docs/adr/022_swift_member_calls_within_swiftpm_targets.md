@@ -43,7 +43,15 @@ A Swift source unit `U` has a **target scope** only when all of these hold:
   (`P`, `Sources/<X>` or `Tests/<X>`), and every unit under it is in it,
   subdirectories included;
 - the manifest at `P` records a `package` entity whose `swift.target_layout`
-  is `conventional` (below).
+  is `conventional` (below);
+- no segment of `U`'s path from `<X>` on starts with `.`: SwiftPM compiles no
+  hidden file and nothing in a hidden directory (Probe H), so such a unit is
+  in no scope and is not a unit of one.
+
+A `Package.swift` or `Package@swift-*.swift` unit below `P/Sources/<X>` or
+`P/Tests/<X>` leaves that scope open: SwiftPM compiles it and the files of its
+directory as sources of target `<X>` (Probe P). The files below it still have
+that nested manifest as their nearest one.
 
 Any other unit has no target scope, and only ADR 018 applies to it. That
 covers:
@@ -61,12 +69,15 @@ covers:
   - has exactly one top-level `let package = Package(...)`;
   - contains no `#if`;
   - outside `.package(...)` dependency calls, has no argument labelled `path`,
-    `sources`, or `exclude`;
+    `sources`, `exclude`, or `resources`;
 - `custom` otherwise.
 
 `path:` can point a target anywhere, `sources:` can split a directory, and
-`exclude:` can remove a file. Each one breaks "directory equals module", so
-any of them turns the whole package off. A manifest with no such `package`
+`exclude:` can remove a file. `resources:` with `.copy` or `.process` takes
+the Swift files of the named directory out of compilation (Probe S). Each one
+breaks "directory equals module", so any of them turns the whole package off.
+The frontend reads these names anywhere outside `.package(...)` calls, so a
+later assignment such as `package.targets[0].path = ...` counts too. A manifest with no such `package`
 binding records no entity, and its package has no target scope.
 
 The scope is read from paths and the manifest entity alone. Neither `swift
@@ -385,6 +396,29 @@ SwiftPM, offline.
   arbitrary names at global scope`. On a struct member it raised only the
   missing-plugin error. So a member macro may add arbitrary member names.
 
+### Evidence from the Plan 025 review
+
+Amended on 2026-12-06 during the Plan 025 closure review, which found three
+ways a directory of a conventional package is not exactly one target's
+sources. Each amendment closes fewer scopes; none admits a new fact. All
+probes ran with the same `Apple Swift version 6.4.2` toolchain, offline, on a
+package with one executable target `Core` whose `main.swift` holds
+`struct Box { func run() -> Int { return pick() } }`; only another file
+declares `extension Box { func pick() -> Int { return 41 } }`.
+
+- **Probe H:** With the extension in `Sources/Core/.Hidden.swift`, and again in
+  `Sources/Core/.hid/Ext.swift`, the build failed with `cannot find 'pick' in
+  scope`. As `Sources/Core/Ext.swift` it built and printed `41`. SwiftPM
+  compiles no hidden file or directory.
+- **Probe S:** With the extension in `Sources/Core/Res/Ext.swift` and the
+  target declared with `resources: [.copy("Res")]`, and again with
+  `.process("Res")`, the build failed with `cannot find 'pick' in scope`.
+- **Probe P:** With the extension in `Sources/Core/Nested/Ext.swift` beside a
+  `Sources/Core/Nested/Package.swift`, the build compiled that manifest as a
+  source of `Core` and failed with `unable to resolve module dependency:
+  'PackageDescription'`. A nested manifest does not take its directory out of
+  the enclosing target.
+
 ### Not probed
 
 - Whether a file-scope freestanding or `peer` macro can expand to an
@@ -399,12 +433,13 @@ SwiftPM, offline.
 
 Plan 025 must add tests proving:
 - manifest reading:
-  - `conventional` and `custom` (`path:`, `sources:`, `exclude:`, `#if`, two
-    bindings, no literal name);
+  - `conventional` and `custom` (`path:`, `sources:`, `exclude:`,
+    `resources:`, `#if`, two bindings, no literal name);
   - `.package(path:)` stays conventional;
   - the nearest manifest decides;
 - target scopes: `Sources/<X>` and `Tests/<X>` with subdirectories; no scope
-  for other roots, Xcode-shaped trees, and custom manifests;
+  for other roots, Xcode-shaped trees, custom manifests, and hidden files and
+  directories; an open scope for a manifest nested in the target directory;
 - `extension`, `typealias`, and `package` entities, labels, and identities:
   - merged same-header blocks;
   - a header edit as identity loss, and a body edit or block reorder as

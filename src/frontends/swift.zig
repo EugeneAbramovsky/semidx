@@ -858,7 +858,7 @@ fn readManifest(analysis: *Analysis, root: ts.Node) !?Manifest {
 
 /// The rest of ADR 022's `conventional` layout: no `#if`, exactly one
 /// `Package(...)` construction, and outside `.package(...)` dependency calls
-/// no `path`, `sources`, or `exclude` name at all, whether written as an
+/// no `path`, `sources`, `exclude`, or `resources` name at all, whether written as an
 /// argument label or as a member assigned later. Reading the name anywhere
 /// over-approximates both forms.
 fn conventionalManifest(analysis: *Analysis, root: ts.Node) !bool {
@@ -874,7 +874,7 @@ fn conventionalManifest(analysis: *Analysis, root: ts.Node) !bool {
         if (isPackageConstruction(node, source)) constructions += 1;
         if (kind(node, "simple_identifier")) {
             const name = identifierText(node, source);
-            for ([_][]const u8{ "path", "sources", "exclude" }) |forbidden| {
+            for ([_][]const u8{ "path", "sources", "exclude", "resources" }) |forbidden| {
                 if (eql(u8, name, forbidden)) return false;
             }
         }
@@ -2406,6 +2406,7 @@ test "Swift reads a Package.swift package binding and its target layout (ADR 022
         "let package = Package(name: \"Demo\", targets: [.target(name: \"Demo\", path: \"Src\")])\n",
         "let package = Package(name: \"Demo\", targets: [.target(name: \"Demo\", sources: [\"a.swift\"])])\n",
         "let package = Package(name: \"Demo\", targets: [.target(name: \"Demo\", exclude: [\"old\"])])\n",
+        "let package = Package(name: \"Demo\", targets: [.target(name: \"Demo\", resources: [.copy(\"Res\")])])\n",
         "#if os(Linux)\nlet extra = 1\n#endif\nlet package = Package(name: \"Demo\")\n",
         "let package = Package(name: \"Demo\")\nlet package = Package(name: \"Other\")\n",
         "let package = Package(name: \"Demo\")\npackage.targets[0].path = \"Elsewhere\"\n",

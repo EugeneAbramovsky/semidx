@@ -411,6 +411,12 @@ A matching scan with no pending recovery keeps the published snapshot. A failed
 sync leaves the previous snapshot and its source-state identity paired.
 [ADR 014](docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
 
+**target scope** — For a Swift unit, the pair of its nearest `Package.swift`
+directory and the `Sources/<X>` or `Tests/<X>` directory below it, when that
+manifest's layout reads `conventional`: the files one SwiftPM target compiles.
+It is analysis context read from paths and the manifest entity, not a node.
+[ADR 022](docs/adr/022_swift_member_calls_within_swiftpm_targets.md)
+
 **tool schema** — A consumer-interface schema that advertises the accepted
 arguments for an experimental tool surface such as MCP. Tool schemas describe
 how to ask for graph projections; they are not semantic schemas and do not

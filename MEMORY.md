@@ -42,26 +42,17 @@ documents that own history, rationale, and evidence.
   [ADR 006](docs/adr/006_allow_narrow_zig_member_definitions_and_local_import_calls.md)
   admits direct container-member definitions and exact relative-import calls,
   not general member lookup, dispatch, package imports, or shared-core imports.
-- Minimal frontends: [ADR 015](docs/adr/015_add_minimal_python_frontend.md)
-  Python, [ADR 016](docs/adr/016_add_minimal_elixir_frontend.md) Elixir,
-  [ADR 017](docs/adr/017_add_minimal_kotlin_frontend.md) Kotlin, and
-  [ADR 018](docs/adr/018_add_minimal_swift_frontend.md) Swift. Each also excludes
-  its toolchain's build directories from default scans
-  ([capability matrix](docs/spec/capability_matrix.md#source-ingestion)).
-  [ADR 019](docs/adr/019_elixir_cross_unit_calls_and_module_narrowings.md)
-  (Plan 022),
-  [ADR 020](docs/adr/020_elixir_exunit_open_imports_captures_and_protocols.md)
-  (Plan 023), and
-  [ADR 021](docs/adr/021_elixir_behaviours_kernel_except_and_multi_target_defimpl.md)
-  (Plan 024) extend Elixir with lexical `alias`/`require`/`import Kernel, except:`/closed
-  `import`, narrowed Rule 5, isolated `if`/`unless`/`for` regions, OTP/`ExUnit.Case`
-  `use` + test/callback entities, `defdelegate`, `defguard`, structs/protocols/multi-target
-  `defimpl`, `@behaviour` & `&fun/n` `REFERENCES`, and Mix-scoped `.ex` `Upkeep` invalidation.
-- [ADR 022](docs/adr/022_swift_member_calls_within_swiftpm_targets.md) accepts
-  Swift member calls within one SwiftPM target for the planned
-  [Plan 025](docs/plans/025_swift_member_calls_within_swiftpm_targets.md).
+- Minimal frontends: ADR [015](docs/adr/015_add_minimal_python_frontend.md) Python,
+  [016](docs/adr/016_add_minimal_elixir_frontend.md) Elixir,
+  [017](docs/adr/017_add_minimal_kotlin_frontend.md) Kotlin, and
+  [018](docs/adr/018_add_minimal_swift_frontend.md) Swift, each excluding its
+  toolchain's build directories from default scans. Elixir extensions:
+  ADR [019](docs/adr/019_elixir_cross_unit_calls_and_module_narrowings.md)–[021](docs/adr/021_elixir_behaviours_kernel_except_and_multi_target_defimpl.md)
+  (Plans 022–024). Swift member calls within one SwiftPM target:
+  [ADR 022](docs/adr/022_swift_member_calls_within_swiftpm_targets.md)
+  ([Plan 025](docs/plans/025_swift_member_calls_within_swiftpm_targets.md), completed).
 - [ADR 028](docs/adr/028_clojure_aliased_calls_within_a_closed_source_root.md)
-  accepts explicit Clojure alias calls in a closed source root for the upcoming
+  accepts explicit Clojure alias calls in a closed source root for
   [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md).
 
 ## Implementation Reality
@@ -109,40 +100,22 @@ documents that own history, rationale, and evidence.
   consumers. `publish` still walks the graph and is acceptable for edit batches,
   not for per-query publication.
 - A designator — the target of every unresolved relationship — is a **structured
-  name**: `name` is the identifier a producer read, and `qualifier` is present
-  only where the frontend knows the prefix the source wrote names a scope (an
-  `@import` alias path, a Clojure namespace, a Java class established as one),
-  absent where it is a value ([ADR 010](docs/adr/010_designator_is_a_structured_name.md)).
-  The written form is `SourceEvidence.text`, so default MCP output carries names
-  and qualifiers only and expression text needs `--allow-evidence-text`. A
-  producer that read no identifier records an empty name, which is not bucketed.
-- `semidx_references` answers with relationships **and** `unresolved_mentions`:
-  recorded claims whose producer could not resolve them and whose designator
-  name equals the target's name byte for byte in the target's language. A
-  mention keeps its own resolution, reason, producer, freshness and evidence,
-  names no target, has its own `mention_limit` (50, max 500), totals, truncation
-  flag, budget share and hint, and is never merged into `relationships`. It
-  establishes nothing, so [ADR 003](docs/adr/003_reject_name_match_assertions.md)
-  stands.
-- A published snapshot carries its own read indexes, derived in `publish` and
-  nowhere else: dense id-to-position tables behind `Snapshot.unit` and
-  `Snapshot.entityById`, and compressed-sparse-row adjacency by source entity,
-  by target entity, and by `designator.name` behind `Snapshot.relationships`. They are
-  projections of that snapshot's own assertions, rebuildable from them with
-  nothing lost, and no answer exists only in an index. An anchor the index does
-  not hold returns empty rather than falling back to a scan; `kind`,
-  `reference_query`, `resolution`, and `freshness` stay post-filters
+  name** (`name`, plus `qualifier` only where the frontend knows the written
+  prefix names a scope); the written form stays in evidence text, off by default
+  ([ADR 010](docs/adr/010_designator_is_a_structured_name.md)).
+- `semidx_references` returns relationships **and** separate
+  `unresolved_mentions` (same-name unresolved claims in the target's language,
+  own limits and budget); a mention names no target and establishes nothing,
+  so [ADR 003](docs/adr/003_reject_name_match_assertions.md) stands.
+- A published snapshot derives its own read indexes in `publish` (id tables and
+  CSR adjacency by source, target, and designator name); they are rebuildable
+  projections, and an anchor they lack returns empty rather than scanning
   ([Plan 011](docs/plans/011_external_scale_graph_query_indexes.md)).
-- Java cross-unit references are graph facts only when [ADR 004](docs/adr/004_allow_java_same_package_type_resolution.md)'s
-  rule holds, the provider dependency is declared, and [ADR 008](docs/adr/008_java_visibility_boundaries.md)'s
-  **Java source root** visibility permits it (`main` to `main`, or `test` to
-  `main`/`test` in one root). Single-type imports (`import a.b.C;`) resolve
-  inside that boundary before the unit's own package; on-demand and static
-  imports never resolve (only non-static on-demand imports emit
-  `unsupported_construct`). Out-of-scope candidates stay unresolved with their
-  own reason, and `Upkeep` reanalyzes package declarers, importers, and
-  `Class.method` / hierarchy readers on provider edits, removals, or moves
-  ([capability matrix](docs/spec/capability_matrix.md#java)).
+- Java cross-unit facts need [ADR 004](docs/adr/004_allow_java_same_package_type_resolution.md)'s
+  rule, a provider dependency, and [ADR 008](docs/adr/008_java_visibility_boundaries.md)'s
+  source-root visibility; single-type imports resolve inside it, on-demand and
+  static imports never do, and `Upkeep` reanalyzes declarers, importers, and
+  member and hierarchy readers ([matrix](docs/spec/capability_matrix.md#java)).
 - Zig covers top-level `fn` definitions, top-level container declarations bound
   directly to struct/enum/union/opaque expressions, and named `fn` members
   directly inside them (`container_path` = container name). In every covered
@@ -169,27 +142,19 @@ documents that own history, rationale, and evidence.
   pinned to Elixir 1.20.5 ([tooling.md](docs/agent-policy/tooling.md#elixir-frontend-addendum);
   [ADR 016](docs/adr/016_add_minimal_elixir_frontend.md)–[ADR 021](docs/adr/021_elixir_behaviours_kernel_except_and_multi_target_defimpl.md);
   [matrix](docs/spec/capability_matrix.md#elixir)).
-- Kotlin covers top-level classes, interfaces, objects, and non-extension
-  functions plus direct non-extension methods; call facts follow ADR 017's
-  same-unit, zero-parameter member and unrefined-`this` prefix rule (Condition 7),
-  checked with the [pinned compiler](docs/agent-policy/tooling.md#kotlin-frontend-addendum)
-  ([matrix](docs/spec/capability_matrix.md#kotlin);
-  [P1 closure](docs/reports/020_minimal_kotlin_frontend_progress.md#receiver-refinement-p1-closure-2026-12-03)).
-  With the opt-in `--kotlin-closed-root` ([Plan 026](docs/plans/026_kotlin_cross_file_symbols_within_explicit_jvm_roots.md),
-  completed), `T` and `T?` signature types of
-  covered callables also gain `REFERENCES` to top-level classifiers of the same
-  root under
-  [ADR 023](docs/adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md)
-  rule 1, a bare zero-argument `f()` in a top-level function gains `CALLS`
-  to the one eligible top-level function its explicit import or package selects
-  (rule 2), and a zero-argument `r.m()` on a parameter written with a simple
-  non-null type gains `CALLS` to the one eligible member of the ordinary final
-  class that type selects (rule 3), only while no read of a parameter and no
-  call precedes it on any path.
-- Swift covers top-level types, protocols, and functions plus direct methods; a
-  call is a fact only inside a closed `private`/`fileprivate` class or struct
-  with no possible macro attribute on any member, under ADR 018's six
-  conditions ([matrix](docs/spec/capability_matrix.md#swift)).
+- Kotlin covers top-level classes, interfaces, objects, and functions plus direct
+  methods; same-unit call facts follow ADR 017 (pinned compiler,
+  [matrix](docs/spec/capability_matrix.md#kotlin)). The opt-in
+  `--kotlin-closed-root` adds [ADR 023](docs/adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md)'s
+  cross-file signature `REFERENCES`, zero-argument top-level `CALLS`, and
+  zero-argument calls on simply typed parameters (Plan 026, completed).
+- Swift covers top-level types, protocols, functions, file-scope extensions
+  (merged by header), typealiases, and a `Package.swift` package binding, plus
+  direct methods. A call is a fact inside a closed `private`/`fileprivate` type
+  under ADR 018, or across one conventional SwiftPM target under
+  [ADR 022](docs/adr/022_swift_member_calls_within_swiftpm_targets.md) through
+  `swift_modules` (`.external` targets, provider dependencies, `Upkeep` scope
+  and name aspects; [matrix](docs/spec/capability_matrix.md#swift)).
 - `Index.applyScan` registers every added unit before analyzing any, and
   `Upkeep` reanalyzes a unit that read a provider analyzed later in the same
   batch; scan renames and `Index.renameUnit` seed dependency propagation. So a
@@ -220,18 +185,12 @@ documents that own history, rationale, and evidence.
   the revision, refused after a publication or restart. The qualified candidate
   budget is 100,000. `--call-path-max-candidates` can only lower it. No result
   carries source text.
-- MCP results return graph values only by default: ids, paths, ranges, kinds,
-  relationships, and per-claim resolution, freshness, and producer
-  (`semantic_contract_version: null`). Every result also carries
-  `snapshot.source_state_id` (comparable across processes; ~8-10 ms/call on 93
-  units) and `working_copy.status` (`in_sync`/`out_of_date`/`scan_failed`),
-  distinct from snapshot-relative `current`/`stale`/`pending`
+- MCP results return graph values only by default, with per-claim resolution,
+  freshness, and producer (`semantic_contract_version: null`), plus
+  `snapshot.source_state_id` and `working_copy.status`; every graph-reading tool
+  except `semidx_health` fails closed on a mismatch
   ([ADR 014](docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md),
-  [Plan 016](docs/plans/016_trustworthy_working_copy_sync.md),
-  [log](docs/reports/016_trustworthy_working_copy_sync_progress.md)).
-  `semidx_sync` and `semidx_refresh` report `in_sync`; every other graph-reading
-  tool (including `semidx_rank_context`) fails closed on mismatch or scan
-  failure, while `semidx_health` always answers and reports the observed status.
+  [Plan 016](docs/plans/016_trustworthy_working_copy_sync.md)).
 - Tool schemas and validation share declarations in `src/mcp/tools.zig`.
   Map, references, context, and health default to compact with explicit full
   detail. Claim categories and freshness remain visible; map does not include
@@ -241,16 +200,11 @@ documents that own history, rationale, and evidence.
   snapshot-bound cursors, and context traversal to depth 3. These are consumer
   mechanics, not graph semantics; exact fields and limits belong to the
   [MCP reference](docs/mcp/local_preview.md#detail-levels-and-budgets).
-- `semidx_sync`/`semidx_refresh` keep the previous snapshot and source-state
-  identity paired on failure. If reconciliation starts and fails, the server
-  discards that index and rebuilds from the same scan to avoid publishing
-  partial state (`src/mcp/sync.zig`). An unchanged identity (and no pending
-  rebuild) skips reconciliation entirely: revision, entity ids, and cursors
-  stay untouched, which is what makes repeating the call at the start of
-  every session and after every edit cheap when nothing changed.
+- `semidx_sync` keeps the previous snapshot and identity paired on failure,
+  rebuilds from the same scan after a failed reconciliation, and skips
+  reconciliation when nothing changed (`src/mcp/sync.zig`);
   [Follow-up 028](docs/followups/028_java_new_package_refresh_allocation_failure.md)
-  records a pre-existing recovery crash when allocation fails while a refresh
-  introduces the first provider of a Java package.
+  records a recovery crash on allocation failure for a new Java package.
 - `scripts/semidx-mcp.sh` is the stable local launcher for agents. The older
   `scripts/start-mcp-server.sh` and `scripts/mcp-stdio.sh` remain compatibility
   aliases.
@@ -274,8 +228,8 @@ documents that own history, rationale, and evidence.
   `import Kernel, only:`, `Record`, `defoverridable`, `@callback` entities,
   runtime `defimpl` dispatch on `Proto.fun(x)`, templates, or cross-umbrella
   `mix.exs` dependencies ([Follow-up 025](docs/followups/025_elixir_remaining_macro_and_protocol_surface.md)).
-- No Swift `extension` merging, module or cross-file calls, `init`/properties, or
-  macro and `#if` evaluation ([Follow-up 026](docs/followups/026_swift_module_and_extension_resolution.md)).
+- No Swift `enum`/`actor`, top-level, receiver, protocol, or cross-target calls,
+  `init`/properties, or macro and `#if` evaluation ([Follow-up 026](docs/followups/026_swift_module_and_extension_resolution.md)).
 - No Kotlin call facts for calls with arguments, calls after a parameter read or in
   lambdas, extensions, or build-file inputs, even in closed roots ([Follow-up 024](docs/followups/024_kotlin_package_and_receiver_coverage.md)).
 - No Java on-demand or static import resolution, qualified names, nested classes,
@@ -350,12 +304,9 @@ documents that own history, rationale, and evidence.
   Prioritize indexer improvements by gaps that repeatedly block real work in
   that workflow. Follow [the adoption strategy](docs/design/002_product_adoption_strategy.md)
   and keep dogfood-only coverage such as [006](docs/followups/006_zig_cross_unit_and_member_calls.md) behind application needs.
-- [Plan 018](docs/plans/018_minimal_python_frontend.md) (Python),
-  [Plans 019](docs/plans/019_minimal_elixir_frontend.md)/[022](docs/plans/022_elixir_cross_unit_calls_and_module_narrowings.md)/[023](docs/plans/023_elixir_exunit_open_imports_captures_and_protocols.md)/[024](docs/plans/024_elixir_behaviours_kernel_except_and_multi_target_defimpl.md)
-  (Elixir; [024 log](docs/reports/024_elixir_behaviours_kernel_except_and_multi_target_defimpl_progress.md)),
-  [Plan 020](docs/plans/020_minimal_kotlin_frontend.md) (Kotlin), and
-  [Plan 021](docs/plans/021_minimal_swift_frontend.md) (Swift) completed ahead of
-  Plan 017.
+- Active: [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
+  qualifies one cross-file `semidx_call_path` per preview language; Swift is
+  delivered (Plan 025), the Clojure alias slice (ADR 028) is next.
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.

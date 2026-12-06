@@ -137,12 +137,32 @@ No regression was found, so no owning plan or follow-up needed a repair.
 
 ## Stage 1: Deliver Plan 025
 
-Status: **in progress**. Plan 025 owns the stage evidence in its
-[progress log](025_swift_member_calls_within_swiftpm_targets_progress.md).
+Status: **completed**, 2026-12-06. Plan 025 is closed and owns the stage
+evidence in its [progress log](025_swift_member_calls_within_swiftpm_targets_progress.md),
+including its closure review, which narrowed ADR 022 for hidden files,
+`resources:`, and nested manifests.
 
 | Plan 025 stage | State |
 | --- | --- |
 | 1. Module surface recording | completed, 2026-12-06 |
 | 2. Target-scope projection and cross-file facts | completed, 2026-12-06 |
 | 3. Invalidation | completed, 2026-12-06 |
-| 4. End-to-end proof and closure | next |
+| 4. End-to-end proof and closure | completed, 2026-12-06 |
+
+Selected Swift case for the Stage 3 replay, frozen from the fixture at the
+Plan 025 closure commit:
+
+| Item | Value |
+| --- | --- |
+| Root | `fixtures/swift-target-scope`, no options |
+| From | `Sources/Core/Box.swift` `run`, lines 5-7 |
+| To | `Sources/Core/sub/More.swift` `pick`, lines 2-4 |
+| Call site | `Sources/Core/Box.swift` line 6 |
+| Edit history | remove `Sources/Core/sub/More.swift` (withdrawal: `run`'s `pick` call becomes unresolved), then restore its bytes (recovery) |
+| Scope | One conventional SwiftPM target under ADR 022 |
+| Known unsupported family | `enum` and `actor` members, top-level and receiver calls, cross-target calls ([Follow-up 026](../followups/026_swift_module_and_extension_resolution.md)) |
+
+## Next
+
+Stage 2: the Clojure alias slice of ADR 028, starting with its readiness gate
+and the pinned Clojure 1.12.6 oracle.

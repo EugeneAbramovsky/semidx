@@ -140,6 +140,7 @@ publishes a contract, and none admits a shared-core `module` or `IMPORTS`.
 | Minimal Kotlin frontend | [017](docs/adr/017_add_minimal_kotlin_frontend.md) | [020](docs/plans/020_minimal_kotlin_frontend.md) | [020](docs/reports/020_minimal_kotlin_frontend_progress.md) |
 | Kotlin cross-file symbols within explicit closed JVM roots (opt-in) | [023](docs/adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md) | [026](docs/plans/026_kotlin_cross_file_symbols_within_explicit_jvm_roots.md) | [026](docs/reports/026_kotlin_cross_file_symbols_within_explicit_jvm_roots_progress.md) |
 | Minimal Swift frontend | [018](docs/adr/018_add_minimal_swift_frontend.md) | [021](docs/plans/021_minimal_swift_frontend.md) | [021](docs/reports/021_minimal_swift_frontend_progress.md) |
+| Swift member calls within SwiftPM targets | [022](docs/adr/022_swift_member_calls_within_swiftpm_targets.md) | [025](docs/plans/025_swift_member_calls_within_swiftpm_targets.md) | [025](docs/reports/025_swift_member_calls_within_swiftpm_targets_progress.md) |
 
 A new slice adds one row here and states its coverage in the capability matrix.
 

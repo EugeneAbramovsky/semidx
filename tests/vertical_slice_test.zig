@@ -10541,6 +10541,34 @@ test "Swift target scopes resolve member calls across the files of one SwiftPM t
             .reason = "not under `Sources/<target>/`",
         },
         .{
+            .label = "an extension in a hidden file, which SwiftPM does not compile",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/.More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "declares a member named `pick`",
+        },
+        .{
+            .label = "an extension in a hidden directory, which SwiftPM does not compile",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/.hidden/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "declares a member named `pick`",
+        },
+        .{
+            .label = "a manifest with resources, which can take Swift files out of the target",
+            .files = &.{ .{ "Package.swift", "let package = Package(name: \"Demo\", targets: [.target(name: \"Core\", resources: [.copy(\"Res\")])])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
+        .{
+            .label = "a manifest nested inside the target directory",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/Nested/Package.swift", "let package = Package(name: \"Inner\")\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "lies inside the target directory",
+        },
+        .{
             .label = "a file directly in Sources",
             .files = &.{ swift_manifest, .{ "Sources/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n}\n" }, .{ "Sources/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
             .caller = .{ "Sources/Box.swift", "run" },
@@ -10673,4 +10701,50 @@ test "Swift target-scope calls after provider, manifest, hazard, move, and parse
     try tree.write("Sources/Core/Alias.swift", "typealias Crate = Box\n");
     try tree.write("Sources/Core/Other.swift", "extension Crate {\n    func pick(_ s: String) -> Int { 0 }\n}\n");
     try expectSwiftRunCall(&tree, "an extension through a new alias", false, "more than one member named `pick`");
+}
+
+test "Swift SwiftPM fixture package resolves target-scope calls end to end (Plan 025 Stage 4)" {
+    const root = try std.fs.path.join(testing.allocator, &.{
+        std.fs.path.dirname(build_options.fixtures_dir).?,
+        "swift-target-scope",
+    });
+    defer testing.allocator.free(root);
+    var found = try semidx.source.discovery.scan(testing.allocator, testing.io, root, .{});
+    defer found.deinit();
+    try testing.expectEqual(@as(usize, 12), found.units.len);
+    var index = try semidx.Index.init(testing.allocator, root);
+    defer index.deinit();
+    _ = try index.applyScan(found);
+    var snap = try index.publish();
+    defer snap.deinit();
+    try testing.expectEqual(@as(usize, 0), snap.countApproximateAssertions());
+    try testing.expectEqual(@as(usize, 12), snap.countUnits(.current));
+
+    // `swift run Tool` printed `41 box 41 7 1 tool-ext` on the pinned
+    // toolchain: these are the declarations those calls selected.
+    const facts = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
+        .{ "Sources/Core/Box.swift", "run", "Sources/Core/sub/More.swift", "pick" },
+        .{ "Sources/Core/Box.swift", "label", "Sources/Core/Qualified.swift", "describe" },
+        .{ "Sources/Core/Use.swift", "total", "Sources/Core/Box.swift", "run" },
+        .{ "Tests/CoreTests/Probe.swift", "check", "Tests/CoreTests/ProbeExtras.swift", "value" },
+    };
+    for (facts) |fact| {
+        const source = snap.findDefinition(fact[0], fact[1]).?;
+        const target = snap.findDefinition(fact[2], fact[3]).?;
+        try testing.expectEqual(@as(usize, 1), snap.countRelationships(.{ .kind = .calls, .source = source.id, .target = target.id, .resolution = .fact }));
+    }
+    try testing.expectEqual(facts.len, snap.countRelationships(.{ .kind = .calls, .resolution = .fact }));
+
+    const unresolved = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
+        .{ "Sources/Core/Box.swift", "peek", "secret", "private to another file" },
+        .{ "Sources/Core/Shelf.swift", "fill", "put", "more than one member named `put`" },
+        .{ "Sources/Tool/main.swift", "pick", "relabel", "declares no file-scope type named `Box`" },
+    };
+    for (unresolved) |case| {
+        const source = snap.findDefinition(case[0], case[1]).?;
+        const call = snap.firstRelationship(.{ .kind = .calls, .source = source.id, .designator = case[2] }).?;
+        try testing.expect(std.mem.indexOf(u8, call.resolution.unresolved.explanation, case[3]) != null);
+    }
+    const global = snap.findDefinition("Sources/Core/Globals.swift", "secret").?;
+    try testing.expectEqual(@as(usize, 0), snap.countRelationships(.{ .kind = .calls, .target = global.id }));
 }
