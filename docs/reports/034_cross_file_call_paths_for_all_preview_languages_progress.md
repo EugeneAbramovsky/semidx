@@ -317,3 +317,83 @@ The copies equal the committed fixtures after the replay.
 
 The plan and this log stay `in_progress` until an independent reviewer
 accepts closure.
+
+## Independent Closure Review, 2026-12-06
+
+Reviewed the final runtime at `ddf51f5`, the Stage 3 evidence at `ee2cecb`,
+and the current tree at `bdb448b`. Runtime source, build files, and tests
+agree across those revisions. The review reproductions used local
+ReleaseSafe `semidx-mcp`, Zig 0.17.1, Swift 6.4.2, and Clojure 1.12.6.
+
+### Open Findings
+
+1. **P1 — Swift treats targets with omitted sources as closed.** The
+   [scanner](../../src/source/discovery.zig#L250) silently skips any directory
+   with a name in the global exclusion list, including
+   [`build`](../../src/source/scan.zig#L85). Swift target closure uses only
+   [known graph units](../../src/frontends/swift_modules.zig#L254).
+   In a conventional SwiftPM executable target `Core`, `Box.run()` calls
+   `pick(7)`. `Sources/Core/More.swift` defines `Box.pick()` returning 41.
+   `Sources/Core/build/Overload.swift` defines `Box.pick(_ value: Int)`
+   returning `value + 100`. `swift run Core` compiles and prints 107.
+   MCP emits a current fact naming the zero-argument declaration in
+   `More.swift`. Moving `Overload.swift` out of `build` and back gives
+   fact → unresolved → fact in both the long-lived and fresh indexes.
+   Carry source discovery completeness into Swift target closure. A
+   potentially compiled path omitted by scan policy must open the target,
+   and a change of that completeness must reach its readers.
+2. **P1 — Swift ignores manifest side effects inside `.package(...)`.**
+   [`conventionalManifest`](../../src/frontends/swift.zig#L864) skips the
+   whole dependency call subtree at line 873. In an otherwise conventional
+   manifest, create `let core = Target.executableTarget(name: "Core")`,
+   use `targets: [core]`, and pass `.package(path: { core.exclude =
+   ["More.swift"]; return "Dependency" }())` with a local dependency.
+   The manifest excludes `More.swift`, which defines `Box.pick()` returning
+   41. A visible global `pick()` returns 99. `swift run Core` prints 99,
+   while MCP emits a current fact to `More.swift`. Keep the plain literal
+   dependency path supported and classify dependency arguments that can
+   execute code as custom. Inspect layout hazards inside the argument
+   expressions.
+3. **P2 — Clojure metadata scanning exhausts the stack at startup.**
+   [`readSurface`](../../src/frontends/clojure.zig#L217) calls the recursive
+   [`hasMeta`](../../src/frontends/clojure.zig#L173) without a depth limit.
+   It runs in [default analysis](../../src/frontends/clojure.zig#L298) too.
+   A 256,033-byte source with a plain namespace and one ordinary function
+   whose body is a vector nested 128,000 times exits by SIGABRT after a
+   segmentation fault in `hasMeta`. Both startup modes reproduce it.
+   The pre-Plan-034 ReleaseSafe binary exits 0 on the same file. Bound
+   the traversal and withhold the surface when its depth budget is reached.
+   Exercise the default and closed-root startup paths in the regression check.
+
+### Verified Evidence
+
+- SwiftPM `swift package describe --type json` omits hidden files, hidden
+  directories, and `.copy` or `.process` resource contents from target
+  sources. It lists both a nested `Package.swift` and its neighboring Swift
+  file in the enclosing target. The MCP twin cases reproduce all five
+  unresolved outcomes and the visible-extension positive. This confirms
+  the specific H, S, and P amendments.
+- All seven frozen call paths replayed on the same binary with current fact
+  steps at the recorded sites. The Kotlin and Clojure default controls
+  returned `no_path`. The Swift fixture agreed with a fresh server before
+  provider removal, after removal, and after recovery.
+- Clojure's duplicate namespace, private provider, and alias retarget
+  edits agreed with fresh indexing. A local JVM also confirmed that
+  loading `demo/impostor.clj` changes the selected Var source from
+  `demo/provider.clj` to `demo/impostor.clj`.
+- `zig fmt --check build.zig src tests` passed. `zig build test-core test
+  test-mcp preview-gate --cache-dir <empty> -Dtree-sitter-prefix=/opt/homebrew/opt/tree-sitter
+  -j5 --summary all` exited 0 with 42 of 42 steps and 528 of 530 tests,
+  with two expected skips. The parser-free `test-core` lane, plan and
+  register checks also passed.
+
+| Criterion | Score | Evidence |
+| --- | --- | --- |
+| Semantic correctness | 0 | Two SwiftPM builds select a different declaration from the current graph fact. |
+| Supported coverage | 2 | All seven exact cross-file paths replayed, along with the opt-in and Swift source membership controls. |
+| Incremental equivalence | 2 | The tested Swift and Clojure edits matched fresh indexing, including the Swift exclusion case's incorrect fact. |
+| Failure handling | 0 | Clojure surface analysis aborts the server on deeply nested input under the scan byte limit. |
+
+**Decision: closure blocked.** Keep Plan 034 in progress for the three
+findings above. The seven positive paths and the earlier fix probes remain
+verified. Recheck the original cases and their positive controls after fixes.
