@@ -2,7 +2,7 @@
 title: "First installable MCP preview"
 doc_type: "plan"
 lifecycle: "active"
-status: "planned"
+status: "in_progress"
 agent_action: "reference_for_context"
 updated: "2026-12-06"
 ---
