@@ -333,20 +333,47 @@ pub const Index = struct {
             }
         }
 
-        // A diagnostic under the Clojure closed root means the scan did not
-        // establish which resources the root holds (ADR 028); when that changes,
-        // every reader that looked a resource up owes a pass.
+        // A diagnostic or a directory the exclusion policy skipped where a
+        // `require` can reach inside the Clojure closed root, or a spent unit
+        // budget, means the scan did not establish which resources the root
+        // holds (ADR 028); when that changes, every reader that looked a
+        // resource up owes a pass.
         if (self.analyzer.clojure_resources.root() != null) {
             const resources = &self.analyzer.clojure_resources;
-            var blocked = false;
+            var blocked = found.units_exhausted;
             for (found.diagnostics) |diagnostic| {
-                if (resources.coversDiagnostic(diagnostic.path)) blocked = true;
+                if (resources.mayHideResource(diagnostic.path)) blocked = true;
+            }
+            for (found.omitted_directories) |omitted| {
+                if (resources.mayHideResource(omitted)) blocked = true;
             }
             if (blocked != resources.scan_blocked) {
                 resources.scan_blocked = blocked;
                 upkeep.step += 1;
                 var keys = resources.hints.readers.keyIterator();
                 while (keys.next()) |key| try upkeep.noteChangedHintKey(key.*);
+            }
+        }
+
+        // A Swift target scope is closed only over every file SwiftPM may
+        // compile into it (ADR 022 section 1), so a path the scan did not
+        // ingest below or above a scope keeps it open; its readers owe a pass
+        // when such a path comes or goes.
+        {
+            var gaps: std.ArrayList([]const u8) = .empty;
+            defer gaps.deinit(gpa);
+            try gaps.appendSlice(gpa, found.omitted_directories);
+            for (found.diagnostics) |diagnostic| try gaps.append(gpa, diagnostic.path);
+            const modules = &self.analyzer.swift_modules;
+            var changed: std.ArrayList([]u8) = .empty;
+            defer {
+                for (changed.items) |key| modules.gpa.free(key);
+                changed.deinit(modules.gpa);
+            }
+            try modules.updateCoverage(gaps.items, found.units_exhausted, &changed);
+            if (changed.items.len > 0) {
+                upkeep.step += 1;
+                for (changed.items) |key| try upkeep.noteChangedHintKey(key);
             }
         }
 

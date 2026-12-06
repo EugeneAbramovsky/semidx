@@ -1,8 +1,9 @@
 //! A deterministic identity over what one complete source discovery scan saw.
 //!
-//! Named `semidx-source-state-v1` ([ADR 014](../../docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
-//! D2). It identifies source discovery input — scan policy, unit paths,
-//! languages, and content, and scan diagnostics — never graph semantics, and it
+//! Named `semidx-source-state-v2` ([ADR 014](../../docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
+//! D2). It identifies source discovery input — scan policy, the directories
+//! that policy kept the walk out of, unit paths, languages, and content, and
+//! scan diagnostics — never graph semantics, and it
 //! never replaces `Snapshot.revision`, which keeps its own process-local
 //! ordering meaning. Two processes scanning the same visible source state under
 //! the same policy compute the same identity; any visible path, byte,
@@ -20,7 +21,7 @@ const scan_mod = @import("scan.zig");
 
 /// The versioned encoding this module implements. Bumping it is a breaking
 /// change to every previously computed identity.
-pub const version_marker = "semidx-source-state-v1";
+pub const version_marker = "semidx-source-state-v2";
 
 /// A source-state identity: 32 raw bytes, rendered at the MCP boundary as 64
 /// lowercase hex characters (`hex_len`, `toHex`, `fromHex`). Internal
@@ -31,8 +32,8 @@ pub const hex_len = 64;
 
 /// Computes the identity of a complete `SourceScan`.
 ///
-/// This sorts its own scratch copies of `scan.units`, `scan.diagnostics`, and
-/// `scan.excluded_directories` before hashing, so the identity does not depend
+/// This sorts its own scratch copies of `scan.units`, `scan.diagnostics`,
+/// `scan.excluded_directories`, and `scan.omitted_directories` before hashing, so the identity does not depend
 /// on the order the scan happened to hold them in — a scan produced by
 /// `discovery.scan` is already sorted, but a hand-built scan (tests, or a
 /// future producer) need not be for this function to agree with another one
@@ -50,6 +51,10 @@ pub fn calculate(gpa: Allocator, scan: scan_mod.SourceScan) Allocator.Error!Sour
     defer gpa.free(excluded_directories);
     std.mem.sort([]const u8, excluded_directories, {}, lessBytes);
 
+    const omitted_directories = try gpa.dupe([]const u8, scan.omitted_directories);
+    defer gpa.free(omitted_directories);
+    std.mem.sort([]const u8, omitted_directories, {}, lessBytes);
+
     var hasher = Sha256.init(.{});
     writeString(&hasher, version_marker);
 
@@ -59,6 +64,9 @@ pub fn calculate(gpa: Allocator, scan: scan_mod.SourceScan) Allocator.Error!Sour
 
     writeU32(&hasher, @intCast(excluded_directories.len));
     for (excluded_directories) |name| writeString(&hasher, name);
+
+    writeU32(&hasher, @intCast(omitted_directories.len));
+    for (omitted_directories) |path| writeString(&hasher, path);
 
     writeU32(&hasher, @intCast(units.len));
     for (units) |scanned_unit| {
@@ -181,6 +189,15 @@ fn scanWith(
     diagnostics: []const scan_mod.ScanDiagnostic,
     excluded_directories: []const []const u8,
 ) scan_mod.SourceScan {
+    return scanOmitting(units, diagnostics, excluded_directories, &.{});
+}
+
+fn scanOmitting(
+    units: []const scan_mod.ScannedUnit,
+    diagnostics: []const scan_mod.ScanDiagnostic,
+    excluded_directories: []const []const u8,
+    omitted_directories: []const []const u8,
+) scan_mod.SourceScan {
     return .{
         .arena = std.heap.ArenaAllocator.init(testing.failing_allocator),
         .root = "test-root",
@@ -188,10 +205,11 @@ fn scanWith(
         .diagnostics = diagnostics,
         .budgets = .{},
         .excluded_directories = excluded_directories,
+        .omitted_directories = omitted_directories,
     };
 }
 
-/// Pinned outputs of `semidx-source-state-v1` over exactly cases 1 and 2 of
+/// Pinned outputs of `semidx-source-state-v2` over exactly cases 1 and 2 of
 /// `fixtures/working_copy_sync/identity_vectors.md` (empty, one-unit: default
 /// policy, `units/unit_01.zig`'s real committed bytes). Computed once from
 /// this implementation and committed so a change to field order, endianness,
@@ -200,10 +218,10 @@ fn scanWith(
 /// requirement to commit fixed vectors rather than only prove internal
 /// equality/inequality.
 /// Recomputed whenever the default exclusion policy, which the encoding
-/// hashes, gains a directory: last when Plan 021 added Swift's `.build`,
-/// `.swiftpm`, and `DerivedData` after Plan 020's `.gradle` and `build`.
-const pinned_empty_vector = "6e6c4a8adcd7d353bb7b769d6705ced1fdf3bf8a4176fcd3b7c0ccfed715308a";
-const pinned_one_unit_vector = "ebac958f9491384595513074c28b7237715a70ff86310cca64527a269524c7b3";
+/// hashes, gains a directory, and whenever the encoding changes: last when
+/// Plan 034 added the omitted directories and moved the marker to v2.
+const pinned_empty_vector = "cc3d7602bd2598110b8a1171705604cb25448a8fb08e6236b97376c9ac096bcf";
+const pinned_one_unit_vector = "8517c7aa0d38e3bbe010152ce81f5bb35bd591acbc04d30ef786e0243459cc53";
 
 test "the encoding matches its pinned fixed vectors" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
@@ -294,6 +312,20 @@ test "a changed exclusion policy with unchanged units and diagnostics changes th
     const before = try calculate(testing.allocator, scanWith(&units, &.{}, &.{"node_modules"}));
     const after = try calculate(testing.allocator, scanWith(&units, &.{}, &.{ "node_modules", "vendor" }));
     try testing.expect(!same(before, after));
+}
+
+test "an omitted directory with unchanged units, diagnostics, and policy changes the identity" {
+    const units = [_]scan_mod.ScannedUnit{unit("Sources/Core/Box.swift", .swift, "struct Box {}\n")};
+
+    const before = try calculate(testing.allocator, scanOmitting(&units, &.{}, &.{"build"}, &.{}));
+    const after = try calculate(testing.allocator, scanOmitting(&units, &.{}, &.{"build"}, &.{"Sources/Core/build"}));
+    const elsewhere = try calculate(testing.allocator, scanOmitting(&units, &.{}, &.{"build"}, &.{"build"}));
+    try testing.expect(!same(before, after));
+    try testing.expect(!same(after, elsewhere));
+
+    const reordered = try calculate(testing.allocator, scanOmitting(&units, &.{}, &.{"build"}, &.{ "z/build", "Sources/Core/build" }));
+    const sorted = try calculate(testing.allocator, scanOmitting(&units, &.{}, &.{"build"}, &.{ "Sources/Core/build", "z/build" }));
+    try testing.expect(same(reordered, sorted));
 }
 
 test "a changed budget with unchanged units, diagnostics, and exclusions changes the identity" {

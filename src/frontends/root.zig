@@ -294,7 +294,7 @@ pub const Analyzer = struct {
                 defer scratch.deinit();
                 var context = swift.Context.empty;
                 if (graph) |repository| {
-                    context = try swift_modules.contextFor(repository, input.unit.id, input.unit.path, scratch.allocator());
+                    context = try swift_modules.contextFor(repository, input.unit.id, input.unit.path, self.swift_modules.coverage(), scratch.allocator());
                     const names = try swift.readerNames(scratch.allocator(), tree.root(), input.unit.bytes);
                     try self.swift_modules.noteReads(repository, input.unit.id, input.unit.path, context, names, scratch.allocator());
                 }
@@ -6106,6 +6106,8 @@ test "Kotlin closed-root bookkeeping that fails at any allocation leaks nothing"
 test {
     _ = kotlin_scope;
     _ = kotlin;
+    _ = swift_modules;
+    _ = clojure_resources;
 }
 
 test "Swift extension identity survives body edits and block reordering, and a header edit is identity loss (ADR 022 section 2)" {

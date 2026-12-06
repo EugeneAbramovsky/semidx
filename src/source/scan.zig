@@ -111,6 +111,15 @@ pub const SourceScan = struct {
     /// caller-owned option memory, and sorted so the identity does not depend on
     /// the order a caller happened to list them in.
     excluded_directories: []const []const u8,
+    /// The root-relative path of every directory the exclusion policy kept the
+    /// walk out of, byte-sorted. Exclusion is policy, not degradation, so these
+    /// are not diagnostics. A frontend rule that needs every source file under
+    /// a directory must still know that the walk did not look there, so the
+    /// source-state identity hashes them (ADR 014 D2).
+    omitted_directories: []const []const u8 = &.{},
+    /// The walk reached its unit budget and skipped every later file. The
+    /// budget diagnostic names only the first skipped path.
+    units_exhausted: bool = false,
 
     pub fn deinit(self: *SourceScan) void {
         self.arena.deinit();

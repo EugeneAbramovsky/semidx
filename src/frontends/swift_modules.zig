@@ -286,12 +286,57 @@ fn hasVersionedManifest(graph: *Graph, package_dir: []const u8, allocator: Alloc
     return false;
 }
 
+/// What the last complete scan did not ingest, as `Modules` keeps it.
+pub const Coverage = struct {
+    /// Byte-sorted root-relative paths: every directory the exclusion policy
+    /// skipped and every scan diagnostic's path.
+    gaps: []const []const u8 = &.{},
+    /// The scan reached its unit budget, so any file may be missing.
+    units_exhausted: bool = false,
+};
+
+/// Whether the gap at `gap` may hide a source of the target scope at
+/// `scope_dir`: it lies below the scope directory with no hidden segment, which
+/// SwiftPM would compile (ADR 022 Probe H), or it is a manifest-named file in
+/// the scope directory or above it, which may be the nearest or a
+/// version-specific manifest.
+pub fn gapAffectsScope(scope_dir: []const u8, gap: []const u8) bool {
+    if (gap.len > scope_dir.len and std.mem.startsWith(u8, gap, scope_dir) and gap[scope_dir.len] == '/') {
+        var segments = std.mem.splitScalar(u8, gap[scope_dir.len + 1 ..], '/');
+        while (segments.next()) |segment| {
+            if (segment.len == 0 or segment[0] == '.') return false;
+        }
+        return true;
+    }
+    if (!isManifestPath(gap)) return false;
+    const directory = directoryOf(gap);
+    if (directory.len == 0) return true;
+    return scope_dir.len > directory.len and std.mem.startsWith(u8, scope_dir, directory) and scope_dir[directory.len] == '/';
+}
+
+/// Why the scan's coverage keeps the scope at `scope_dir` open, if it does.
+fn coverageReason(coverage: Coverage, scope_dir: []const u8, allocator: Allocator) Allocator.Error!?[]const u8 {
+    if (coverage.units_exhausted) {
+        return "the scan reached its unit budget, so the target's sources are not all known";
+    }
+    for (coverage.gaps) |gap| {
+        if (!gapAffectsScope(scope_dir, gap)) continue;
+        return try std.fmt.allocPrint(
+            allocator,
+            "the scan did not ingest `{s}`, and SwiftPM may compile what it holds into this target",
+            .{gap},
+        );
+    }
+    return null;
+}
+
 /// The cross-unit `swift.Context` for the unit `analyzed` at `path`. Strings
 /// are borrowed from the graph or allocated in `allocator`.
 pub fn contextFor(
     graph: *Graph,
     analyzed: model.SourceUnitId,
     path: []const u8,
+    coverage: Coverage,
     allocator: Allocator,
 ) Allocator.Error!swift.Context {
     var context: swift.Context = .{ .repository = true };
@@ -322,6 +367,12 @@ pub fn contextFor(
     };
     if (!eql(u8, layout, "conventional")) {
         context.no_scope = "the nearest manifest's target layout is custom, so a directory need not be one target";
+        return context;
+    }
+
+    if (try coverageReason(coverage, scope_path.scope_dir, allocator)) |why| {
+        scope.open_reason = why;
+        context.scope = scope;
         return context;
     }
 
@@ -361,15 +412,106 @@ pub fn contextFor(
 /// scope's closure and typealiases; `name\x00<scope dir>\x00<name>` for the
 /// types and extensions of one name.
 pub const Modules = struct {
+    gpa: Allocator,
     hints: reader_hints.Readers,
+    /// Owned, byte-sorted, distinct: what the last complete scan did not
+    /// ingest (`Coverage.gaps`).
+    gaps: std.ArrayList([]u8) = .empty,
+    units_exhausted: bool = false,
 
     pub fn init(gpa: Allocator) Modules {
-        return .{ .hints = reader_hints.Readers.init(gpa) };
+        return .{ .gpa = gpa, .hints = reader_hints.Readers.init(gpa) };
     }
 
     pub fn deinit(self: *Modules) void {
+        for (self.gaps.items) |gap| self.gpa.free(gap);
+        self.gaps.deinit(self.gpa);
         self.hints.deinit();
         self.* = undefined;
+    }
+
+    pub fn coverage(self: *const Modules) Coverage {
+        return .{ .gaps = self.gaps.items, .units_exhausted = self.units_exhausted };
+    }
+
+    /// Takes a new scan's coverage: `gaps` are the paths it did not ingest, in
+    /// any order and possibly repeated. Appends to `changed` (owned by the
+    /// caller, allocated in the `Modules` allocator) every hint key whose
+    /// readers may now decide differently: a scope key for a gap that came or
+    /// went below or above its scope, a package key for a manifest-named gap
+    /// in its directory, and every key when the unit budget's state changed.
+    pub fn updateCoverage(
+        self: *Modules,
+        gaps: []const []const u8,
+        units_exhausted: bool,
+        changed: *std.ArrayList([]u8),
+    ) Allocator.Error!void {
+        const gpa = self.gpa;
+        var next: std.ArrayList([]u8) = .empty;
+        errdefer {
+            for (next.items) |gap| gpa.free(gap);
+            next.deinit(gpa);
+        }
+        for (gaps) |gap| {
+            const owned = try gpa.dupe(u8, gap);
+            errdefer gpa.free(owned);
+            try next.append(gpa, owned);
+        }
+        std.mem.sort([]u8, next.items, {}, lessGap);
+        var kept: usize = 0;
+        for (next.items) |gap| {
+            if (kept > 0 and eql(u8, next.items[kept - 1], gap)) {
+                gpa.free(gap);
+                continue;
+            }
+            next.items[kept] = gap;
+            kept += 1;
+        }
+        next.shrinkRetainingCapacity(kept);
+
+        // The gaps that came or went: the symmetric difference of two sorted
+        // lists.
+        var moved: std.ArrayList([]const u8) = .empty;
+        defer moved.deinit(gpa);
+        var old_index: usize = 0;
+        var new_index: usize = 0;
+        while (old_index < self.gaps.items.len or new_index < next.items.len) {
+            if (old_index == self.gaps.items.len) {
+                try moved.append(gpa, next.items[new_index]);
+                new_index += 1;
+            } else if (new_index == next.items.len) {
+                try moved.append(gpa, self.gaps.items[old_index]);
+                old_index += 1;
+            } else switch (std.mem.order(u8, self.gaps.items[old_index], next.items[new_index])) {
+                .lt => {
+                    try moved.append(gpa, self.gaps.items[old_index]);
+                    old_index += 1;
+                },
+                .gt => {
+                    try moved.append(gpa, next.items[new_index]);
+                    new_index += 1;
+                },
+                .eq => {
+                    old_index += 1;
+                    new_index += 1;
+                },
+            }
+        }
+
+        const everything = units_exhausted != self.units_exhausted;
+        var keys = self.hints.readers.keyIterator();
+        while (keys.next()) |key| {
+            if (everything or keyAffected(key.*, moved.items)) {
+                const owned = try gpa.dupe(u8, key.*);
+                errdefer gpa.free(owned);
+                try changed.append(gpa, owned);
+            }
+        }
+
+        for (self.gaps.items) |gap| gpa.free(gap);
+        self.gaps.deinit(gpa);
+        self.gaps = next;
+        self.units_exhausted = units_exhausted;
     }
 
     pub fn noteReader(self: *Modules, unit: model.SourceUnitId, key: []const u8) Allocator.Error!void {
@@ -405,6 +547,29 @@ pub const Modules = struct {
         for (scope.aliases) |alias| try self.noteReader(unit, try nameKey(allocator, scope_path.scope_dir, alias.name));
     }
 };
+
+fn lessGap(_: void, a: []u8, b: []u8) bool {
+    return std.mem.lessThan(u8, a, b);
+}
+
+/// Whether a reader of hint `key` may decide differently once any of `gaps`
+/// came or went.
+fn keyAffected(key: []const u8, gaps: []const []const u8) bool {
+    if (std.mem.startsWith(u8, key, "scope\x00")) {
+        const scope_dir = key["scope\x00".len..];
+        for (gaps) |gap| {
+            if (gapAffectsScope(scope_dir, gap)) return true;
+        }
+        return false;
+    }
+    if (std.mem.startsWith(u8, key, "pkg\x00")) {
+        const directory = key["pkg\x00".len..];
+        for (gaps) |gap| {
+            if (isManifestPath(gap) and eql(u8, directoryOf(gap), directory)) return true;
+        }
+    }
+    return false;
+}
 
 pub fn packageKey(allocator: Allocator, directory: []const u8) Allocator.Error![]const u8 {
     return std.fmt.allocPrint(allocator, "pkg\x00{s}", .{directory});
@@ -530,4 +695,24 @@ pub fn keysOf(graph: *Graph, unit: model.SourceUnitId, gpa: Allocator, out: *std
         errdefer gpa.free(key);
         try out.append(gpa, key);
     }
+}
+
+const testing = std.testing;
+
+test "a gap affects a target scope below it, or as a manifest-named file above it" {
+    try testing.expect(gapAffectsScope("Sources/Core", "Sources/Core/build"));
+    try testing.expect(gapAffectsScope("Sources/Core", "Sources/Core/sub/node_modules"));
+    try testing.expect(gapAffectsScope("Sources/Core", "Sources/Core/Link.swift"));
+    try testing.expect(gapAffectsScope("Pkg/Sources/Core", "Pkg/Package@swift-5.9.swift"));
+    try testing.expect(gapAffectsScope("Sources/Core", "Package.swift"));
+    try testing.expect(gapAffectsScope("Sources/Core", "Sources/Core/Nested/Package.swift"));
+    // SwiftPM compiles nothing hidden (ADR 022 Probe H).
+    try testing.expect(!gapAffectsScope("Sources/Core", "Sources/Core/.build"));
+    try testing.expect(!gapAffectsScope("Sources/Core", "Sources/Core/sub/.cache/x"));
+    // Elsewhere, or a prefix that is not a directory boundary.
+    try testing.expect(!gapAffectsScope("Sources/Core", "Sources/Other/build"));
+    try testing.expect(!gapAffectsScope("Sources/Core", "Sources/CoreKit/build"));
+    try testing.expect(!gapAffectsScope("Sources/Core", "Sources/Core"));
+    try testing.expect(!gapAffectsScope("Sources/Core", "build"));
+    try testing.expect(!gapAffectsScope("Pkg/Sources/Core", "Other/Package.swift"));
 }

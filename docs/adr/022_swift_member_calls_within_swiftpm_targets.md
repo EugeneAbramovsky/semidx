@@ -53,6 +53,23 @@ A `Package.swift` or `Package@swift-*.swift` unit below `P/Sources/<X>` or
 directory as sources of target `<X>` (Probe P). The files below it still have
 that nested manifest as their nearest one.
 
+**Scan coverage.** A scope is closed only over every file SwiftPM may compile
+into it, and the scan can leave such a file out. The last complete scan leaves
+a scope open when:
+- it reached its unit budget;
+- below `P/Sources/<X>` or `P/Tests/<X>`, with no segment starting with `.`,
+  it skipped a directory by the exclusion policy (such as `build`, `target`,
+  or `node_modules`, which SwiftPM compiles like any other) or reported a
+  diagnostic (a file over the size budget, a symbolic link, an unreadable or
+  too-deep directory) (Probe E);
+- it reported a diagnostic on a manifest-named file in `P/Sources/<X>` or a
+  directory above it, which may be the nearest or a version-specific manifest.
+
+The skipped directories are part of the source-state identity
+([ADR 014](014_distinguish_snapshot_analysis_from_working_copy_sync.md) D2), so
+creating, renaming, or removing one is a source change, and the readers of the
+scopes it affects are reanalyzed.
+
 Any other unit has no target scope, and only ADR 018 applies to it. That
 covers:
 - Xcode projects;
@@ -68,16 +85,21 @@ covers:
   - parses;
   - has exactly one top-level `let package = Package(...)`;
   - contains no `#if`;
-  - outside `.package(...)` dependency calls, has no argument labelled `path`,
-    `sources`, `exclude`, or `resources`;
+  - has no `path`, `sources`, `exclude`, or `resources` name anywhere,
+    except a `path:` argument of a `.package(...)` dependency call whose value
+    is a plain string literal;
 - `custom` otherwise.
 
 `path:` can point a target anywhere, `sources:` can split a directory, and
 `exclude:` can remove a file. `resources:` with `.copy` or `.process` takes
 the Swift files of the named directory out of compilation (Probe S). Each one
 breaks "directory equals module", so any of them turns the whole package off.
-The frontend reads these names anywhere outside `.package(...)` calls, so a
-later assignment such as `package.targets[0].path = ...` counts too. A manifest with no such `package`
+The frontend reads these names anywhere, so a
+later assignment such as `package.targets[0].path = ...` counts too. A
+dependency's literal `path:` names another package's directory and executes
+nothing. Every other argument of a `.package(...)` call is an expression that
+can run code. A closure there that assigns `core.exclude` removes a file from
+target `Core` (Probe D), so it is read like the rest of the manifest. A manifest with no such `package`
 binding records no entity, and its package has no target scope.
 
 The scope is read from paths and the manifest entity alone. Neither `swift
@@ -346,7 +368,10 @@ The cost is coverage, which follows Follow-up 026's acceptance direction:
 - Some ADR 018 facts become unresolved under amended condition 2.
 - Swift units read other units through the projection for the first time, so a
   Swift edit can reanalyze other Swift units of its target.
-- The scan policy and identity vectors do not change. There is no shared-core
+- The scan policy does not change. Since the Plan 034 closure review, the
+  scan records the directories that policy skips, and the source-state
+  identity hashes them (ADR 014 D2, `semidx-source-state-v2`), so a scope's
+  coverage is part of the observed source state. There is no shared-core
   kind, persistence, or semantic contract version.
 
 ## Verification Evidence And Planned Checks
@@ -419,6 +444,26 @@ declares `extension Box { func pick() -> Int { return 41 } }`.
   'PackageDescription'`. A nested manifest does not take its directory out of
   the enclosing target.
 
+### Evidence from the Plan 034 closure review
+
+Amended on 2026-12-06 after the independent Plan 034 closure review found
+two false facts. As before, each amendment closes fewer scopes and admits no
+new fact. Same toolchain, offline, `swift run --disable-sandbox Core`.
+
+- **Probe E:** `Box.run()` calls `pick(7)`; `Sources/Core/More.swift` declares
+  `extension Box { func pick() -> Int { 41 } }` and
+  `Sources/Core/build/Overload.swift` declares
+  `extension Box { func pick(_ value: Int) -> Int { value + 100 } }`. The build
+  compiled the file under `build` and printed `107`. The scan skips `build` by
+  policy, so the graph had recorded a fact naming the zero-argument `pick`.
+- **Probe D:** The manifest binds `let core = Target.executableTarget(name:
+  "Core")`, lists `targets: [core]`, and declares the dependency
+  `.package(path: { core.exclude = ["More.swift"]; return "Dependency" }())`
+  on a local package. `Box.run()` calls `pick()`, `More.swift` declares
+  `Box.pick()` returning 41, and `Globals.swift` declares a global `pick()`
+  returning 99. The build excluded `More.swift` and printed `99`. With
+  `.package(path: "Dependency")` and no closure, the same sources printed `41`.
+
 ### Not probed
 
 - Whether a file-scope freestanding or `peer` macro can expand to an
@@ -435,11 +480,13 @@ Plan 025 must add tests proving:
 - manifest reading:
   - `conventional` and `custom` (`path:`, `sources:`, `exclude:`,
     `resources:`, `#if`, two bindings, no literal name);
-  - `.package(path:)` stays conventional;
+  - `.package(path: "<literal>")` stays conventional, and any other
+    `.package(...)` argument is read like the rest of the manifest;
   - the nearest manifest decides;
 - target scopes: `Sources/<X>` and `Tests/<X>` with subdirectories; no scope
   for other roots, Xcode-shaped trees, custom manifests, and hidden files and
-  directories; an open scope for a manifest nested in the target directory;
+  directories; an open scope for a manifest nested in the target directory,
+  and for a directory the scan skipped or a scan diagnostic below the scope;
 - `extension`, `typealias`, and `package` entities, labels, and identities:
   - merged same-header blocks;
   - a header edit as identity loss, and a body edit or block reorder as

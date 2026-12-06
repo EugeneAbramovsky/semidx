@@ -367,9 +367,9 @@ source-organization facts such as repository/file entities and containment. It
 does not by itself establish program relationships.
 
 **source-state identity** — A deterministic value over one complete source
-discovery scan's visible input: its scan policy, every scanned unit's path,
-language, and content identity, and every scan diagnostic, in a fixed
-normalized order. It identifies what discovery observed, not graph semantics:
+discovery scan's visible input: its scan policy, every directory that policy
+kept the walk out of, every scanned unit's path, language, and content
+identity, and every scan diagnostic, in a fixed normalized order. It identifies what discovery observed, not graph semantics:
 two processes scanning the same visible source state under the same policy
 produce the same identity, and the same identity under another producer
 version may still yield different assertions. It is not a semantic identity
@@ -422,6 +422,8 @@ sync leaves the previous snapshot and its source-state identity paired.
 directory and the `Sources/<X>` or `Tests/<X>` directory below it, when that
 manifest's layout reads `conventional`: the files one SwiftPM target compiles.
 It is analysis context read from paths and the manifest entity, not a node.
+It stays open while the last scan skipped a directory or reported a
+diagnostic below it, since SwiftPM may compile what the scan did not read.
 [ADR 022](docs/adr/022_swift_member_calls_within_swiftpm_targets.md)
 
 **tool schema** — A consumer-interface schema that advertises the accepted

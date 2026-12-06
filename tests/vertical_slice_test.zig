@@ -10575,6 +10575,52 @@ test "Swift target scopes resolve member calls across the files of one SwiftPM t
             .callee = "pick",
             .reason = "not under `Sources/<target>/`",
         },
+        .{
+            .label = "an overload in a target directory the scan excludes, which SwiftPM compiles",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { pick(7) }\n}\n" }, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/build/Overload.swift", "extension Box {\n    func pick(_ value: Int) -> Int { value + 100 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "the scan did not ingest `Sources/Core/build`",
+        },
+        .{
+            .label = "an excluded hidden directory in the target, which SwiftPM does not compile",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/.build/Overload.swift", "extension Box {\n    func pick(_ value: Int) -> Int { value }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "an excluded directory in another target and at the package root",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Other/build/Overload.swift", "extension Box {\n    func pick(_ value: Int) -> Int { value }\n}\n" }, .{ "build/Out.swift", "let out = 1\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "a dependency path written as a plain literal",
+            .files = &.{ .{ "Package.swift", "let package = Package(name: \"Demo\", dependencies: [.package(path: \"Dependency\")])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "a dependency argument that runs code excluding a source",
+            .files = &.{
+                .{ "Package.swift", "let core = Target.executableTarget(name: \"Core\")\nlet package = Package(name: \"Demo\", dependencies: [.package(path: { core.exclude = [\"More.swift\"]; return \"Dependency\" }())], targets: [core])\n" },
+                box_calls_pick,
+                .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" },
+            },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
+        .{
+            .label = "a dependency path that is not a plain literal",
+            .files = &.{ .{ "Package.swift", "let dir = \"Dependency\"\nlet package = Package(name: \"Demo\", dependencies: [.package(path: dir)])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
     };
     for (cases) |case| try expectSwiftScopeCase(case);
 }
@@ -10707,6 +10753,47 @@ test "Swift target-scope calls after provider, manifest, hazard, move, and parse
     try expectSwiftRunCall(&tree, "an extension through a new alias", false, "more than one member named `pick`");
 }
 
+test "Swift target-scope calls after scan coverage and dependency-argument edits equal a fresh index" {
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+    const closure_manifest = "let core = Target.executableTarget(name: \"Core\")\nlet package = Package(name: \"Demo\", dependencies: [.package(path: { core.exclude = [\"More.swift\"]; return \"Dependency\" }())], targets: [core])\n";
+    const literal_manifest = "let package = Package(name: \"Demo\", dependencies: [.package(path: \"Dependency\")])\n";
+    try tree.write(swift_manifest[0], swift_manifest[1]);
+    try tree.write("Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n}\n");
+    try tree.write("Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n");
+    try tree.write("Sources/Tool/Main.swift", "struct Tool {\n    func go() -> Int { 1 }\n}\n");
+    try expectSwiftRunCall(&tree, "initial", true, "");
+
+    // An excluded directory is a gap whether or not it holds anything yet.
+    try tree.tmp.dir.createDirPath(testing.io, "Sources/Core/build");
+    try expectSwiftRunCall(&tree, "an empty excluded directory created in the target", false, "the scan did not ingest `Sources/Core/build`");
+    try tree.write("Sources/Core/build/Overload.swift", "extension Box {\n    func pick(_ value: Int) -> Int { value + 100 }\n}\n");
+    try expectSwiftRunCall(&tree, "an overload written into it", false, "the scan did not ingest `Sources/Core/build`");
+    try tree.move("Sources/Core/build", "Sources/Core/.build");
+    try expectSwiftRunCall(&tree, "the directory hidden", true, "");
+    try tree.move("Sources/Core/.build", "Sources/Core/build");
+    try expectSwiftRunCall(&tree, "the directory unhidden", false, "the scan did not ingest `Sources/Core/build`");
+    try tree.tmp.dir.deleteTree(testing.io, "Sources/Core/build");
+    try expectSwiftRunCall(&tree, "the directory removed", true, "");
+    try tree.tmp.dir.createDirPath(testing.io, "Sources/Tool/build");
+    try expectSwiftRunCall(&tree, "an excluded directory in another target", true, "");
+
+    // A scan diagnostic in the target is a gap too.
+    try tree.write("Outside.txt", "let outside = 1\n");
+    tree.tmp.dir.symLink(testing.io, "../../Outside.txt", "Sources/Core/Link.swift", .{}) catch |err| switch (err) {
+        error.AccessDenied, error.Unexpected => return error.SkipZigTest,
+        else => return err,
+    };
+    try expectSwiftRunCall(&tree, "a symbolic link added to the target", false, "the scan did not ingest `Sources/Core/Link.swift`");
+    try tree.remove("Sources/Core/Link.swift");
+    try expectSwiftRunCall(&tree, "the symbolic link removed", true, "");
+
+    try tree.write("Package.swift", closure_manifest);
+    try expectSwiftRunCall(&tree, "a dependency argument that runs code", false, "layout is custom");
+    try tree.write("Package.swift", literal_manifest);
+    try expectSwiftRunCall(&tree, "a plain literal dependency path", true, "");
+}
+
 test "Swift SwiftPM fixture package resolves target-scope calls end to end (Plan 025 Stage 4)" {
     const root = try std.fs.path.join(testing.allocator, &.{
         std.fs.path.dirname(build_options.fixtures_dir).?,
@@ -10766,6 +10853,10 @@ const ClojureAliasCase = struct {
 
 const clj_provider: SwiftFile = .{ "demo/provider.clj", "(ns demo.provider)\n(defn value [x] (str \"provider:\" x))\n" };
 const clj_other: SwiftFile = .{ "demo/other.clj", "(ns demo.other)\n(defn value [x] (str \"other:\" x))\n" };
+/// A provider whose body nests deeper than the Clojure frontend reads.
+const clj_deep_opens: [80]u8 = @splat('[');
+const clj_deep_closes: [80]u8 = @splat(']');
+const clj_deep_provider = "(ns demo.provider)\n(defn value [x] " ++ clj_deep_opens ++ clj_deep_closes ++ ")\n";
 const clj_caller: SwiftFile = .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [x]\n  (p/value x))\n" };
 
 fn expectClojureAliasCase(case: ClojureAliasCase) !void {
@@ -10810,6 +10901,11 @@ test "Clojure alias calls resolve through a closed source root under ADR 028" {
         .{ .label = "a provider declaring another namespace", .files = &.{ .{ "demo/provider.clj", "(ns demo.elsewhere)\n(defn value [x] x)\n" }, clj_caller }, .reason = "does not declare namespace `demo.provider`" },
         .{ .label = "a provider with an unsupported form", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(def limit 1)\n(defn value [x] x)\n" }, clj_caller }, .reason = "file surface outside the admitted shape" },
         .{ .label = "a provider with metadata", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn ^:dynamic value [x] x)\n" }, clj_caller }, .reason = "file surface outside the admitted shape" },
+        .{ .label = "a provider nested deeper than the surface is read", .files = &.{ .{ "demo/provider.clj", clj_deep_provider }, clj_caller }, .reason = "file surface outside the admitted shape" },
+        .{ .label = "an excluded directory a require can reach", .files = &.{ clj_provider, clj_caller, .{ "demo/target/impostor.clj", "(ns demo.provider)\n(defn value [x] x)\n" } }, .reason = "the scan of the Clojure closed root is incomplete" },
+        .{ .label = "an excluded hidden directory, which no require reaches", .files = &.{ clj_provider, clj_caller, .{ ".cache/impostor.clj", "(ns demo.provider)\n(defn value [x] x)\n" } }, .fact = .{ "demo/provider.clj", "value" } },
+        .{ .label = "an excluded hyphenated directory, which no require reaches", .files = &.{ clj_provider, clj_caller, .{ "zig-out/impostor.clj", "(ns demo.provider)\n(defn value [x] x)\n" } }, .fact = .{ "demo/provider.clj", "value" } },
+        .{ .label = "an excluded directory outside the root", .root = "src", .files = &.{ .{ "src/demo/provider.clj", clj_provider[1] }, .{ "src/demo/caller.clj", clj_caller[1] }, .{ "target/impostor.clj", "(ns demo.provider)\n(defn value [x] x)\n" } }, .caller = .{ "src/demo/caller.clj", "run" }, .fact = .{ "src/demo/provider.clj", "value" } },
         .{ .label = "a provider with an attribute map", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn value {:private true} [x] x)\n" }, clj_caller }, .reason = "file surface outside the admitted shape" },
         .{ .label = "a provider redefining defn", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn defn [x] x)\n(defn value [x] x)\n" }, clj_caller }, .reason = "file surface outside the admitted shape" },
         .{ .label = "a provider declaring the name twice", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn value [x] x)\n(defn value [x] (str x))\n" }, clj_caller }, .reason = "declares `value` more than once" },
@@ -10825,6 +10921,35 @@ test "Clojure alias calls resolve through a closed source root under ADR 028" {
         .{ .label = "a caller outside the root", .root = "src", .files = &.{ .{ "src/demo/provider.clj", clj_provider[1] }, .{ "demo/caller.clj", clj_caller[1] } }, .reason = "names nothing defined in the analyzed source unit" },
     };
     for (cases) |case| try expectClojureAliasCase(case);
+}
+
+test "a Clojure form nested far deeper than the frontend reads is indexed with and without a closed root" {
+    // The shape of the review reproduction: one ordinary function whose body
+    // is a vector nested 128,000 times, under the scan's size budget.
+    const depth = 128_000;
+    const head = "(ns demo.deep)\n(defn f [x]\n  ";
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(testing.allocator);
+    try bytes.appendSlice(testing.allocator, head);
+    try bytes.appendNTimes(testing.allocator, '[', depth);
+    try bytes.appendNTimes(testing.allocator, ']', depth);
+    try bytes.appendSlice(testing.allocator, ")\n");
+
+    for ([_]?[]const u8{ null, "." }) |root| {
+        var tree = try Tree.initWithOptions(testing.allocator, .{ .clojure_closed_root = root });
+        defer tree.deinit();
+        try tree.write("demo/deep.clj", bytes.items);
+        try tree.write(clj_provider[0], clj_provider[1]);
+        try tree.write(clj_caller[0], clj_caller[1]);
+        _ = try tree.rescan();
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try testing.expect(snap.findDefinition("demo/deep.clj", "f") != null);
+        const caller = snap.findDefinition("demo/caller.clj", "run").?;
+        const provider = snap.findDefinition("demo/provider.clj", "value").?;
+        const facts = snap.countRelationships(.{ .kind = .calls, .source = caller.id, .target = provider.id, .resolution = .fact });
+        try testing.expectEqual(@as(usize, if (root == null) 0 else 1), facts);
+    }
 }
 
 /// Checks the tree's incremental Clojure calls against a fresh index of the
@@ -10917,6 +11042,17 @@ test "Clojure alias calls after provider and alias edits equal a fresh index, an
     try expectClojureRunCall(&tree, "a redeclaring unit added", null, "also declares namespace `demo.provider`");
     try tree.remove("demo/impostor.clj");
     try expectClojureRunCall(&tree, "the redeclaring unit removed", .{ "demo/provider.clj", "value" }, "");
+
+    // A directory the exclusion policy skips may hold a redeclaring unit, so
+    // the scan no longer establishes the root's resources while it is there.
+    try tree.write("demo/target/impostor.clj", "(ns demo.provider)\n(defn value [x] (str \"impostor:\" x))\n");
+    try expectClojureRunCall(&tree, "an excluded directory a require can reach created", null, "the scan of the Clojure closed root is incomplete");
+    try tree.move("demo/target", "demo/zig-out");
+    try expectClojureRunCall(&tree, "the excluded directory renamed out of require's reach", .{ "demo/provider.clj", "value" }, "");
+    try tree.move("demo/zig-out", "demo/target");
+    try expectClojureRunCall(&tree, "the excluded directory renamed back", null, "the scan of the Clojure closed root is incomplete");
+    try tree.tmp.dir.deleteTree(testing.io, "demo/target");
+    try expectClojureRunCall(&tree, "the excluded directory removed", .{ "demo/provider.clj", "value" }, "");
 
     try tree.write(clj_provider[0], "(ns demo.provider)\n(defn value [x] (str x)\n");
     try expectClojureRunCall(&tree, "provider parse broken", null, "is not current");

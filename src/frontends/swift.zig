@@ -19,9 +19,12 @@ pub const capabilities: contract.Capabilities = .{
     .coverage_note = "top-level classes, structs, enums, actors, protocols and functions, " ++
         "file-scope extensions merged by header, file-scope and member typealiases, " ++
         "the direct methods of types and extensions, and a Package.swift package binding; " ++
-        "calls in their bodies, where a bare, `self.`, or `Self.` callee is a fact only " ++
-        "inside a closed private or fileprivate class or struct under ADR 018, and every " ++
-        "other call stays unresolved",
+        "calls in their bodies, where a bare, `self.`, or `Self.` callee is a fact " ++
+        "inside a closed private or fileprivate class or struct under ADR 018, or across " ++
+        "the files of one conventional SwiftPM target under ADR 022 when the class or " ++
+        "struct and every extension that may extend it declare exactly one member of that " ++
+        "name; a target stays open while the scan skipped a directory or reported a " ++
+        "diagnostic in it, and every other call stays unresolved",
 };
 
 /// Labels that record a unit's module surface (ADR 022 section 2). A list
@@ -805,6 +808,14 @@ fn packageCall(node: ts.Node, source: []const u8) ?ts.Node {
     return if (isPackageConstruction(value, source)) value else null;
 }
 
+/// The text of a one-line string literal without interpolation.
+fn plainStringLiteral(value: ts.Node, source: []const u8) ?[]const u8 {
+    if (!kind(value, "line_string_literal") or value.namedChildCount() != 1) return null;
+    const text = value.namedChild(0).?;
+    if (!kind(text, "line_str_text")) return null;
+    return text.text(source);
+}
+
 /// The `name:` argument of a `Package(...)` call when it is a plain string
 /// literal without interpolation.
 fn literalPackageName(call: ts.Node, source: []const u8) ?[]const u8 {
@@ -816,12 +827,31 @@ fn literalPackageName(call: ts.Node, source: []const u8) ?[]const u8 {
         const label = argument.childByFieldName("name") orelse continue;
         if (!eql(u8, label.text(source), "name")) continue;
         const value = argument.childByFieldName("value") orelse return null;
-        if (!kind(value, "line_string_literal") or value.namedChildCount() != 1) return null;
-        const text = value.namedChild(0).?;
-        if (!kind(text, "line_str_text")) return null;
-        return text.text(source);
+        return plainStringLiteral(value, source);
     }
     return null;
+}
+
+/// Notes the start of every `path: "<literal>"` argument of a `.package(...)`
+/// dependency call: it names another package's directory, executes nothing,
+/// and changes no target of this one.
+fn noteLiteralDependencyPaths(
+    gpa: Allocator,
+    exempt: *std.ArrayList(u32),
+    call: ts.Node,
+    source: []const u8,
+) Allocator.Error!void {
+    const suffix = child(call, "call_suffix") orelse return;
+    const arguments = child(suffix, "value_arguments") orelse return;
+    var items = arguments.namedChildren();
+    while (items.next()) |argument| {
+        if (!kind(argument, "value_argument")) continue;
+        const label = argument.childByFieldName("name") orelse continue;
+        if (!eql(u8, label.text(source), "path")) continue;
+        const value = argument.childByFieldName("value") orelse continue;
+        if (plainStringLiteral(value, source) == null) continue;
+        try exempt.append(gpa, argument.startByte());
+    }
 }
 
 /// `.package(...)` in a manifest: a dependency, whose `path:` names another
@@ -857,20 +887,26 @@ fn readManifest(analysis: *Analysis, root: ts.Node) !?Manifest {
 }
 
 /// The rest of ADR 022's `conventional` layout: no `#if`, exactly one
-/// `Package(...)` construction, and outside `.package(...)` dependency calls
-/// no `path`, `sources`, `exclude`, or `resources` name at all, whether written as an
-/// argument label or as a member assigned later. Reading the name anywhere
-/// over-approximates both forms.
+/// `Package(...)` construction, and no `path`, `sources`, `exclude`, or
+/// `resources` name at all, whether written as an argument label or as a
+/// member assigned later. Reading the name anywhere over-approximates both
+/// forms. The one exemption is a `.package(...)` dependency's `path:` argument
+/// whose value is a plain string literal; every other part of a dependency
+/// call is read too, since its arguments are expressions that can run code
+/// which changes a target.
 fn conventionalManifest(analysis: *Analysis, root: ts.Node) !bool {
     const gpa = analysis.builder.gpa;
     const source = analysis.source;
     var constructions: usize = 0;
+    var exempt: std.ArrayList(u32) = .empty;
+    defer exempt.deinit(gpa);
     var stack: std.ArrayList(ts.Node) = .empty;
     defer stack.deinit(gpa);
     try stack.append(gpa, root);
     while (stack.pop()) |node| {
         if (kind(node, "directive")) return false;
-        if (isDependencyCall(node, source)) continue;
+        if (kind(node, "value_argument") and std.mem.indexOfScalar(u32, exempt.items, node.startByte()) != null) continue;
+        if (isDependencyCall(node, source)) try noteLiteralDependencyPaths(gpa, &exempt, node, source);
         if (isPackageConstruction(node, source)) constructions += 1;
         if (kind(node, "simple_identifier")) {
             const name = identifierText(node, source);

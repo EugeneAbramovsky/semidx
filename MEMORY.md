@@ -154,7 +154,7 @@ documents that own history, rationale, and evidence.
   under ADR 018, or across one conventional SwiftPM target under
   [ADR 022](docs/adr/022_swift_member_calls_within_swiftpm_targets.md) through
   `swift_modules` (`.external` targets, provider dependencies, `Upkeep` scope
-  and name aspects; [matrix](docs/spec/capability_matrix.md#swift)).
+  and name aspects, scope open over scan gaps; [matrix](docs/spec/capability_matrix.md#swift)).
 - `Index.applyScan` registers every added unit before analyzing any, and
   `Upkeep` reanalyzes a unit that read a provider analyzed later in the same
   batch; scan renames and `Index.renameUnit` seed dependency propagation. So a
@@ -206,7 +206,7 @@ documents that own history, rationale, and evidence.
   snapshot-bound cursors, and context traversal to depth 3. These are consumer
   mechanics, not graph semantics; exact fields and limits belong to the
   [MCP reference](docs/mcp/local_preview.md#detail-levels-and-budgets).
-- `semidx_sync` keeps the previous snapshot and identity paired on failure,
+- `semidx_sync` (identity `semidx-source-state-v2`, skipped directories included) keeps snapshot and identity paired on failure,
   rebuilds from the same scan after a failed reconciliation, and skips
   reconciliation when nothing changed (`src/mcp/sync.zig`);
   [Follow-up 028](docs/followups/028_java_new_package_refresh_allocation_failure.md)
@@ -313,8 +313,8 @@ documents that own history, rationale, and evidence.
   and keep dogfood-only coverage such as [006](docs/followups/006_zig_cross_unit_and_member_calls.md) behind application needs.
 - Active: [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
   qualifies one cross-file `semidx_call_path` per preview language; Swift is
-  delivered (Plan 025) and the Clojure alias slice (ADR 028) implemented; the
-  final seven-language replay remains.
+  delivered (Plan 025), Clojure (ADR 028) and the seven-path replay done; the
+  closure review's three blockers are fixed and await its recheck.
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.

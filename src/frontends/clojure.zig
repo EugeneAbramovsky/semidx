@@ -170,11 +170,19 @@ const Surface = struct {
     aliases: []const Alias = &.{},
 };
 
+/// Whether `node` carries metadata anywhere below it. A form nested deeper
+/// than `max_depth` is not read and counts as carrying it, so the surface that
+/// asked is withheld rather than admitted unread.
 fn hasMeta(node: ts.Node) bool {
+    return metaBelow(node, 0);
+}
+
+fn metaBelow(node: ts.Node, depth: u32) bool {
+    if (depth >= max_depth) return true;
     if (std.mem.indexOf(u8, node.kind(), "meta") != null) return true;
     var children = node.namedChildren();
     while (children.next()) |child| {
-        if (hasMeta(child)) return true;
+        if (metaBelow(child, depth + 1)) return true;
     }
     return false;
 }

@@ -312,7 +312,7 @@ The copies equal the committed fixtures after the replay.
 | --- | --- |
 | All seven rows include a confirmed cross-file step | met, table above |
 | The two new families have negative and edit evidence | met: Plan 025 and Stage 2 tests, and the withdrawal and recovery table |
-| The independent review accepts closure | **open**: the reviews recorded here and in the Plan 025 log are the executing agent's own |
+| The independent review accepts closure | **open**: the independent review below blocked closure on three findings; fix cycle 1 awaits its recheck |
 | Plan and log `completed` | open until the review |
 
 The plan and this log stay `in_progress` until an independent reviewer
@@ -397,3 +397,126 @@ ReleaseSafe `semidx-mcp`, Zig 0.17.1, Swift 6.4.2, and Clojure 1.12.6.
 **Decision: closure blocked.** Keep Plan 034 in progress for the three
 findings above. The seven positive paths and the earlier fix probes remain
 verified. Recheck the original cases and their positive controls after fixes.
+
+## Review Fix Cycle 1, 2026-12-06
+
+Fixes for the three blockers of the independent review above, made on `dev`
+after `9037b14` by the executing agent. The independent recheck the review
+asks for is still open.
+
+### Findings and resolutions
+
+| Finding | Reproduced before the fix | Resolution |
+| --- | --- | --- |
+| P1: Swift treats targets with omitted sources as closed | ReleaseSafe build of `9037b14`: `swift run` printed `107`; MCP returned a current fact from `Box.run` to the zero-argument `pick` in `More.swift` | The scan records every directory the exclusion policy skipped (`SourceScan.omitted_directories`) and whether the unit budget ran out. The source-state identity hashes the skipped paths (`semidx-source-state-v2`, ADR 014 D2 amendment), so creating one is a source change. `swift_modules` keeps the paths the last scan did not ingest, skipped directories and diagnostic paths. A scope stays open when one lies below its directory with no hidden segment, when a manifest-named one lies at or above it, or when the unit budget ran out. A change wakes the readers of the affected scope and package keys (ADR 022 section 1, Probe E). |
+| P1: Swift ignores manifest side effects inside `.package(...)` | `swift run` printed `99`; MCP returned a current fact to `More.swift` | `conventionalManifest` reads dependency calls like the rest of the manifest. Only a `path:` argument with a plain string literal value is exempt (ADR 022 section 1, Probe D). |
+| P2: Clojure metadata scanning exhausts the stack | The 256,031-byte reproduction aborted with SIGABRT in `hasMeta`, by default and with `--clojure-closed-root .` | `hasMeta` stops at the frontend's `max_depth` of 64 and treats a deeper form as metadata, so the surface is withheld rather than read in part. |
+
+The Clojure closed root had the P1 gap too: it was blocked only by a scan
+diagnostic inside it. It is now also blocked by a skipped directory or a spent
+unit budget. A Probe G oracle on Clojure 1.12.6 narrowed the rule so that
+`.git` does not block every `.` root. A task-owned nREPL 1.6.0 on port 7890 ran
+with the probe root on the classpath, and was stopped and verified gone
+afterwards. `root-resource` writes every `.` of a namespace as `/` and every
+`-` as `_`. `(require '.git.x)` therefore looks for `/git/x.clj`, `(require
+'demo..cache.x)` for `demo//cache/x.clj`, and `(require 'zig-out.y)` for
+`zig_out/y.clj`, and none of them loads the file present at `.git/x.clj`,
+`demo/.cache/x.clj`, or `zig-out/y.clj`. A gap blocks the root only where a
+`require` can reach, which means no segment below the root starts with `.` or
+contains `-` (ADR 028 amendment). Kotlin closed roots may have the same gap. That
+is not reproduced and is recorded as
+[Follow-up 030](../followups/030_kotlin_closed_root_skipped_directories.md).
+
+The Swift frontend's declared `coverage_note` predated ADR 022 and named only
+the single-unit rule. It now names the target-scope rule and its scan-coverage
+condition. The MCP preview does not expose that note: `semidx_health` lists
+only parser availability per language. Exposing analysis rules through MCP is
+the newer
+[MCP capability discovery requirement](../../SPEC.md#mcp-capability-discovery),
+which this cycle does not implement. For people, the rules are documented in
+the [capability matrix](../spec/capability_matrix.md#swift), and every
+unresolved call names its reason.
+
+### Tests and mutation checks
+
+New tests:
+- discovery records skipped directories where it meets them, and sets
+  `units_exhausted`;
+- the identity changes with a skipped directory, independent of its order,
+  and both pinned vectors are recomputed for v2;
+- `gapAffectsScope` and `mayHideResource` unit tables;
+- six Swift target-scope cases: the review's overload under `build`, a hidden
+  `.build`, a skipped directory in another target and at the package root, a
+  literal dependency path, a code-running dependency argument, and a
+  non-literal dependency path;
+- a Swift edit-history parity test over an empty skipped directory, its
+  contents, hiding it, removing it, a symbolic link in the target, and the two
+  manifest shapes;
+- five Clojure alias cases: a provider deeper than the surface is read, and
+  skipped directories that a `require` can reach, that are hidden, that are
+  hyphenated, or that lie outside the root;
+- Clojure parity steps for a skipped directory that is created, renamed out
+  of `require`'s reach, renamed back, and removed;
+- the review's 128,000-deep form, indexed by default and with the closed root.
+
+Each mutation below was applied alone. `zig build test` failed in each case,
+naming the expected tests:
+
+| Mutation | Failing tests |
+| --- | --- |
+| Swift coverage ignored in `contextFor` | target-scope table (overload under `build`), coverage parity |
+| Coverage change wakes no reader | coverage parity, step "an empty excluded directory created in the target" |
+| Dependency call subtree skipped again | target-scope table (code-running argument), coverage parity |
+| Unbounded `hasMeta` | Clojure table (deep provider); the 128,000-deep test terminated with SIGABRT |
+| Clojure ignores skipped directories | Clojure table and parity (reachable skipped directory) |
+| Clojure gaps not filtered by `require` reach | `mayHideResource` table, Clojure table and parity (hidden, hyphenated) |
+| Identity omits skipped directories | identity test |
+| Scanner records nothing | discovery tests, Swift table and parity, Clojure table |
+
+### Replay on the fixed tree
+
+One ReleaseSafe build of the fixed tree was used (`semidx-mcp` SHA-256
+`40a85c59686524486c7e3170806f6db648e079c33931b401419456c336626c5a`). It was
+built before the `coverage_note` text changed, and that text does not affect
+analysis.
+
+- **Review reproductions.** The P1 `build` case and the P1 dependency-closure
+  case are now `unresolved`. The first names "the scan did not ingest
+  `Sources/Core/build`"; the second names a custom layout. The P2 file exits
+  0 in both startup modes.
+- **Positive controls.** Without `build/`, and with `.package(path:
+  "Dependency")`, each run of `swift run` printed `41`, and MCP returned a
+  current fact to `More.swift`. For the Clojure fixture copy, MCP returned a
+  current fact to `demo/provider.clj` with the deep file present.
+- **Long-lived server against a fresh process.** At every step the call
+  matched a fresh process. The Swift steps:
+  - `mkdir Sources/Core/build`, then the overload added;
+  - the directory renamed to `.build` and back, then removed;
+  - `build` created at the package root and in another target;
+  - a symbolic link added to the target and removed;
+  - the manifest switched to the closure and back.
+
+  The Clojure steps were `demo/target` and `node_modules` created and
+  removed.
+- **The seven Stage 3 paths.** Each returned `found` with current facts from
+  its own frontend. The call sites matched Stage 3: Java
+  `SingleRouterChain.java:289` (3 hops, 73 candidates), Kotlin `Callers.kt:51`,
+  Python `consumer.py:3`, Elixir `lib/service.ex:8`, Zig `session.zig:44`,
+  Swift `Sources/Core/Box.swift:6`, and Clojure `demo/caller.clj:4`.
+- **Provider withdrawal and recovery.** Swift and Clojure each gave `found`,
+  then `unresolved` with the Stage 3 reasons, then `found` again. Every server
+  exited 0, and each fixture copy still equals its committed fixture.
+
+### Verification
+
+| Command | Result |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Zig 0.17.1 matches |
+| `zig fmt --check build.zig src tests` | pass |
+| `zig build test-core test test-mcp --summary all` | 28/28 steps succeeded |
+| `zig build preview-gate` | exit 0 |
+| `./scripts/check-plan-status.sh --check`, `./scripts/check-register-status.sh --check`, `./scripts/check-readme-stewardship.sh --all` | no drift |
+| `wc -l MEMORY.md RULES.md` | 349 and 178 |
+
+The plan and this log stay `in_progress` until an independent reviewer
+rechecks these fixes and accepts closure.

@@ -57,6 +57,24 @@ The lookup uses the namespace and written alias. Missing, ambiguous,
 private, stale, out-of-root and unsupported targets stay unresolved with
 the qualifier preserved. A partial scan that cannot establish resource
 visibility withholds the new facts until a complete scan succeeds.
+
+**Amendment, 2026-12-06 (Plan 034 closure review).** A scan is partial for
+the root when it reached its unit budget, or when, inside the root or above
+it, it reported a diagnostic or skipped a directory by the exclusion policy
+(such as `target` or `build`), wherever a `require` can reach. `require`
+derives a resource path from the namespace by writing every `.` as `/` and
+every `-` as `_`. No resource path therefore has a segment that starts with
+`.` or contains `-`, so `.git`, `.cache`, or `zig-out` below the root hides
+nothing a `require` loads; loading any other path is custom loading, which the
+assertion excludes. Probe G on Clojure 1.12.6 confirmed both: `(require
+'.git.x)` looks for `/git/x.clj`, `(require 'demo..cache.x)` for
+`demo//cache/x.clj`, and `(require 'zig-out.y)` for `zig_out/y.clj`, and each
+failed to find the file present at `.git/x.clj`, `demo/.cache/x.clj`, or
+`zig-out/y.clj`. The skipped directories are part of the source-state identity
+([ADR 014](014_distinguish_snapshot_analysis_from_working_copy_sync.md) D2), so
+one appearing or leaving rechecks every resource reader. The file surface is
+read to a bounded depth; a form nested deeper is treated as metadata, so the
+surface is withheld instead of read in part.
 With the option omitted, the existing Clojure preview is the baseline.
 
 The fact is a `CALLS` relationship to the current source declaration behind

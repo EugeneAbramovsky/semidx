@@ -170,6 +170,8 @@ pub fn scanDir(
     std.mem.sort(ScanDiagnostic, diagnostics, {}, lessDiagnosticByPath);
 
     const excluded_directories = try ownedSortedExclusions(arena.allocator(), options.excluded_directories);
+    const omitted_directories = try arena.allocator().dupe([]const u8, walk.omitted.items);
+    std.mem.sort([]const u8, omitted_directories, {}, lessBytes);
 
     return .{
         .arena = arena,
@@ -178,6 +180,8 @@ pub fn scanDir(
         .diagnostics = diagnostics,
         .budgets = options.budgets,
         .excluded_directories = excluded_directories,
+        .omitted_directories = omitted_directories,
+        .units_exhausted = walk.units_exhausted,
     };
 }
 
@@ -215,11 +219,14 @@ const Walk = struct {
     /// The root-relative path of the directory currently being walked.
     path: std.ArrayList(u8),
     units_exhausted: bool,
+    /// Root-relative paths of the directories the exclusion policy skipped.
+    omitted: std.ArrayList([]const u8) = .empty,
 
     fn deinit(self: *Walk) void {
         self.units.deinit(self.gpa);
         self.diagnostics.deinit(self.gpa);
         self.path.deinit(self.gpa);
+        self.omitted.deinit(self.gpa);
     }
 
     fn descend(self: *Walk, dir: Io.Dir, depth: u32) Allocator.Error!void {
@@ -251,7 +258,12 @@ const Walk = struct {
         for (self.options.excluded_directories) |excluded| {
             // Exclusion is policy, not degradation: an excluded directory is not
             // a thing the index failed to read, so it produces no diagnostic.
-            if (std.mem.eql(u8, name, excluded)) return;
+            // Its path is still recorded, because the scan did not see what is
+            // in it.
+            if (std.mem.eql(u8, name, excluded)) {
+                try self.omitted.append(self.gpa, try self.childPath(name));
+                return;
+            }
         }
 
         if (depth + 1 > self.options.budgets.max_depth) {
@@ -422,6 +434,30 @@ test "a scan finds the covered units and nothing else" {
     try testing.expect(found.unitByPath("demo/notes.md") == null);
     try testing.expect(found.unitByPath(".git/Config.java") == null);
     try testing.expect(found.unitByPath("zig-out/Built.java") == null);
+
+    // The excluded directories are still recorded, sorted, by where they are.
+    try testing.expectEqual(@as(usize, 2), found.omitted_directories.len);
+    try testing.expectEqualStrings(".git", found.omitted_directories[0]);
+    try testing.expectEqualStrings("zig-out", found.omitted_directories[1]);
+    try testing.expect(!found.units_exhausted);
+}
+
+test "an excluded directory is recorded where it is met, and not below" {
+    var tree = Tree.init();
+    defer tree.deinit();
+    try tree.file("Sources/Core/build/Overload.swift", "struct Overload {}\n");
+    try tree.file("Sources/Core/build/target/Deeper.swift", "struct Deeper {}\n");
+    try tree.file("Sources/Core/Box.swift", "struct Box {}\n");
+    try tree.directory("node_modules");
+
+    var found = try tree.scan(.{});
+    defer found.deinit();
+
+    try testing.expectEqual(@as(usize, 1), found.units.len);
+    try testing.expectEqual(@as(usize, 0), found.diagnostics.len);
+    try testing.expectEqual(@as(usize, 2), found.omitted_directories.len);
+    try testing.expectEqualStrings("Sources/Core/build", found.omitted_directories[0]);
+    try testing.expectEqualStrings("node_modules", found.omitted_directories[1]);
 }
 
 test "a scan finds zig units and skips zig build outputs" {
@@ -539,6 +575,7 @@ test "reaching the unit budget is reported once" {
         found.diagnostics[0].message,
         "1-unit budget",
     ) != null);
+    try testing.expect(found.units_exhausted);
 }
 
 test "a tree deeper than the depth budget is reported at the boundary" {

@@ -68,14 +68,29 @@ pub const Resources = struct {
         return self.roots.scopeForPath(path) != null;
     }
 
-    /// Whether a scan diagnostic about `path`, a file or a directory, may hide
-    /// a resource of the root: it lies in the root, or the root lies in it.
-    pub fn coversDiagnostic(self: *const Resources, path: []const u8) bool {
+    /// Whether a path the scan did not ingest, a file or a directory behind a
+    /// diagnostic or skipped by the exclusion policy, may hide a resource of the
+    /// root: the root lies in it, or it is the root, or it lies in the root
+    /// where a `require` can reach. `require` derives a resource path by
+    /// writing every `.` of the namespace as `/` and every `-` as `_`, so no
+    /// resource path has a segment that starts with `.` or holds `-`; loading
+    /// any other path is custom loading, which the operator's assertion
+    /// excludes (ADR 028).
+    pub fn mayHideResource(self: *const Resources, path: []const u8) bool {
         const base = self.root() orelse return false;
-        if (eql(u8, base, ".")) return true;
         if (eql(u8, path, base)) return true;
-        if (path.len > base.len and std.mem.startsWith(u8, path, base) and path[base.len] == '/') return true;
-        return base.len > path.len and std.mem.startsWith(u8, base, path) and base[path.len] == '/';
+        const below = if (eql(u8, base, "."))
+            path
+        else if (path.len > base.len and std.mem.startsWith(u8, path, base) and path[base.len] == '/')
+            path[base.len + 1 ..]
+        else
+            return base.len > path.len and std.mem.startsWith(u8, base, path) and base[path.len] == '/';
+        var segments = std.mem.splitScalar(u8, below, '/');
+        while (segments.next()) |segment| {
+            if (segment.len == 0 or segment[0] == '.') return false;
+            if (std.mem.indexOfScalar(u8, segment, '-') != null) return false;
+        }
+        return true;
     }
 
     /// The root-relative path of a namespace's canonical `.clj` resource, or
@@ -307,4 +322,31 @@ fn lookUpResource(graph: *Graph, namespace: []const u8, resource: []const u8, al
     }
     provider.state = .{ .available = functions.items };
     return provider;
+}
+
+test "a gap may hide a resource where a require can reach it" {
+    var at_root = try Resources.initWithRoot(std.testing.allocator, ".", &.{});
+    defer at_root.deinit();
+    try std.testing.expect(at_root.mayHideResource("demo/target"));
+    try std.testing.expect(at_root.mayHideResource("build"));
+    try std.testing.expect(at_root.mayHideResource("demo/provider.clj"));
+    // `require` writes `.` as `/` and `-` as `_`, so it never reaches these.
+    try std.testing.expect(!at_root.mayHideResource(".git"));
+    try std.testing.expect(!at_root.mayHideResource("demo/.cache"));
+    try std.testing.expect(!at_root.mayHideResource("zig-out"));
+
+    var below = try Resources.initWithRoot(std.testing.allocator, "src", &.{});
+    defer below.deinit();
+    try std.testing.expect(below.mayHideResource("src/demo/target"));
+    try std.testing.expect(below.mayHideResource("src"));
+    try std.testing.expect(!below.mayHideResource("target"));
+    try std.testing.expect(!below.mayHideResource("srcx/target"));
+
+    var deep = try Resources.initWithRoot(std.testing.allocator, "app/src", &.{});
+    defer deep.deinit();
+    try std.testing.expect(deep.mayHideResource("app"));
+
+    var disabled = Resources.init(std.testing.allocator);
+    defer disabled.deinit();
+    try std.testing.expect(!disabled.mayHideResource("demo/target"));
 }
