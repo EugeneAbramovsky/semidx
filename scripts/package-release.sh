@@ -116,6 +116,9 @@ mkdir "$work/ts-objects"
 (cd "$work/ts-objects" && ar x "$ts_prefix/lib/libtree-sitter.a")
 ts_minos=$(vtool -show-build "$work"/ts-objects/*.o | sed -n 's/^ *minos //p' | sort -u)
 [ "$(echo "$ts_minos" | wc -l | tr -d ' ')" = "1" ] || fail "libtree-sitter.a objects disagree on minos: $ts_minos"
+# An empty or malformed value would pass the comparison below.
+printf '%s\n' "$ts_minos" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$' ||
+    fail "libtree-sitter.a objects carry no valid minos: '$ts_minos'"
 newer=$(printf '%s\n%s\n' "$ts_minos" "$min_macos" | awk -F. '
     NR == 1 { a = $1 * 1000 + $2 } NR == 2 { b = $1 * 1000 + $2 } END { print (a > b) ? "yes" : "no" }')
 [ "$newer" = "no" ] || fail "libtree-sitter.a needs macOS $ts_minos, newer than $min_macos"
