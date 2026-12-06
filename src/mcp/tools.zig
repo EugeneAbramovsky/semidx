@@ -183,7 +183,8 @@ pub const definitions = [_]Definition{
         "working-copy status against a fresh scan (in_sync, out_of_date, or scan_failed — reported, never repaired; call " ++
         "semidx_sync to repair), source-unit and diagnostic counts, per-language parser availability, and recovery state. " ++
         "compact (default) keeps exactly that; full adds graph entity/assertion counts, per-language producer and " ++
-        "coverage details, and the last scan outcome. The revision orders this server's own snapshots and identifies no " ++
+        "coverage details, the last scan outcome, and each opt-in Kotlin and Clojure closed root the published snapshot " ++
+        "was analyzed under: closed, or open with a reason and, when known, the path behind it. The revision orders this server's own snapshots and identifies no " ++
         "content by itself: source_state_id is what makes two observations of the same source state comparable.", &.{
         shared_params.detail,
     }),
@@ -389,6 +390,8 @@ pub const Status = struct {
     languages: []const LanguageStatus,
     last_scan: semidx.Index.ScanOutcome,
     recovery: Recovery,
+    /// The opt-in closed roots the published snapshot was analyzed under.
+    closed_roots: semidx.frontends.closed_roots.Report = .{},
     /// Present only when the server was started with complete Jev ranking
     /// consent (ADR 013 D2). Never carries the API key.
     outbound_projection: ?OutboundProjection = null,
@@ -1478,6 +1481,14 @@ pub fn health(ctx: *Context, s: *Stringify, arguments: ?ObjectMap, status: Statu
     if (detail == .full) {
         try s.objectField("last_scan");
         try s.write(status.last_scan);
+        try s.objectField("closed_roots");
+        try s.beginObject();
+        try s.objectField("kotlin");
+        try writeClosedRoots(s, status.closed_roots.kotlin);
+        try s.objectField("clojure");
+        const clojure: []const semidx.frontends.closed_roots.RootState = if (status.closed_roots.clojure) |*root| root[0..1] else &.{};
+        try writeClosedRoots(s, clojure);
+        try s.endObject();
     }
     try s.objectField("recovery");
     try s.write(status.recovery);
@@ -1497,6 +1508,35 @@ pub fn health(ctx: *Context, s: *Stringify, arguments: ?ObjectMap, status: Statu
     try s.objectField("detail");
     try s.write(@tagName(detail));
     try s.endObject();
+    try s.endObject();
+}
+
+/// One language's opt-in closed roots: `enabled` is false and `roots` empty
+/// when the option is off. An open root carries the reason and, when it is
+/// known, the root-relative path behind it.
+fn writeClosedRoots(s: *Stringify, roots: []const semidx.frontends.closed_roots.RootState) Error!void {
+    try s.beginObject();
+    try s.objectField("enabled");
+    try s.write(roots.len > 0);
+    try s.objectField("roots");
+    try s.beginArray();
+    for (roots) |root| {
+        try s.beginObject();
+        try s.objectField("path");
+        try protocol.writeString(s, root.path);
+        try s.objectField("state");
+        try s.write(if (root.open == null) "closed" else "open");
+        if (root.open) |open| {
+            try s.objectField("reason");
+            try s.write(@tagName(open.reason));
+            if (open.path) |path| {
+                try s.objectField("reason_path");
+                try protocol.writeString(s, path);
+            }
+        }
+        try s.endObject();
+    }
+    try s.endArray();
     try s.endObject();
 }
 

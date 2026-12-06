@@ -13,6 +13,7 @@ const Allocator = std.mem.Allocator;
 
 const core = @import("semidx_core");
 const clojure = @import("clojure.zig");
+const closed_roots = @import("closed_roots.zig");
 const kotlin_scope = @import("kotlin_scope.zig");
 const reader_hints = @import("reader_hints.zig");
 
@@ -39,6 +40,8 @@ pub const Resources = struct {
     /// The last scan reported a diagnostic under the root, so the set of
     /// resources it holds is not established.
     scan_blocked: bool = false,
+    /// Why `scan_blocked` is set, with an owned path where one is known.
+    scan_block: ?closed_roots.Open = null,
     hints: reader_hints.Readers,
 
     pub fn init(gpa: Allocator) Resources {
@@ -53,6 +56,7 @@ pub const Resources = struct {
     }
 
     pub fn deinit(self: *Resources) void {
+        if (self.scan_block) |block| if (block.path) |path| self.gpa.free(path);
         self.roots.deinit(self.gpa);
         self.hints.deinit();
         self.* = undefined;
@@ -62,6 +66,27 @@ pub const Resources = struct {
     pub fn root(self: *const Resources) ?[]const u8 {
         if (self.roots.items.len == 0) return null;
         return self.roots.items[0];
+    }
+
+    /// Takes a new scan's verdict on the root, `null` when the scan
+    /// established its resources, and reports whether `scan_blocked` changed.
+    pub fn setScanBlock(self: *Resources, next: ?closed_roots.Open) Allocator.Error!bool {
+        var owned = next;
+        if (next) |block| {
+            if (block.path) |path| owned.?.path = try self.gpa.dupe(u8, path);
+        }
+        if (self.scan_block) |block| if (block.path) |path| self.gpa.free(path);
+        self.scan_block = owned;
+        const changed = self.scan_blocked != (next != null);
+        self.scan_blocked = next != null;
+        return changed;
+    }
+
+    /// The root as `semidx_health` reports it, borrowing from this value;
+    /// null when no root is configured.
+    pub fn rootState(self: *const Resources) ?closed_roots.RootState {
+        const base = self.root() orelse return null;
+        return .{ .path = base, .open = self.scan_block };
     }
 
     pub fn contains(self: *const Resources, path: []const u8) bool {

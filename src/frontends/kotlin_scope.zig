@@ -12,6 +12,7 @@ const Allocator = std.mem.Allocator;
 const core = @import("semidx_core");
 const model = core.model;
 const Graph = core.Graph;
+const closed_roots = @import("closed_roots.zig");
 
 pub const ScopeId = u32;
 
@@ -387,6 +388,11 @@ pub const Scope = struct {
     roots: Roots = .empty,
     root_unavailable: []bool = &.{},
     scan_blocked: []bool = &.{},
+    /// Per root, the byte-least path of a scan diagnostic that opened it,
+    /// owned; `null` when only the unit budget, or nothing, did.
+    scan_block_paths: []?[]u8 = &.{},
+    /// The last scan reached its unit budget, which opened every root.
+    scan_budget_spent: bool = false,
     /// Per root, the byte-least directory the last scan's exclusion policy
     /// skipped inside it, owned; `null` when the scan skipped none there.
     omitted_gaps: []?[]u8 = &.{},
@@ -420,6 +426,10 @@ pub const Scope = struct {
         errdefer gpa.free(scan_blocked);
         @memset(scan_blocked, false);
 
+        const scan_block_paths = try gpa.alloc(?[]u8, n);
+        errdefer gpa.free(scan_block_paths);
+        @memset(scan_block_paths, null);
+
         const omitted_gaps = try gpa.alloc(?[]u8, n);
         errdefer gpa.free(omitted_gaps);
         @memset(omitted_gaps, null);
@@ -437,6 +447,7 @@ pub const Scope = struct {
             .roots = roots,
             .root_unavailable = root_unavailable,
             .scan_blocked = scan_blocked,
+            .scan_block_paths = scan_block_paths,
             .omitted_gaps = omitted_gaps,
             .scope_units = scope_units,
             .scope_readers = scope_readers,
@@ -446,6 +457,8 @@ pub const Scope = struct {
     pub fn deinit(self: *Scope) void {
         if (self.root_unavailable.len > 0) self.gpa.free(self.root_unavailable);
         if (self.scan_blocked.len > 0) self.gpa.free(self.scan_blocked);
+        for (self.scan_block_paths) |path| if (path) |owned| self.gpa.free(owned);
+        if (self.scan_block_paths.len > 0) self.gpa.free(self.scan_block_paths);
         for (self.omitted_gaps) |gap| if (gap) |owned| self.gpa.free(owned);
         if (self.omitted_gaps.len > 0) self.gpa.free(self.omitted_gaps);
         for (self.scope_units) |*list| list.deinit(self.gpa);
@@ -501,20 +514,75 @@ pub const Scope = struct {
 
     pub fn resetScanBlockers(self: *Scope) void {
         @memset(self.scan_blocked, false);
+        for (self.scan_block_paths) |*path| {
+            if (path.*) |owned| self.gpa.free(owned);
+            path.* = null;
+        }
+        self.scan_budget_spent = false;
     }
 
-    pub fn noteScanDiagnostic(self: *Scope, path: []const u8, message: []const u8) void {
+    /// Opens every root a scan diagnostic at `path` can hide input of, and
+    /// keeps the byte-least such path per root for `rootState`. A spent unit
+    /// budget opens every root.
+    pub fn noteScanDiagnostic(self: *Scope, path: []const u8, message: []const u8) Allocator.Error!void {
         if (self.roots.items.len == 0) return;
         const is_unit_budget = std.mem.indexOf(u8, message, "-unit budget") != null;
         if (is_unit_budget) {
             @memset(self.scan_blocked, true);
+            self.scan_budget_spent = true;
             return;
         }
-        for (self.roots.items, 0..) |root_rel, idx| {
-            if (pathAffectsRoot(path, root_rel)) {
-                self.scan_blocked[idx] = true;
+        for (self.roots.items, self.scan_blocked, self.scan_block_paths) |root_rel, *blocked, *kept| {
+            if (!pathAffectsRoot(path, root_rel)) continue;
+            blocked.* = true;
+            if (kept.*) |current| {
+                if (!std.mem.lessThan(u8, path, current)) continue;
             }
+            const owned = try self.gpa.dupe(u8, path);
+            if (kept.*) |current| self.gpa.free(current);
+            kept.* = owned;
         }
+    }
+
+    /// Root `scope_id` as `semidx_health` reports it, borrowing from this
+    /// scope and `graph`. Open exactly when `closureStatus` is not `closed`,
+    /// but deterministic where that is not: among units that keep the root
+    /// open, the reason first in `closed_roots.Reason` wins, then the
+    /// byte-least path.
+    pub fn rootState(self: *const Scope, graph: *const Graph, scope_id: ScopeId) closed_roots.RootState {
+        const root_rel = self.roots.items[scope_id];
+        const open: ?closed_roots.Open = blk: {
+            if (self.root_unavailable[scope_id]) break :blk .{ .reason = .root_unavailable, .path = root_rel };
+            if (self.scan_blocked[scope_id]) {
+                if (self.scan_budget_spent) break :blk .{ .reason = .unit_budget };
+                break :blk .{ .reason = .scan_diagnostic, .path = self.scan_block_paths[scope_id] };
+            }
+            if (self.omitted_gaps[scope_id]) |gap| break :blk .{ .reason = .omitted_directory, .path = gap };
+            var worst: ?closed_roots.Open = null;
+            for (self.scope_units[scope_id].items) |uid| {
+                const rec = graph.unit(uid) orelse continue;
+                if (!rec.isLive()) continue;
+                const reason: closed_roots.Reason = switch (rec.language) {
+                    .java => .java_input,
+                    .kotlin => if (rec.analysis() != .current)
+                        .pending_or_stale_unit
+                    else if (self.inventories.getPtr(uid)) |inv|
+                        (if (inv.opens_scope) .unclosed_unit else continue)
+                    else
+                        .unclosed_unit,
+                    else => continue,
+                };
+                if (worst) |current| {
+                    const rank = @backingInt(reason);
+                    const current_rank = @backingInt(current.reason);
+                    if (rank > current_rank) continue;
+                    if (rank == current_rank and !std.mem.lessThan(u8, rec.path, current.path.?)) continue;
+                }
+                worst = .{ .reason = reason, .path = rec.path };
+            }
+            break :blk worst;
+        };
+        return .{ .path = root_rel, .open = open };
     }
 
     /// Takes the directories a new scan's exclusion policy kept the walk out
@@ -1218,7 +1286,7 @@ test "Scope tracks membership, closure blockers, and reader hints per root" {
     try testing.expectEqual(ClosureBlocker.closed, scope.closureStatus(&graph, 1));
 
     // Scan blocker inside mod_b affects only mod_b.
-    scope.noteScanDiagnostic("mod_b/sub/sym", "symbolic links are not followed");
+    try scope.noteScanDiagnostic("mod_b/sub/sym", "symbolic links are not followed");
     try testing.expectEqual(ClosureBlocker.scan_incomplete, scope.closureStatus(&graph, 1));
     try testing.expectEqual(ClosureBlocker.pending_or_stale_unit, scope.closureStatus(&graph, 0));
 
@@ -1272,7 +1340,7 @@ test "Scope keeps a root open over each skipped directory inside it and names th
     try testing.expectEqualSlices(bool, &.{ false, false }, &changed);
 
     // A scan diagnostic is reported before the gap; the gap outlives its reset.
-    scope.noteScanDiagnostic("mod_a/sub/sym", "symbolic links are not followed");
+    try scope.noteScanDiagnostic("mod_a/sub/sym", "symbolic links are not followed");
     try testing.expectEqual(ClosureBlocker.scan_incomplete, scope.closureStatus(&graph, 0));
     scope.resetScanBlockers();
     try testing.expectEqual(ClosureBlocker.omitted_directory, scope.closureStatus(&graph, 0));
@@ -1282,6 +1350,53 @@ test "Scope keeps a root open over each skipped directory inside it and names th
     try testing.expectEqualSlices(bool, &.{ true, false }, &changed);
     try testing.expectEqual(ClosureBlocker.closed, scope.closureStatus(&graph, 0));
     try testing.expectEqual(@as(?[]const u8, null), scope.omittedGap(0));
+}
+
+test "Scope reports each root's state with the first reason and the byte-least path behind it" {
+    var scope = try Scope.initWithRoots(testing.allocator, &.{ "mod_a", "mod_b" }, &.{"build"});
+    defer scope.deinit();
+    var graph = try Graph.init(testing.allocator, "repo");
+    defer graph.deinit();
+    var changed = [_]bool{ false, false };
+
+    // Units that keep the root open: whatever the membership order, Java
+    // input outranks a pending unit, and the byte-least path is named.
+    const pending = try graph.addSourceUnit("mod_a/A.kt", .kotlin, "package a\n");
+    try scope.trackUnit(pending, .kotlin, "mod_a/A.kt");
+    const java_z = try graph.addSourceUnit("mod_a/Z.java", .java, "class Z {}\n");
+    try scope.trackUnit(java_z, .java, "mod_a/Z.java");
+    const java_b = try graph.addSourceUnit("mod_a/B.java", .java, "class B {}\n");
+    try scope.trackUnit(java_b, .java, "mod_a/B.java");
+    const a = scope.rootState(&graph, 0);
+    try testing.expectEqualStrings("mod_a", a.path);
+    try testing.expectEqual(closed_roots.Reason.java_input, a.open.?.reason);
+    try testing.expectEqualStrings("mod_a/B.java", a.open.?.path.?);
+    try testing.expectEqual(@as(?closed_roots.Open, null), scope.rootState(&graph, 1).open);
+
+    // A skipped directory outranks the units, and a diagnostic outranks it.
+    try scope.noteOmittedDirectories(&.{"mod_a/build"}, &changed);
+    try testing.expectEqual(closed_roots.Reason.omitted_directory, scope.rootState(&graph, 0).open.?.reason);
+    try scope.noteScanDiagnostic("mod_a/z/link", "symbolic links are not followed");
+    try scope.noteScanDiagnostic("mod_a/b/link", "symbolic links are not followed");
+    const diagnosed = scope.rootState(&graph, 0).open.?;
+    try testing.expectEqual(closed_roots.Reason.scan_diagnostic, diagnosed.reason);
+    try testing.expectEqualStrings("mod_a/b/link", diagnosed.path.?);
+    try testing.expectEqual(@as(?closed_roots.Open, null), scope.rootState(&graph, 1).open);
+
+    // A spent budget opens both, with no path; unavailability outranks all.
+    try scope.noteScanDiagnostic("zz/Late.kt", "the scan reached its 1-unit budget; this and any later unit were not ingested");
+    try testing.expectEqual(closed_roots.Open{ .reason = .unit_budget }, scope.rootState(&graph, 1).open.?);
+    _ = scope.setRootAvailable(1, false);
+    try testing.expectEqual(closed_roots.Reason.root_unavailable, scope.rootState(&graph, 1).open.?.reason);
+    try testing.expectEqualStrings("mod_b", scope.rootState(&graph, 1).open.?.path.?);
+
+    // Reset, the scan reasons go; the open verdict agrees with closure.
+    scope.resetScanBlockers();
+    _ = scope.setRootAvailable(1, true);
+    try scope.noteOmittedDirectories(&.{}, &changed);
+    try testing.expectEqual(closed_roots.Reason.java_input, scope.rootState(&graph, 0).open.?.reason);
+    try testing.expectEqual(ClosureBlocker.closed, scope.closureStatus(&graph, 1));
+    try testing.expectEqual(@as(?closed_roots.Open, null), scope.rootState(&graph, 1).open);
 }
 
 test "Scope keeps the whole-root scope open over any skipped directory" {

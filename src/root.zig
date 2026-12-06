@@ -130,6 +130,35 @@ pub const Index = struct {
         return self.analyzer.clojure_resources.root();
     }
 
+    /// The state of every configured closed root, copied into `allocator`:
+    /// what the snapshot this index publishes next was analyzed under.
+    pub fn closedRootReport(self: *const Index, allocator: std.mem.Allocator) std.mem.Allocator.Error!frontends.closed_roots.Report {
+        const scope = &self.analyzer.kotlin_scope;
+        const kotlin = try allocator.alloc(frontends.closed_roots.RootState, scope.rootCount());
+        for (kotlin, 0..) |*state, sid| {
+            state.* = try copyRootState(allocator, scope.rootState(&self.graph, @intCast(sid)));
+        }
+        const clojure = if (self.analyzer.clojure_resources.rootState()) |state|
+            try copyRootState(allocator, state)
+        else
+            null;
+        return .{ .kotlin = kotlin, .clojure = clojure };
+    }
+
+    fn copyRootState(
+        allocator: std.mem.Allocator,
+        state: frontends.closed_roots.RootState,
+    ) std.mem.Allocator.Error!frontends.closed_roots.RootState {
+        var copy: frontends.closed_roots.RootState = .{ .path = try allocator.dupe(u8, state.path) };
+        if (state.open) |open| {
+            copy.open = .{
+                .reason = open.reason,
+                .path = if (open.path) |path| try allocator.dupe(u8, path) else null,
+            };
+        }
+        return copy;
+    }
+
     /// Whether a Clojure move changes which resource path a unit occupies
     /// inside the closed root, so the unit and the readers of both paths owe
     /// a pass even within one directory.
@@ -328,7 +357,7 @@ pub const Index = struct {
             @memset(kt_gap_changed, false);
             kotlin_scope.resetScanBlockers();
             for (found.diagnostics) |diagnostic| {
-                kotlin_scope.noteScanDiagnostic(diagnostic.path, diagnostic.message);
+                try kotlin_scope.noteScanDiagnostic(diagnostic.path, diagnostic.message);
             }
             try kotlin_scope.noteOmittedDirectories(found.omitted_directories, kt_gap_changed);
             for (prev_kt_scan_blocked, kotlin_scope.scan_blocked, kt_gap_changed, 0..) |was, now, gap_changed, sid| {
@@ -346,15 +375,27 @@ pub const Index = struct {
         // resource up owes a pass.
         if (self.analyzer.clojure_resources.root() != null) {
             const resources = &self.analyzer.clojure_resources;
-            var blocked = found.units_exhausted;
-            for (found.diagnostics) |diagnostic| {
-                if (resources.mayHideResource(diagnostic.path)) blocked = true;
+            const Open = frontends.closed_roots.Open;
+            // The reason `semidx_health` reports: the budget first, then a
+            // diagnostic, then a skipped directory, each by byte-least path.
+            var block: ?Open = if (found.units_exhausted) .{ .reason = .unit_budget } else null;
+            if (block == null) {
+                for (found.diagnostics) |diagnostic| {
+                    if (!resources.mayHideResource(diagnostic.path)) continue;
+                    if (block == null or std.mem.lessThan(u8, diagnostic.path, block.?.path.?)) {
+                        block = .{ .reason = .scan_diagnostic, .path = diagnostic.path };
+                    }
+                }
             }
-            for (found.omitted_directories) |omitted| {
-                if (resources.mayHideResource(omitted)) blocked = true;
+            if (block == null) {
+                for (found.omitted_directories) |omitted| {
+                    if (!resources.mayHideResource(omitted)) continue;
+                    if (block == null or std.mem.lessThan(u8, omitted, block.?.path.?)) {
+                        block = .{ .reason = .omitted_directory, .path = omitted };
+                    }
+                }
             }
-            if (blocked != resources.scan_blocked) {
-                resources.scan_blocked = blocked;
+            if (try resources.setScanBlock(block)) {
                 upkeep.step += 1;
                 var keys = resources.hints.readers.keyIterator();
                 while (keys.next()) |key| try upkeep.noteChangedHintKey(key.*);

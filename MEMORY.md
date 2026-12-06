@@ -144,8 +144,9 @@ documents that own history, rationale, and evidence.
   [matrix](docs/spec/capability_matrix.md#kotlin)). The opt-in
   `--kotlin-closed-root` adds [ADR 023](docs/adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md)'s
   cross-file signature `REFERENCES`, zero-argument top-level `CALLS`, and
-  zero-argument calls on simply typed parameters (Plan 026, completed); a
-  directory the scan skips inside a root keeps it open ([030](docs/followups/030_kotlin_closed_root_skipped_directories.md)).
+  zero-argument calls on simply typed parameters (Plan 026); a skipped directory
+  inside a root keeps it open ([030](docs/followups/030_kotlin_closed_root_skipped_directories.md));
+  full `semidx_health` reports each Kotlin and Clojure closed root's state.
 - Swift covers top-level types, protocols, functions, file-scope extensions
   (merged by header), typealiases, and a `Package.swift` package binding, plus
   direct methods. A call is a fact inside a closed `private`/`fileprivate` type

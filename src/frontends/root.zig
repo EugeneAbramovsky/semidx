@@ -17,6 +17,7 @@ pub const java_members = @import("java_members.zig");
 pub const java_hierarchy = @import("java_hierarchy.zig");
 pub const clojure = @import("clojure.zig");
 pub const clojure_resources = @import("clojure_resources.zig");
+pub const closed_roots = @import("closed_roots.zig");
 pub const reader_hints = @import("reader_hints.zig");
 pub const zig = @import("zig.zig");
 pub const python = @import("python.zig");
