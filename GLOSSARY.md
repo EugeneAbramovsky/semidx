@@ -76,6 +76,13 @@ separated from an earlier run are *split or conflicting*, and calls to them are
 not facts ([ADR 016](docs/adr/016_add_minimal_elixir_frontend.md),
 [ADR 020](docs/adr/020_elixir_exunit_open_imports_captures_and_protocols.md)).
 
+**closed source root** — For Clojure, the one directory below the scan root that
+the operator asserts, with `--clojure-closed-root`, is the only project source
+entry on the classpath. It is analysis context: inside it a namespace names
+its canonical `.clj` resource, and an alias call can resolve to that
+resource's declaration. It is not a node and does not change the source-state
+identity. [ADR 028](docs/adr/028_clojure_aliased_calls_within_a_closed_source_root.md)
+
 **code position** — A place in Elixir source whose meaning as evaluated code
 the frontend has established. A macro receives syntax and may return it as data,
 so calls are recorded only in code positions and nothing else is walked

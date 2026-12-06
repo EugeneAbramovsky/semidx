@@ -162,7 +162,88 @@ Plan 025 closure commit:
 | Scope | One conventional SwiftPM target under ADR 022 |
 | Known unsupported family | `enum` and `actor` members, top-level and receiver calls, cross-target calls ([Follow-up 026](../followups/026_swift_module_and_extension_resolution.md)) |
 
+
+## Stage 2: Deliver The Clojure Alias Slice, 2026-12-06
+
+Status: **completed**.
+
+### Oracle and readiness gate
+
+[`fixtures/clojure-cross-file/`](../../fixtures/clojure-cross-file/README.md)
+holds the three-file oracle in one source root. On Clojure 1.12.6 and OpenJDK
+25.0.4.1, offline, each run in a fresh JVM on a copy:
+
+| Run | Result |
+| --- | --- |
+| As committed: `ns-resolve` of `p/value` in `demo.caller`, then `(demo.caller/run 1)` | `#'demo.provider/value`, `demo/provider.clj` line 2, not private, `([x])`; `provider:1`. Loading `demo.other` afterwards leaves the resolution unchanged |
+| Provider changed to `defn-` | `Syntax error (IllegalStateException) compiling p/value at (demo/caller.clj:4:3). var: #'demo.provider/value is not public` |
+| Caller requires `[demo.other :as p]` | `demo/other.clj` line 2; `other:1` |
+
+Compiler and parser stay separate: the oracle is the Clojure runtime above;
+the indexer parses with the tree-sitter-clojure pin. The oracle agrees with
+ADR 028's exploratory run, so the readiness gate has no hard fail.
+
+### What changed
+
+- `src/mcp/main.zig`, `src/mcp/root.zig`, `src/mcp/sync.zig`, `src/root.zig`:
+  `--clojure-closed-root <dir>`, given at most once, normalized and checked by
+  the Kotlin closed-root path rules and `checkRelativeDirectory`, carried into
+  the index and across a recovery rebuild.
+- `src/frontends/clojure.zig`, producer version `plan-034+ts-abi{N}`: the
+  admitted-surface check, the `clojure.surface` and `clojure.arity` labels, the
+  alias rule, and provider dependencies. With the option omitted, the
+  Clojure context is empty and the existing preview is the baseline.
+- `src/frontends/clojure_resources.zig` (new): the root, resource-path lookup,
+  scan completeness, and resource-path hints and aspects.
+- `src/frontends/reader_hints.zig` (new): the aspect and hint table that Swift
+  and Clojure share; `Upkeep` now compares both languages' aspects under one
+  set of changed keys. Swift's behavior is unchanged.
+
+### Decisions inside ADR 028's boundary
+
+| # | Decision | Why |
+| --- | --- | --- |
+| C1 | An "ordinary single-arity `defn`" is `(defn name [params] ...)` or with a docstring before the vector; an attribute map or several arities is not. A caller must be `defn` with plain-symbol parameters and no `&`. | An attribute map can make a definition private; ADR 028 admits simple parameters only. |
+| C2 | An alias call is decided only where the existing lexical rule knows no enclosing form binds or rewrites. | ADR 028 keeps nested call analysis under the existing lexical rules. |
+| C3 | Metadata anywhere in a unit makes its surface unadmitted. | ADR 028 lists metadata as a reason to withhold. |
+| C4 | A namespace maps to its resource by `.` to `/` and `-` to `_`; a namespace needing other munging is not looked up. | Clojure's munging of other characters is not reproduced. |
+| C5 | An indexed `.cljc` unit with the resource's name makes the call unresolved. | The operator asserts there is none; when there is, the indexer does not decide which one loads. |
+| C6 | A scan diagnostic about a path inside the root, or a directory containing it, withholds every alias fact until a complete scan; the change reaches every reader. | ADR 028's partial-scan rule. |
+| C7 | A reader depends on a provider that is not current, as on one a fact names. | So the provider's analysis later in the same batch reaches it. |
+| C8 | A Clojure move inside the root is a relocation even within one directory. | It changes the resource path the unit occupies. |
+
+### Tests
+
+| Risk | Test |
+| --- | --- |
+| A Clojure alias names one current public declaration | `Clojure alias calls resolve through a closed source root under ADR 028`: the oracle positive, the retarget to the decoy, a root below the scan root; unresolved with the qualifier kept for the private twin, a qualifier that is no alias, a missing provider, a provider that does not parse, another namespace, an unsupported form, metadata, an attribute map, a redefinition of `defn`, a duplicate name, a variadic target, a wrong arity, a `.cljc` twin, an alias bound twice, a caller with another form or a `:refer` clause, a destructuring caller, a call under `let`, and a caller outside the root. The existing same-unit lexical tests are unchanged and pass. |
+| Readers track successful and missing lookups | `Clojure alias calls after provider and alias edits equal a fresh index, and reach only their readers (ADR 028)`: provider absent, added, removed, restored; alias retargeted and back; provider made private and public; provider moved off its path and back; a `.cljc` twin added and removed; provider parse broken and restored. Every step equals a fresh index by caller path, name, call site, and target or reason. Adding the provider and editing it each reanalyze the provider and its one reader (2 analyses); an edit to `demo/other.clj`, which no reader looked up, reanalyzes that unit alone (1 analysis). |
+| The option scopes the new resolution | `Server validates clojure_closed_root, preserves source_state_id, scopes the alias rule, and keeps it across rebuild`: the same `source_state_id` with and without the option, the fact only with it, refusals for an absolute path, a `..` segment, an excluded, missing, or file path, and a symbolic link, and the root kept across a recovery rebuild. Binary smoke: `missing_dir`, `../x`, and `/abs` exit 1 naming the reason; the option given twice exits 2. |
+
+Before and after: with the Clojure aspects left out of `Upkeep`'s after-state,
+the edit-history test fails at "provider added", because the reader that
+looked up a missing resource is never woken. With them, every step passes.
+
+### Verification
+
+| Command | Result |
+| --- | --- |
+| `zig fmt --check build.zig src tests` | pass |
+| `zig build test --summary all` | 26/26 steps succeeded |
+| `zig build test-mcp --summary all` | 15/15 steps, 113/114 tests passed, 1 skipped (the existing skip) |
+| stdio replay, `--root fixtures/clojure-cross-file --clojure-closed-root .` | `demo/caller.clj` `run` (3-4) to `demo/provider.clj` `value` (2): `found`, 1 hop, call site line 4, `fact`, `current`, `frontend.clojure` |
+| the same with the option omitted | `no_path`, citing `value` qualified by `p`, unresolved: "the symbol names nothing defined in the analyzed source unit" |
+
+### Drift control
+
+Updated: the [capability matrix](../spec/capability_matrix.md#clojure)
+Clojure section, the `SPEC.md` slice row, the
+[local preview reference](../mcp/local_preview.md) launch table and
+source-state identity note, `MEMORY.md`, `GLOSSARY.md` ("closed source root"),
+and [Follow-up 008](../followups/008_clojure_lexical_scope_coverage.md) with its
+index row. ADR 028 needs no change: the implementation stays inside its rule.
+
 ## Next
 
-Stage 2: the Clojure alias slice of ADR 028, starting with its readiness gate
-and the pinned Clojure 1.12.6 oracle.
+Stage 3: replay all seven frozen paths with one final ReleaseSafe binary,
+including the Swift and Clojure withdrawal and recovery sequences, then close.

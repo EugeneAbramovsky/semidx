@@ -16,6 +16,8 @@ pub const java_packages = @import("java_packages.zig");
 pub const java_members = @import("java_members.zig");
 pub const java_hierarchy = @import("java_hierarchy.zig");
 pub const clojure = @import("clojure.zig");
+pub const clojure_resources = @import("clojure_resources.zig");
+pub const reader_hints = @import("reader_hints.zig");
 pub const zig = @import("zig.zig");
 pub const python = @import("python.zig");
 pub const python_modules = @import("python_modules.zig");
@@ -89,6 +91,9 @@ pub const Analyzer = struct {
     /// Superset hints of which units read which part of a Swift target
     /// scope (ADR 022 section 5), re-read from the graph on every lookup.
     swift_modules: swift_modules.Modules,
+    /// The optional Clojure closed source root, its scan completeness, and
+    /// reader hints by resource path (ADR 028).
+    clojure_resources: clojure_resources.Resources,
 
     pub const default_budget: ts.Budget = .{ .max_bytes = 8 << 20 };
 
@@ -104,6 +109,7 @@ pub const Analyzer = struct {
             .python_modules = python_modules.Modules.init(gpa),
             .kotlin_scope = kotlin_scope.Scope.init(gpa),
             .swift_modules = swift_modules.Modules.init(gpa),
+            .clojure_resources = clojure_resources.Resources.init(gpa),
         };
     }
 
@@ -113,8 +119,20 @@ pub const Analyzer = struct {
         kotlin_closed_roots: []const []const u8,
         excluded_directories: []const []const u8,
     ) kotlin_scope.ConfigError!Analyzer {
+        return initWithClosedRoots(gpa, budget, kotlin_closed_roots, null, excluded_directories);
+    }
+
+    pub fn initWithClosedRoots(
+        gpa: Allocator,
+        budget: ?ts.Budget,
+        kotlin_closed_roots: []const []const u8,
+        clojure_closed_root: ?[]const u8,
+        excluded_directories: []const []const u8,
+    ) kotlin_scope.ConfigError!Analyzer {
         var scope = try kotlin_scope.Scope.initWithRoots(gpa, kotlin_closed_roots, excluded_directories);
         errdefer scope.deinit();
+        var resources = try clojure_resources.Resources.initWithRoot(gpa, clojure_closed_root, excluded_directories);
+        errdefer resources.deinit();
         return .{
             .gpa = gpa,
             .parsers = @splat(null),
@@ -126,6 +144,7 @@ pub const Analyzer = struct {
             .python_modules = python_modules.Modules.init(gpa),
             .kotlin_scope = scope,
             .swift_modules = swift_modules.Modules.init(gpa),
+            .clojure_resources = resources,
         };
     }
 
@@ -140,6 +159,7 @@ pub const Analyzer = struct {
         self.python_modules.deinit();
         self.kotlin_scope.deinit();
         self.swift_modules.deinit();
+        self.clojure_resources.deinit();
         self.* = undefined;
     }
 
@@ -207,7 +227,16 @@ pub const Analyzer = struct {
                     java.Context.empty;
                 try java.analyze(builder, input, tree, context);
             },
-            .clojure => try clojure.analyze(builder, input, tree),
+            .clojure => {
+                var scratch = std.heap.ArenaAllocator.init(self.gpa);
+                defer scratch.deinit();
+                var context = clojure.Context.empty;
+                if (graph) |repository| {
+                    const namespaces = try clojure.requiredNamespaces(scratch.allocator(), tree.root(), input.unit.bytes);
+                    context = try self.clojure_resources.contextFor(repository, input.unit.id, input.unit.path, namespaces, scratch.allocator());
+                }
+                try clojure.analyze(builder, input, tree, context);
+            },
             .zig => {
                 var scratch = std.heap.ArenaAllocator.init(self.gpa);
                 defer scratch.deinit();

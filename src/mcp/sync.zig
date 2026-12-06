@@ -43,6 +43,7 @@ pub const Target = struct {
     last_scan: *semidx.Index.ScanOutcome,
     source_state_id: *SourceStateId,
     kotlin_closed_roots: []const []const u8 = &.{},
+    clojure_closed_root: ?[]const u8 = null,
 };
 
 /// What a rebuild-then-reconcile step failed at, and whether the emergency
@@ -189,6 +190,7 @@ fn rebuild(target: Target, found: semidx.source.SourceScan, avail: []const bool)
     const floor = target.index.graph.idFloor();
     var fresh = semidx.Index.initAfterWithOptions(target.gpa, target.root, floor, .{
         .kotlin_closed_roots = target.kotlin_closed_roots,
+        .clojure_closed_root = target.clojure_closed_root,
     }) catch |err| {
         try target.log.print("semidx-mcp: sync: recovery: creating a fresh index failed: {t}\n", .{err});
         try target.log.flush();

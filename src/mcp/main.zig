@@ -7,7 +7,7 @@ const std = @import("std");
 const mcp = @import("semidx_mcp");
 
 const usage =
-    \\usage: semidx-mcp [--root <dir>] [--kotlin-closed-root <dir>]...
+    \\usage: semidx-mcp [--root <dir>] [--kotlin-closed-root <dir>]... [--clojure-closed-root <dir>]
     \\                  [--allow-evidence-text] [--call-path-max-candidates <n>] [--version]
     \\                  [--enable-jev-ranking --jev-endpoint <https-url>
     \\                   --jev-model <versioned-id> --jev-send <categories>]
@@ -18,6 +18,8 @@ const usage =
     \\  --root <dir>                  source tree to index; result paths are relative to it
     \\  --kotlin-closed-root <dir>    repeatable root-relative directory declaring an
     \\                                independent Kotlin/JVM compilation ("." for whole root)
+    \\  --clojure-closed-root <dir>   root-relative directory you assert is the only project
+    \\                                source entry on the Clojure classpath ("." for whole root)
     \\  --allow-evidence-text         let tool results include the source text producers
     \\                                recorded as evidence, bounded per claim; off by default
     \\  --call-path-max-candidates <n>
@@ -55,6 +57,9 @@ pub fn main(init: std.process.Init) !void {
         kotlin_closed_roots.deinit(gpa);
     }
 
+    var clojure_closed_root: ?[]u8 = null;
+    defer if (clojure_closed_root) |dir| gpa.free(dir);
+
     var enable_jev_ranking = false;
     var jev_endpoint: []const u8 = "";
     var jev_model: []const u8 = "";
@@ -73,6 +78,11 @@ pub fn main(init: std.process.Init) !void {
             const dir = arguments.next() orelse return fail(log, "--kotlin-closed-root needs a root-relative directory");
             try kotlin_closed_roots.append(gpa, try gpa.dupe(u8, dir));
             options.kotlin_closed_roots = kotlin_closed_roots.items;
+        } else if (std.mem.eql(u8, argument, "--clojure-closed-root")) {
+            const dir = arguments.next() orelse return fail(log, "--clojure-closed-root needs a root-relative directory");
+            if (clojure_closed_root != null) return fail(log, "--clojure-closed-root may be given once");
+            clojure_closed_root = try gpa.dupe(u8, dir);
+            options.clojure_closed_root = clojure_closed_root.?;
         } else if (std.mem.eql(u8, argument, "--call-path-max-candidates")) {
             const value = arguments.next() orelse return fail(log, "--call-path-max-candidates needs a number");
             const budget = std.fmt.parseInt(u64, value, 10) catch return fail(log, "--call-path-max-candidates needs a whole number");
@@ -132,6 +142,10 @@ pub fn main(init: std.process.Init) !void {
     server.wireJevProvider();
     if (server.owned_kotlin_closed_roots.len > 0) {
         try log.print("semidx-mcp: Kotlin closed roots enabled ({d}) for {s}\n", .{ server.owned_kotlin_closed_roots.len, options.root });
+        try log.flush();
+    }
+    if (server.index.clojureClosedRoot()) |dir| {
+        try log.print("semidx-mcp: Clojure closed root {s} enabled for {s}\n", .{ dir, options.root });
         try log.flush();
     }
     if (options.evidence_text) {

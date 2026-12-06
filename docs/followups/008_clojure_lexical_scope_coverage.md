@@ -4,7 +4,7 @@ doc_type: "follow_up"
 lifecycle: "active"
 status: "open"
 agent_action: "use_as_input_for_future_plan_only"
-updated: "2026-09-14"
+updated: "2026-12-06"
 ---
 
 # Clojure Lexical Scope Coverage
@@ -37,6 +37,13 @@ Everything under any other form — `let`, `fn`, `loop`, `for`, threading macros
 unresolved with the explanation that the form may be a macro binding the name.
 Multi-arity definitions and duplicate declarations stay unresolved too. No
 false fact is produced, but most real Clojure references are unresolved.
+
+With the opt-in `--clojure-closed-root` of
+[ADR 028](../adr/028_clojure_aliased_calls_within_a_closed_source_root.md)
+(Plan 034), an `(alias/name ...)` call can become a cross-file fact, but only
+where this same lexical rule knows nothing binds: an alias call under `let`,
+`fn`, a threading macro, or any other unknown form stays unresolved for the
+same reason. Modeling those forms would widen the alias rule as well.
 
 ## Why Deferred
 

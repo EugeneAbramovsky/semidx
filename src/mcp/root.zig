@@ -42,6 +42,9 @@ pub const Options = struct {
     /// Opt-in: explicit root-relative directories that each declare an
     /// independent Kotlin/JVM compilation (ADR 023).
     kotlin_closed_roots: []const []const u8 = &.{},
+    /// Opt-in: the one root-relative directory the operator asserts is the
+    /// only project source entry on the Clojure classpath (ADR 028).
+    clojure_closed_root: ?[]const u8 = null,
     /// Validated Jev ranking outbound consent (ADR 013 D2), or null when
     /// `--enable-jev-ranking` was absent or consent was incomplete. Never
     /// carries the API key: its value is read and checked for presence in
@@ -117,8 +120,13 @@ pub const Server = struct {
     pub fn init(gpa: Allocator, io: Io, options: Options, log: *Writer, jev_api_key: ?[]const u8) !Server {
         var index = semidx.Index.initWithOptions(gpa, options.root, .{
             .kotlin_closed_roots = options.kotlin_closed_roots,
+            .clojure_closed_root = options.clojure_closed_root,
         }) catch |err| {
-            try log.print("semidx-mcp: invalid --kotlin-closed-root configuration: {t}\n", .{err});
+            if (options.clojure_closed_root != null and options.kotlin_closed_roots.len == 0) {
+                try log.print("semidx-mcp: invalid --clojure-closed-root configuration: {t}\n", .{err});
+            } else {
+                try log.print("semidx-mcp: invalid --kotlin-closed-root configuration: {t}\n", .{err});
+            }
             try log.flush();
             return err;
         };
@@ -131,6 +139,15 @@ pub const Server = struct {
                 try log.print("semidx-mcp: invalid --kotlin-closed-root {s}: {t}\n", .{ rel, dir_status });
                 try log.flush();
                 return error.InvalidKotlinClosedRoot;
+            }
+        }
+
+        if (index.clojureClosedRoot()) |rel| {
+            const dir_status = semidx.source.discovery.checkRelativeDirectory(io, options.root, rel);
+            if (dir_status != .ok) {
+                try log.print("semidx-mcp: invalid --clojure-closed-root {s}: {t}\n", .{ rel, dir_status });
+                try log.flush();
+                return error.InvalidClojureClosedRoot;
             }
         }
 
@@ -526,6 +543,7 @@ pub const Server = struct {
             .last_scan = &self.last_scan,
             .source_state_id = &self.source_state_id,
             .kotlin_closed_roots = self.owned_kotlin_closed_roots,
+            .clojure_closed_root = self.options.clojure_closed_root,
         });
         switch (outcome) {
             .scan_failed => |err| return ctx.fail("refresh could not scan the root: {t}; the index was not changed and snapshot revision {d} is still published", .{ err, previous }),
@@ -3401,4 +3419,66 @@ test "Server validates kotlin_closed_roots, preserves source_state_id, tracks av
     try testing.expectEqualStrings("comp_b/src", srv_scoped.index.kotlinClosedRoots()[1]);
     try testing.expectEqual(semidx.frontends.kotlin_scope.ClosureBlocker.closed, srv_scoped.index.kotlinClosureStatus(0));
     try testing.expectEqual(semidx.frontends.kotlin_scope.ClosureBlocker.closed, srv_scoped.index.kotlinClosureStatus(1));
+}
+
+test "Server validates clojure_closed_root, preserves source_state_id, scopes the alias rule, and keeps it across rebuild" {
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(test_io, "src/demo");
+    try tmp.dir.createDirPath(test_io, "build/gen");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "src/demo/provider.clj", .data = "(ns demo.provider)\n(defn value [x] (str \"provider:\" x))\n" });
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "src/demo/caller.clj", .data = "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [x]\n  (p/value x))\n" });
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "plain.clj", .data = "(ns plain)\n" });
+
+    const root = try tmp.dir.realPathFileAlloc(test_io, ".", testing.allocator);
+    defer testing.allocator.free(root);
+
+    var log_plain: Writer.Allocating = .init(testing.allocator);
+    defer log_plain.deinit();
+    var srv_plain = try Server.init(testing.allocator, test_io, .{ .root = root }, &log_plain.writer, null);
+    defer srv_plain.deinit();
+    var log_scoped: Writer.Allocating = .init(testing.allocator);
+    defer log_scoped.deinit();
+    var srv_scoped = try Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "./src/" }, &log_scoped.writer, null);
+    defer srv_scoped.deinit();
+
+    // The option is analysis context: the same scan has the same identity.
+    try testing.expect(semidx.source.identity.same(srv_plain.source_state_id, srv_scoped.source_state_id));
+    try testing.expectEqualStrings("src", srv_scoped.index.clojureClosedRoot().?);
+    try testing.expect(srv_plain.index.clojureClosedRoot() == null);
+    const run_plain = srv_plain.snapshot.findDefinition("src/demo/caller.clj", "run").?;
+    const run_scoped = srv_scoped.snapshot.findDefinition("src/demo/caller.clj", "run").?;
+    const value_scoped = srv_scoped.snapshot.findDefinition("src/demo/provider.clj", "value").?;
+    try testing.expectEqual(@as(usize, 0), srv_plain.snapshot.countRelationships(.{ .kind = .calls, .source = run_plain.id, .resolution = .fact }));
+    try testing.expectEqual(@as(usize, 1), srv_scoped.snapshot.countRelationships(.{ .kind = .calls, .source = run_scoped.id, .target = value_scoped.id, .resolution = .fact }));
+
+    // Reject an absolute path, a parent segment, an excluded, missing, or
+    // file path, and a symbolic link.
+    var log_err: Writer.Allocating = .init(testing.allocator);
+    defer log_err.deinit();
+    try testing.expectError(error.AbsolutePath, Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "/src" }, &log_err.writer, null));
+    try testing.expectError(error.ParentSegment, Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "src/../.." }, &log_err.writer, null));
+    try testing.expectError(error.ExcludedDirectory, Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "build/gen" }, &log_err.writer, null));
+    try testing.expectError(error.InvalidClojureClosedRoot, Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "missing_dir" }, &log_err.writer, null));
+    try testing.expectError(error.InvalidClojureClosedRoot, Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "plain.clj" }, &log_err.writer, null));
+    try testing.expect(std.mem.indexOf(u8, log_err.written(), "invalid --clojure-closed-root") != null);
+    tmp.dir.symLink(test_io, "src", "sym_src", .{ .is_directory = true }) catch |err| switch (err) {
+        error.AccessDenied, error.Unexpected => return error.SkipZigTest,
+        else => return err,
+    };
+    try testing.expectError(error.InvalidClojureClosedRoot, Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "sym_src" }, &log_err.writer, null));
+    tmp.dir.deleteFile(test_io, "sym_src") catch {};
+
+    // A poisoned rebuild keeps the root on the replacement index.
+    srv_scoped.poisoned = true;
+    var out: Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try srv_scoped.handleLine(
+        "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{" ++ modern_meta ++ ",\"name\":\"semidx_sync\",\"arguments\":{}}}",
+        &out.writer,
+    );
+    try testing.expect(!srv_scoped.poisoned);
+    try testing.expectEqualStrings("src", srv_scoped.index.clojureClosedRoot().?);
+    const run_rebuilt = srv_scoped.snapshot.findDefinition("src/demo/caller.clj", "run").?;
+    try testing.expectEqual(@as(usize, 1), srv_scoped.snapshot.countRelationships(.{ .kind = .calls, .source = run_rebuilt.id, .resolution = .fact }));
 }

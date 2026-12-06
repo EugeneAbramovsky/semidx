@@ -12,6 +12,7 @@ const Allocator = std.mem.Allocator;
 
 const core = @import("semidx_core");
 const swift = @import("swift.zig");
+const reader_hints = @import("reader_hints.zig");
 
 const model = core.model;
 const Graph = core.Graph;
@@ -360,39 +361,23 @@ pub fn contextFor(
 /// scope's closure and typealiases; `name\x00<scope dir>\x00<name>` for the
 /// types and extensions of one name.
 pub const Modules = struct {
-    gpa: Allocator,
-    keys: std.heap.ArenaAllocator,
-    readers: std.StringHashMapUnmanaged(std.ArrayList(model.SourceUnitId)),
+    hints: reader_hints.Readers,
 
     pub fn init(gpa: Allocator) Modules {
-        return .{ .gpa = gpa, .keys = std.heap.ArenaAllocator.init(gpa), .readers = .empty };
+        return .{ .hints = reader_hints.Readers.init(gpa) };
     }
 
     pub fn deinit(self: *Modules) void {
-        var lists = self.readers.valueIterator();
-        while (lists.next()) |list| list.deinit(self.gpa);
-        self.readers.deinit(self.gpa);
-        self.keys.deinit();
+        self.hints.deinit();
         self.* = undefined;
     }
 
     pub fn noteReader(self: *Modules, unit: model.SourceUnitId, key: []const u8) Allocator.Error!void {
-        const slot = try self.readers.getOrPut(self.gpa, key);
-        if (!slot.found_existing) {
-            slot.key_ptr.* = self.keys.allocator().dupe(u8, key) catch |err| {
-                _ = self.readers.remove(key);
-                return err;
-            };
-            slot.value_ptr.* = .empty;
-        }
-        if (std.mem.indexOfScalar(model.SourceUnitId, slot.value_ptr.items, unit) == null) {
-            try slot.value_ptr.append(self.gpa, unit);
-        }
+        return self.hints.note(unit, key);
     }
 
     pub fn readersOf(self: *const Modules, key: []const u8) []const model.SourceUnitId {
-        const list = self.readers.getPtr(key) orelse return &.{};
-        return list.items;
+        return self.hints.of(key);
     }
 
     /// Records what the unit at `path` reads: every manifest directory above
@@ -433,40 +418,9 @@ pub fn nameKey(allocator: Allocator, scope_dir: []const u8, name: []const u8) Al
     return std.fmt.allocPrint(allocator, "name\x00{s}\x00{s}", .{ scope_dir, name });
 }
 
-/// One thing a Swift unit exposes to target-scope readers, under the reader
-/// hint key it changes (ADR 022 section 5). Two aspects are the same when
-/// their keys, descriptors, and counts are.
-pub const Aspect = struct {
-    key: []u8,
-    descriptor: []u8,
-    count: u32 = 1,
-
-    pub fn eql(a: Aspect, b: Aspect) bool {
-        return std.mem.eql(u8, a.key, b.key) and std.mem.eql(u8, a.descriptor, b.descriptor) and a.count == b.count;
-    }
-};
-
-pub fn freeAspects(gpa: Allocator, aspects: *std.ArrayList(Aspect)) void {
-    for (aspects.items) |aspect| {
-        gpa.free(aspect.key);
-        gpa.free(aspect.descriptor);
-    }
-    aspects.clearRetainingCapacity();
-}
-
-fn addAspect(gpa: Allocator, out: *std.ArrayList(Aspect), key: []const u8, descriptor: []const u8) Allocator.Error!void {
-    for (out.items) |*existing| {
-        if (std.mem.eql(u8, existing.key, key) and std.mem.eql(u8, existing.descriptor, descriptor)) {
-            existing.count += 1;
-            return;
-        }
-    }
-    const owned_key = try gpa.dupe(u8, key);
-    errdefer gpa.free(owned_key);
-    const owned_descriptor = try gpa.dupe(u8, descriptor);
-    errdefer gpa.free(owned_descriptor);
-    try out.append(gpa, .{ .key = owned_key, .descriptor = owned_descriptor });
-}
+pub const Aspect = reader_hints.Aspect;
+pub const freeAspects = reader_hints.freeAspects;
+const addAspect = reader_hints.addAspect;
 
 /// Whether `path` names a manifest SwiftPM may read: `Package.swift` or a
 /// version-specific `Package@swift-*.swift`.

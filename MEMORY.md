@@ -52,8 +52,8 @@ documents that own history, rationale, and evidence.
   [ADR 022](docs/adr/022_swift_member_calls_within_swiftpm_targets.md)
   ([Plan 025](docs/plans/025_swift_member_calls_within_swiftpm_targets.md), completed).
 - [ADR 028](docs/adr/028_clojure_aliased_calls_within_a_closed_source_root.md)
-  accepts explicit Clojure alias calls in a closed source root for
-  [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md).
+  admits explicit Clojure alias calls in an opt-in closed source root, implemented by
+  [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md) Stage 2.
 
 ## Implementation Reality
 
@@ -163,6 +163,12 @@ documents that own history, rationale, and evidence.
 - Reconciliation reports a renamed container's members as identity loss with a
   same-name replacement under the new container (`sameNameElsewhere`), for
   every frontend, instead of removal plus creation.
+- Clojure, with the opt-in `--clojure-closed-root`
+  ([ADR 028](docs/adr/028_clojure_aliased_calls_within_a_closed_source_root.md)),
+  resolves `(alias/name ...)` in an ordinary `defn` of an admitted unit to the one
+  public fixed-arity `defn` of the required namespace's `.clj` resource in the root
+  (`clojure_resources`, resource-path hints and aspects in `Upkeep`;
+  [matrix](docs/spec/capability_matrix.md#clojure)).
 - `semidx-mcp` is the experimental local stdio preview. It scans one local root,
   publishes one snapshot, serves both the current `2026-07-28` stateless MCP
   shape and the legacy initialized `2025-06-18` shape, and exposes
@@ -237,8 +243,9 @@ documents that own history, rationale, and evidence.
   interface constants, or build descriptors: cross-module visibility a build
   tool would permit stays unresolved
   ([Follow-up 011](docs/followups/011_java_cross_module_visibility.md)).
-- No Clojure namespace or lexical-scope model beyond the current conservative
-  same-unit rules.
+- No Clojure lexical-scope model beyond the conservative same-unit rules, and no
+  cross-unit Clojure resolution beyond the opt-in alias rule of ADR 028
+  ([Follow-up 008](docs/followups/008_clojure_lexical_scope_coverage.md)).
 - No Zig package imports, namespace/container/member lookup beyond ADR 006's
   implemented subset, receiver dispatch, fields, locals, comptime semantics,
   generics, or nested-container semantics.
@@ -306,7 +313,8 @@ documents that own history, rationale, and evidence.
   and keep dogfood-only coverage such as [006](docs/followups/006_zig_cross_unit_and_member_calls.md) behind application needs.
 - Active: [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
   qualifies one cross-file `semidx_call_path` per preview language; Swift is
-  delivered (Plan 025), the Clojure alias slice (ADR 028) is next.
+  delivered (Plan 025) and the Clojure alias slice (ADR 028) implemented; the
+  final seven-language replay remains.
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.

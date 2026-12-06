@@ -10584,6 +10584,10 @@ test "Swift target scopes resolve member calls across the files of one SwiftPM t
 /// target's path and name, or the designator and the unresolved explanation.
 /// Entity ids are process-local, so nothing here names one.
 fn swiftCallLines(gpa: std.mem.Allocator, snap: *const semidx.core.Snapshot) ![]u8 {
+    return languageCallLines(gpa, snap, .swift);
+}
+
+fn languageCallLines(gpa: std.mem.Allocator, snap: *const semidx.core.Snapshot, language: semidx.core.model.Language) ![]u8 {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const scratch = arena.allocator();
@@ -10592,7 +10596,7 @@ fn swiftCallLines(gpa: std.mem.Allocator, snap: *const semidx.core.Snapshot) ![]
     while (calls.next()) |assertion| {
         const relationship = assertion.relationship().?;
         const source = snap.entityById(relationship.source) orelse continue;
-        if (source.identity.language != .swift) continue;
+        if (source.identity.language != language) continue;
         const source_path = snap.unit(source.evidence.?.unit).?.path;
         const site = assertion.evidence.?.range.start_byte;
         const line = switch (relationship.target) {
@@ -10747,4 +10751,169 @@ test "Swift SwiftPM fixture package resolves target-scope calls end to end (Plan
     }
     const global = snap.findDefinition("Sources/Core/Globals.swift", "secret").?;
     try testing.expectEqual(@as(usize, 0), snap.countRelationships(.{ .kind = .calls, .target = global.id }));
+}
+
+const ClojureAliasCase = struct {
+    label: []const u8,
+    files: []const SwiftFile,
+    root: []const u8 = ".",
+    caller: SwiftFile = .{ "demo/caller.clj", "run" },
+    /// The written call head, `alias/name`.
+    callee: []const u8 = "value",
+    fact: ?SwiftFile = null,
+    reason: []const u8 = "",
+};
+
+const clj_provider: SwiftFile = .{ "demo/provider.clj", "(ns demo.provider)\n(defn value [x] (str \"provider:\" x))\n" };
+const clj_other: SwiftFile = .{ "demo/other.clj", "(ns demo.other)\n(defn value [x] (str \"other:\" x))\n" };
+const clj_caller: SwiftFile = .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [x]\n  (p/value x))\n" };
+
+fn expectClojureAliasCase(case: ClojureAliasCase) !void {
+    errdefer std.debug.print("case: {s}\n", .{case.label});
+    var tree = try Tree.initWithOptions(testing.allocator, .{ .clojure_closed_root = case.root });
+    defer tree.deinit();
+    for (case.files) |file| try tree.write(file[0], file[1]);
+    _ = try tree.rescan();
+    var snap = try tree.index.publish();
+    defer snap.deinit();
+    const caller = snap.findDefinition(case.caller[0], case.caller[1]) orelse return error.CallerNotRecorded;
+    if (case.fact) |target| {
+        const definition = snap.findDefinition(target[0], target[1]) orelse return error.TargetNotRecorded;
+        if (snap.countRelationships(.{ .kind = .calls, .source = caller.id, .target = definition.id, .resolution = .fact }) != 1) {
+            if (snap.firstRelationship(.{ .kind = .calls, .source = caller.id, .designator = case.callee })) |call| {
+                std.debug.print("explanation: {s}\n", .{call.resolution.unresolved.explanation});
+            }
+            return error.FactNotRecorded;
+        }
+        return;
+    }
+    const call = snap.firstRelationship(.{ .kind = .calls, .source = caller.id, .designator = case.callee }) orelse
+        return error.CallNotRecorded;
+    try testing.expectEqual(semidx.core.model.ResolutionCategory.unresolved, call.resolution.category());
+    // The written qualifier survives every unresolved outcome.
+    try testing.expect(call.relationship().?.target.designator.qualifier != null);
+    if (std.mem.indexOf(u8, call.resolution.unresolved.explanation, case.reason) == null) {
+        std.debug.print("explanation: {s}\n", .{call.resolution.unresolved.explanation});
+        return error.WrongReason;
+    }
+}
+
+test "Clojure alias calls resolve through a closed source root under ADR 028" {
+    const cases = [_]ClojureAliasCase{
+        .{ .label = "the oracle positive", .files = &.{ clj_provider, clj_other, clj_caller }, .fact = .{ "demo/provider.clj", "value" } },
+        .{ .label = "the alias retargeted to the decoy", .files = &.{ clj_provider, clj_other, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.other :as p]))\n(defn run [x]\n  (p/value x))\n" } }, .fact = .{ "demo/other.clj", "value" } },
+        .{ .label = "a root below the scan root", .root = "src", .files = &.{ .{ "src/demo/provider.clj", clj_provider[1] }, .{ "src/demo/caller.clj", clj_caller[1] } }, .caller = .{ "src/demo/caller.clj", "run" }, .fact = .{ "src/demo/provider.clj", "value" } },
+        .{ .label = "the private twin", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn- value [x] (str \"provider:\" x))\n" }, clj_caller }, .reason = "is private (`defn-`)" },
+        .{ .label = "a qualifier that is no alias", .files = &.{ clj_provider, clj_other, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [x]\n  (o/value x))\n" } }, .reason = "not an alias this unit's `ns` form requires" },
+        .{ .label = "a missing provider", .files = &.{.{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.missing :as p]))\n(defn run [x]\n  (p/value x))\n" }}, .reason = "no `demo/missing.clj` resource" },
+        .{ .label = "a provider that does not parse", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn value [x] (str x)\n" }, clj_caller }, .reason = "is not current" },
+        .{ .label = "a provider declaring another namespace", .files = &.{ .{ "demo/provider.clj", "(ns demo.elsewhere)\n(defn value [x] x)\n" }, clj_caller }, .reason = "does not declare namespace `demo.provider`" },
+        .{ .label = "a provider with an unsupported form", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(def limit 1)\n(defn value [x] x)\n" }, clj_caller }, .reason = "file surface outside the admitted shape" },
+        .{ .label = "a provider with metadata", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn ^:dynamic value [x] x)\n" }, clj_caller }, .reason = "file surface outside the admitted shape" },
+        .{ .label = "a provider with an attribute map", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn value {:private true} [x] x)\n" }, clj_caller }, .reason = "file surface outside the admitted shape" },
+        .{ .label = "a provider redefining defn", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn defn [x] x)\n(defn value [x] x)\n" }, clj_caller }, .reason = "file surface outside the admitted shape" },
+        .{ .label = "a provider declaring the name twice", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn value [x] x)\n(defn value [x] (str x))\n" }, clj_caller }, .reason = "declares `value` more than once" },
+        .{ .label = "a variadic provider", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn value [& xs] xs)\n" }, clj_caller }, .reason = "has no single fixed arity" },
+        .{ .label = "a wrong arity", .files = &.{ clj_provider, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [x]\n  (p/value x 2))\n" } }, .reason = "takes 1 arguments and the call passes 2" },
+        .{ .label = "a provider with a .cljc twin", .files = &.{ clj_provider, .{ "demo/provider.cljc", clj_provider[1] }, clj_caller }, .reason = "a `.cljc` resource of the same name" },
+        .{ .label = "an alias bound twice", .files = &.{ clj_provider, clj_other, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]\n            [demo.other :as p]))\n(defn run [x]\n  (p/value x))\n" } }, .reason = "binds the alias more than once" },
+        .{ .label = "a caller surface with another form", .files = &.{ clj_provider, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(def limit 1)\n(defn run [x]\n  (p/value x))\n" } }, .reason = "file surface is not the admitted shape" },
+        .{ .label = "a caller with a :refer clause", .files = &.{ clj_provider, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p :refer [value]]))\n(defn run [x]\n  (p/value x))\n" } }, .reason = "file surface is not the admitted shape" },
+        .{ .label = "a destructuring caller", .files = &.{ clj_provider, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [{:keys [x]}]\n  (p/value x))\n" } }, .reason = "not an ordinary single-arity `defn`" },
+        .{ .label = "a call under a binding form", .files = &.{ clj_provider, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [x]\n  (let [y x] (p/value y)))\n" } }, .reason = "cannot rule out as a macro" },
+        .{ .label = "a caller outside the root", .root = "src", .files = &.{ .{ "src/demo/provider.clj", clj_provider[1] }, .{ "demo/caller.clj", clj_caller[1] } }, .reason = "names nothing defined in the analyzed source unit" },
+    };
+    for (cases) |case| try expectClojureAliasCase(case);
+}
+
+/// Checks the tree's incremental Clojure calls against a fresh index of the
+/// same files under the same closed root.
+fn expectClojureMatchesFresh(tree: *Tree, step: []const u8) !void {
+    errdefer std.debug.print("step: {s}\n", .{step});
+    var incremental = try tree.index.publish();
+    defer incremental.deinit();
+    const observed = try languageCallLines(testing.allocator, &incremental, .clojure);
+    defer testing.allocator.free(observed);
+    var fresh = try semidx.Index.initWithOptions(testing.allocator, "tree", .{ .clojure_closed_root = "." });
+    defer fresh.deinit();
+    var found = try semidx.source.discovery.scanDir(testing.allocator, testing.io, tree.tmp.dir, "tree", .{});
+    defer found.deinit();
+    _ = try fresh.applyScan(found);
+    var oracle = try fresh.publish();
+    defer oracle.deinit();
+    const expected = try languageCallLines(testing.allocator, &oracle, .clojure);
+    defer testing.allocator.free(expected);
+    try testing.expectEqualStrings(expected, observed);
+}
+
+/// Rescans, checks parity with a fresh index, and checks `run`'s alias call.
+fn expectClojureRunCall(tree: *Tree, step: []const u8, target: ?SwiftFile, reason: []const u8) !void {
+    errdefer std.debug.print("step: {s}\n", .{step});
+    _ = try tree.rescan();
+    try expectClojureMatchesFresh(tree, step);
+    var snap = try tree.index.publish();
+    defer snap.deinit();
+    const run = snap.findDefinition("demo/caller.clj", "run").?;
+    if (target) |expected| {
+        const definition = snap.findDefinition(expected[0], expected[1]).?;
+        try testing.expectEqual(@as(usize, 1), snap.countRelationships(.{ .kind = .calls, .source = run.id, .target = definition.id, .resolution = .fact }));
+        return;
+    }
+    const call = snap.firstRelationship(.{ .kind = .calls, .source = run.id, .designator = "value" }) orelse return error.CallNotRecorded;
+    if (std.mem.indexOf(u8, call.resolution.unresolved.explanation, reason) == null) {
+        std.debug.print("explanation: {s}\n", .{call.resolution.unresolved.explanation});
+        return error.WrongReason;
+    }
+}
+
+test "Clojure alias calls after provider and alias edits equal a fresh index, and reach only their readers (ADR 028)" {
+    var tree = try Tree.initWithOptions(testing.allocator, .{ .clojure_closed_root = "." });
+    defer tree.deinit();
+    try tree.write(clj_other[0], clj_other[1]);
+    try tree.write(clj_caller[0], clj_caller[1]);
+    try expectClojureRunCall(&tree, "provider absent", null, "no `demo/provider.clj` resource");
+
+    var before = tree.invocations();
+    try tree.write(clj_provider[0], clj_provider[1]);
+    try expectClojureRunCall(&tree, "provider added", .{ "demo/provider.clj", "value" }, "");
+    // The new provider and its one reader, hinted under its resource path.
+    try testing.expectEqual(before + 2, tree.invocations());
+
+    try tree.remove(clj_provider[0]);
+    try expectClojureRunCall(&tree, "provider removed", null, "no `demo/provider.clj` resource");
+    try tree.write(clj_provider[0], clj_provider[1]);
+    try expectClojureRunCall(&tree, "provider restored", .{ "demo/provider.clj", "value" }, "");
+
+    try tree.write(clj_caller[0], "(ns demo.caller\n  (:require [demo.other :as p]))\n(defn run [x]\n  (p/value x))\n");
+    try expectClojureRunCall(&tree, "alias retargeted to the decoy", .{ "demo/other.clj", "value" }, "");
+    try tree.write(clj_caller[0], clj_caller[1]);
+    try expectClojureRunCall(&tree, "alias retargeted back", .{ "demo/provider.clj", "value" }, "");
+
+    before = tree.invocations();
+    try tree.write(clj_provider[0], "(ns demo.provider)\n(defn- value [x] (str \"provider:\" x))\n");
+    try expectClojureRunCall(&tree, "provider made private", null, "is private (`defn-`)");
+    try testing.expectEqual(before + 2, tree.invocations());
+    try tree.write(clj_provider[0], clj_provider[1]);
+    try expectClojureRunCall(&tree, "provider made public again", .{ "demo/provider.clj", "value" }, "");
+
+    // An edit to a unit no reader looked up reanalyzes that unit alone.
+    before = tree.invocations();
+    try tree.write(clj_other[0], "(ns demo.other)\n(defn value [x] (str \"elsewhere:\" x))\n");
+    try expectClojureRunCall(&tree, "unrelated edit", .{ "demo/provider.clj", "value" }, "");
+    try testing.expectEqual(before + 1, tree.invocations());
+
+    try tree.move(clj_provider[0], "demo/provider_old.clj");
+    try expectClojureRunCall(&tree, "provider moved off its resource path", null, "no `demo/provider.clj` resource");
+    try tree.move("demo/provider_old.clj", clj_provider[0]);
+    try expectClojureRunCall(&tree, "provider moved back", .{ "demo/provider.clj", "value" }, "");
+
+    try tree.write("demo/provider.cljc", clj_provider[1]);
+    try expectClojureRunCall(&tree, "a .cljc twin added", null, "a `.cljc` resource of the same name");
+    try tree.remove("demo/provider.cljc");
+    try expectClojureRunCall(&tree, "the .cljc twin removed", .{ "demo/provider.clj", "value" }, "");
+
+    try tree.write(clj_provider[0], "(ns demo.provider)\n(defn value [x] (str x)\n");
+    try expectClojureRunCall(&tree, "provider parse broken", null, "is not current");
+    try tree.write(clj_provider[0], clj_provider[1]);
+    try expectClojureRunCall(&tree, "provider parse restored", .{ "demo/provider.clj", "value" }, "");
 }

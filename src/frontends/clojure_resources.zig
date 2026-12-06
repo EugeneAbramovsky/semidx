@@ -1,0 +1,267 @@
+//! Clojure closed-root resource projection (ADR 028): which unit is the
+//! canonical `.clj` resource of a required namespace inside the one closed
+//! source root the operator declared, and what that resource currently
+//! declares.
+//!
+//! Like `swift_modules`, it re-reads current graph facts and `clojure.*`
+//! labels and never parses another unit. It keeps the normalized root, whether
+//! the last scan could establish which resources the root holds, and superset
+//! reader hints keyed by resource path.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+const core = @import("semidx_core");
+const clojure = @import("clojure.zig");
+const kotlin_scope = @import("kotlin_scope.zig");
+const reader_hints = @import("reader_hints.zig");
+
+const model = core.model;
+const Graph = core.Graph;
+const eql = std.mem.eql;
+
+/// The same path rules as the Kotlin closed roots: relative, no `..`, no
+/// excluded directory, `.` for the whole scan root.
+pub const ConfigError = kotlin_scope.ConfigError;
+
+pub const Aspect = reader_hints.Aspect;
+pub const freeAspects = reader_hints.freeAspects;
+
+fn isClojureFact(graph: *Graph, id: model.EntityId) bool {
+    const fact = graph.currentDefinitionFact(id) orelse return false;
+    return eql(u8, fact.producer.name, clojure.capabilities.producer.name);
+}
+
+pub const Resources = struct {
+    gpa: Allocator,
+    /// Zero or one normalized root.
+    roots: kotlin_scope.Roots = .empty,
+    /// The last scan reported a diagnostic under the root, so the set of
+    /// resources it holds is not established.
+    scan_blocked: bool = false,
+    hints: reader_hints.Readers,
+
+    pub fn init(gpa: Allocator) Resources {
+        return .{ .gpa = gpa, .hints = reader_hints.Readers.init(gpa) };
+    }
+
+    pub fn initWithRoot(gpa: Allocator, raw: ?[]const u8, excluded_directories: []const []const u8) ConfigError!Resources {
+        var resources = init(gpa);
+        errdefer resources.deinit();
+        if (raw) |path| resources.roots = try kotlin_scope.Roots.init(gpa, &.{path}, excluded_directories);
+        return resources;
+    }
+
+    pub fn deinit(self: *Resources) void {
+        self.roots.deinit(self.gpa);
+        self.hints.deinit();
+        self.* = undefined;
+    }
+
+    /// The normalized root, `.` for the whole scan root; null when disabled.
+    pub fn root(self: *const Resources) ?[]const u8 {
+        if (self.roots.items.len == 0) return null;
+        return self.roots.items[0];
+    }
+
+    pub fn contains(self: *const Resources, path: []const u8) bool {
+        return self.roots.scopeForPath(path) != null;
+    }
+
+    /// Whether a scan diagnostic about `path`, a file or a directory, may hide
+    /// a resource of the root: it lies in the root, or the root lies in it.
+    pub fn coversDiagnostic(self: *const Resources, path: []const u8) bool {
+        const base = self.root() orelse return false;
+        if (eql(u8, base, ".")) return true;
+        if (eql(u8, path, base)) return true;
+        if (path.len > base.len and std.mem.startsWith(u8, path, base) and path[base.len] == '/') return true;
+        return base.len > path.len and std.mem.startsWith(u8, base, path) and base[path.len] == '/';
+    }
+
+    /// The root-relative path of a namespace's canonical `.clj` resource, or
+    /// null when the namespace symbol needs munging beyond `.` to `/` and `-`
+    /// to `_`.
+    pub fn resourcePath(self: *const Resources, allocator: Allocator, namespace: []const u8) Allocator.Error!?[]const u8 {
+        const base = self.root() orelse return null;
+        if (namespace.len == 0) return null;
+        var out: std.ArrayList(u8) = .empty;
+        if (!eql(u8, base, ".")) {
+            try out.appendSlice(allocator, base);
+            try out.append(allocator, '/');
+        }
+        var previous_dot = true;
+        for (namespace) |byte| {
+            switch (byte) {
+                '.' => {
+                    if (previous_dot) return null;
+                    try out.append(allocator, '/');
+                    previous_dot = true;
+                    continue;
+                },
+                '-' => try out.append(allocator, '_'),
+                else => {
+                    if (!(std.ascii.isAlphanumeric(byte) or byte == '_')) return null;
+                    try out.append(allocator, byte);
+                },
+            }
+            previous_dot = false;
+        }
+        if (previous_dot) return null;
+        try out.appendSlice(allocator, ".clj");
+        return out.items;
+    }
+
+    /// The hint key of a resource path.
+    pub fn resourceKey(allocator: Allocator, resource: []const u8) Allocator.Error![]const u8 {
+        return std.fmt.allocPrint(allocator, "clj\x00{s}", .{resource});
+    }
+
+    /// The `.clj` resource path a unit's own path occupies, `.cljc` read as its
+    /// `.clj` twin.
+    fn occupiedResource(allocator: Allocator, path: []const u8) Allocator.Error!?[]const u8 {
+        if (std.mem.endsWith(u8, path, ".clj")) return try allocator.dupe(u8, path);
+        if (std.mem.endsWith(u8, path, ".cljc")) return try allocator.dupe(u8, path[0 .. path.len - 1]);
+        return null;
+    }
+
+    /// The cross-unit `clojure.Context` for the unit at `path`, over the
+    /// namespaces its `ns` form requires. Each lookup is hinted by resource
+    /// path before its availability is checked, so the resource appearing
+    /// later reaches this reader.
+    pub fn contextFor(
+        self: *Resources,
+        graph: *Graph,
+        unit: model.SourceUnitId,
+        path: []const u8,
+        namespaces: []const []const u8,
+        allocator: Allocator,
+    ) Allocator.Error!clojure.Context {
+        if (self.root() == null or !self.contains(path)) return .empty;
+        var providers: std.ArrayList(clojure.Provider) = .empty;
+        for (namespaces) |namespace| {
+            const resource = (try self.resourcePath(allocator, namespace)) orelse continue;
+            try self.hints.note(unit, try resourceKey(allocator, resource));
+            try providers.append(allocator, try lookUp(graph, namespace, resource, allocator));
+        }
+        return .{ .enabled = true, .blocked = self.scan_blocked, .providers = providers.items };
+    }
+
+    /// The units hinted under a key.
+    pub fn readersOf(self: *const Resources, key: []const u8) []const model.SourceUnitId {
+        return self.hints.of(key);
+    }
+
+    /// Every unit that read through the root, for a change of the scan's
+    /// completeness.
+    pub fn allReaders(self: *const Resources, gpa: Allocator, out: *std.ArrayList(model.SourceUnitId)) Allocator.Error!void {
+        var lists = self.hints.readers.valueIterator();
+        while (lists.next()) |list| {
+            for (list.items) |unit| {
+                if (std.mem.indexOfScalar(model.SourceUnitId, out.items, unit) == null) try out.append(gpa, unit);
+            }
+        }
+    }
+
+    /// What a Clojure unit inside the root exposes to alias readers, filed
+    /// under the resource path it occupies: its analysis state, namespace,
+    /// surface, and `defn` facts.
+    pub fn aspectsOf(self: *const Resources, graph: *Graph, unit: model.SourceUnitId, gpa: Allocator, out: *std.ArrayList(Aspect)) Allocator.Error!void {
+        if (self.root() == null) return;
+        const record = graph.unit(unit) orelse return;
+        if (!record.isLive() or record.language != .clojure or !self.contains(record.path)) return;
+        var scratch = std.heap.ArenaAllocator.init(gpa);
+        defer scratch.deinit();
+        const arena = scratch.allocator();
+        const resource = (try occupiedResource(arena, record.path)) orelse return;
+        var descriptor: std.ArrayList(u8) = .empty;
+        try descriptor.print(arena, "{s}\x00{t}", .{ record.path, record.analysis() });
+        if (record.analysis() == .current) {
+            var definitions: std.ArrayList(model.EntityId) = .empty;
+            try graph.definitionsInUnit(unit, &definitions, arena);
+            for (definitions.items) |id| {
+                const entity = graph.entity(id) orelse continue;
+                if (entity.identity.language != .clojure or !isClojureFact(graph, id)) continue;
+                const labels = entity.extension;
+                try descriptor.print(arena, "\x00{s}:{s}:{s}:{s}:{s}:{d}", .{
+                    entity.identity.role,
+                    entity.identity.name orelse "",
+                    labels.get("clojure.form") orelse "",
+                    labels.get(clojure.surface_label) orelse "",
+                    labels.get(clojure.arity_label) orelse "",
+                    @backingInt(id),
+                });
+            }
+        }
+        try reader_hints.addAspect(gpa, out, try resourceKey(arena, resource), descriptor.items);
+    }
+
+    /// The hint keys a unit's aspects are filed under at its current path,
+    /// for a move.
+    pub fn keysOf(self: *const Resources, graph: *Graph, unit: model.SourceUnitId, gpa: Allocator, out: *std.ArrayList([]u8)) Allocator.Error!void {
+        var aspects: std.ArrayList(Aspect) = .empty;
+        defer {
+            freeAspects(gpa, &aspects);
+            aspects.deinit(gpa);
+        }
+        try self.aspectsOf(graph, unit, gpa, &aspects);
+        for (aspects.items) |aspect| {
+            const key = try gpa.dupe(u8, aspect.key);
+            errdefer gpa.free(key);
+            try out.append(gpa, key);
+        }
+    }
+};
+
+/// What the resource of `namespace` at `resource` currently holds.
+fn lookUp(graph: *Graph, namespace: []const u8, resource: []const u8, allocator: Allocator) Allocator.Error!clojure.Provider {
+    var provider: clojure.Provider = .{ .namespace = namespace, .resource = resource, .state = .missing };
+    const twin = try std.fmt.allocPrint(allocator, "{s}c", .{resource});
+    if (graph.unitByPath(twin)) |id| {
+        if ((graph.unit(id) orelse return provider).isLive()) {
+            provider.state = .ambiguous;
+            return provider;
+        }
+    }
+    const id = graph.unitByPath(resource) orelse return provider;
+    const record = graph.unit(id) orelse return provider;
+    if (!record.isLive() or record.language != .clojure) return provider;
+    provider.unit = id;
+    if (record.analysis() != .current) {
+        provider.state = .not_current;
+        return provider;
+    }
+    var definitions: std.ArrayList(model.EntityId) = .empty;
+    try graph.definitionsInUnit(id, &definitions, allocator);
+    var declared: ?[]const u8 = null;
+    var admitted = false;
+    for (definitions.items) |entity_id| {
+        const entity = graph.entity(entity_id) orelse continue;
+        if (entity.identity.language != .clojure or !eql(u8, entity.identity.role, "namespace")) continue;
+        if (!isClojureFact(graph, entity_id)) continue;
+        declared = entity.identity.name;
+        admitted = eql(u8, entity.extension.get(clojure.surface_label) orelse "", "admitted");
+    }
+    if (declared == null or !eql(u8, declared.?, namespace)) {
+        provider.state = .other_namespace;
+        return provider;
+    }
+    if (!admitted) {
+        provider.state = .unsupported_surface;
+        return provider;
+    }
+    var functions: std.ArrayList(clojure.ProviderFunction) = .empty;
+    for (definitions.items) |entity_id| {
+        const entity = graph.entity(entity_id) orelse continue;
+        if (entity.identity.language != .clojure or !eql(u8, entity.identity.role, "defn")) continue;
+        if (!isClojureFact(graph, entity_id)) continue;
+        const labels = entity.extension;
+        try functions.append(allocator, .{
+            .name = entity.identity.name orelse continue,
+            .public = eql(u8, labels.get("clojure.form") orelse "", "defn"),
+            .arity = if (labels.get(clojure.arity_label)) |text| std.fmt.parseInt(u32, text, 10) catch null else null,
+            .entity = entity_id,
+        });
+    }
+    provider.state = .{ .available = functions.items };
+    return provider;
+}
