@@ -15,6 +15,7 @@ then indexer improvements driven by that workflow.
 
 ## Entry Points
 
+- **First installable MCP preview.** [Plan 037](plans/037_first_installable_mcp_preview.md) packages `semidx-mcp` for macOS arm64 and qualifies the public installation and README quick start.
 - **Cross-file coverage.** [Plan 034](plans/034_cross_file_call_paths_for_all_preview_languages.md) qualifies one exact call path across files for each preview language and links the Swift and Clojure work.
 - **Clojure development tools.** [Plan 035](plans/035_clojure_development_tools_and_optional_packages.md) covers REPL reuse and launch, focused tests, and optional runtime and tool packages. [ADR 029](adr/029_clojure_tools_with_optional_local_packages.md) is proposed.
 - **On-demand language support.** [Plan 036](plans/036_on_demand_language_analyzer_packages.md) covers detecting languages, offering missing analyzer packages, and activating installed analyzers on sync. [ADR 030](adr/030_on_demand_language_packages.md) is proposed.
