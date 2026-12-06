@@ -25,6 +25,11 @@ Resume execution at Stage 0 after acceptance is recorded.
 
 ## Scope And Boundaries
 
+[Plan 036](036_on_demand_language_analyzer_packages.md) owns language analyzer
+discovery and activation and the shared package manifest and installer. Stages
+0 through 2 below can proceed independently after ADR 029 is accepted. Stage 3
+uses the installer and the runtime and tools package roles from Plan 036 Stage 2.
+
 | Owner | Responsibility and dependency direction |
 | --- | --- |
 | `src/mcp/main.zig`, `root.zig`, `tools.zig` | Register schemas, describe effective availability, enforce the operator's per-root execution opt-in and route Clojure requests. Graph tools retain their existing snapshot workflow. |
@@ -140,12 +145,10 @@ unsupported launcher configuration, report that requirement and offer attach.
 
 Add a separate archive for pinned standalone `clj-kondo` and `cljfmt`. Run them
 with the project configuration and bound their output. Check the runtime-only,
-tools-only and combined installations through their actual commands. Publish the
-manifest schema with a compatibility version, platform, component versions,
-integrity checks and local entry points. Add explicit local install, list and
-remove commands outside the MCP server. Validate release checksums, package
-paths, licenses and notices before installation or release, and retain the
-previous version if verification or an upgrade fails. Keep upstream dependency
+tools-only and combined installations through their actual commands. Use the
+manifest schema and install and list commands from Plan 036. Add explicit local
+removal for the runtime and tools roles. Apply the shared artifact validation and
+record the Clojure components, licenses and notices. Keep upstream dependency
 fetching in an explicit packaging preparation step. Release evidence includes
 an offline install and launch from a fresh user directory with an empty system
 Java/Clojure environment and a separate prepared project with a dependency.
