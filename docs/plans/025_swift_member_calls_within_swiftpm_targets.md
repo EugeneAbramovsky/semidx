@@ -2,9 +2,9 @@
 title: "Swift member calls within SwiftPM targets"
 doc_type: "plan"
 lifecycle: "active"
-status: "planned"
+status: "in_progress"
 agent_action: "reference_for_context"
-updated: "2026-12-02"
+updated: "2026-12-06"
 ---
 
 # 025: Swift Member Calls Within SwiftPM Targets
@@ -21,8 +21,7 @@ Deliver [ADR 022](../adr/022_swift_member_calls_within_swiftpm_targets.md):
 Everything ADR 022 leaves out stays unresolved with a reason that names the
 missing evidence.
 
-Progress log: created at Stage 1 as
-`docs/reports/025_swift_member_calls_within_swiftpm_targets_progress.md`.
+Progress log: [025 progress log](../reports/025_swift_member_calls_within_swiftpm_targets_progress.md).
 
 ## Start Rule
 

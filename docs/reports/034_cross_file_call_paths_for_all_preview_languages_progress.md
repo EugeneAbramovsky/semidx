@@ -135,7 +135,14 @@ states.
 
 No regression was found, so no owning plan or follow-up needed a repair.
 
-## Next
+## Stage 1: Deliver Plan 025
 
-Stage 1: deliver Plan 025 through closure, starting with its readiness gate
-and its Stage 1 (module surface recording).
+Status: **in progress**. Plan 025 owns the stage evidence in its
+[progress log](025_swift_member_calls_within_swiftpm_targets_progress.md).
+
+| Plan 025 stage | State |
+| --- | --- |
+| 1. Module surface recording | completed, 2026-12-06 |
+| 2. Target-scope projection and cross-file facts | next |
+| 3. Invalidation | pending |
+| 4. End-to-end proof and closure | pending |

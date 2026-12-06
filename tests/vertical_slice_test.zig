@@ -8643,7 +8643,12 @@ test "Swift SwiftPM-shaped indexing records closed-type facts and never resolves
         .designator = "helper",
         .resolution = .unresolved,
     }));
-    try testing.expectEqual(@as(usize, 1), before.countDiagnostics(.confirmed_absence));
+    // The manifest records its `package` entity instead of confirmed absence
+    // (ADR 022 section 1).
+    try testing.expectEqual(@as(usize, 0), before.countDiagnostics(.confirmed_absence));
+    const package = before.findDefinition("Package.swift", "Demo").?;
+    try testing.expectEqualStrings("package", package.identity.role);
+    try testing.expectEqualStrings("conventional", package.extension.get("swift.target_layout").?);
     try testing.expectEqual(@as(usize, 0), before.countApproximateAssertions());
 
     try tree.write(peer_path, "func pick(_ s: String) -> String { \"edited\" }\nfunc peer() { _ = 1 }\n");

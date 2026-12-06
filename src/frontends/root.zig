@@ -6061,3 +6061,62 @@ test {
     _ = kotlin_scope;
     _ = kotlin;
 }
+
+test "Swift extension identity survives body edits and block reordering, and a header edit is identity loss (ADR 022 section 2)" {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var graph = try core.Graph.init(testing.allocator, "fixtures");
+    defer graph.deinit();
+    const path = "Sources/Demo/Box.swift";
+    const unit = try graph.addSourceUnit(path, .swift,
+        \\struct Box {}
+        \\extension Box {
+        \\    func a() {}
+        \\}
+        \\extension Box: Equatable {
+        \\    func b() {}
+        \\}
+        \\extension Box {
+        \\    func c() {}
+        \\}
+        \\
+    );
+    const created = try analyzer.indexUnit(&graph, unit);
+    // The struct, two extensions (the two `extension Box` blocks merge), and
+    // three methods.
+    try testing.expectEqual(@as(usize, 6), created.created);
+    var first = try graph.publish();
+    defer first.deinit();
+    const a = first.findDefinition(path, "a").?.id;
+    const b = first.findDefinition(path, "b").?.id;
+    const c = first.findDefinition(path, "c").?.id;
+
+    // A body edit and a reordering of merged blocks keep every identity.
+    const edits = [_][]const u8{
+        "struct Box {}\nextension Box {\n    func a() { _ = 1 }\n}\nextension Box: Equatable {\n    func b() {}\n}\nextension Box {\n    func c() {}\n}\n",
+        "struct Box {}\nextension Box {\n    func c() {}\n}\nextension Box: Equatable {\n    func b() {}\n}\nextension Box {\n    func a() { _ = 1 }\n}\n",
+    };
+    for (edits) |source| {
+        _ = try graph.setSourceUnitBytes(unit, source);
+        const outcome = try analyzer.indexUnit(&graph, unit);
+        try testing.expectEqual(@as(usize, 6), outcome.preserved);
+        try testing.expectEqual(@as(usize, 0), outcome.created + outcome.lost + outcome.removed);
+        var snapshot = try graph.publish();
+        defer snapshot.deinit();
+        try testing.expectEqual(a, snapshot.findDefinition(path, "a").?.id);
+        try testing.expectEqual(b, snapshot.findDefinition(path, "b").?.id);
+        try testing.expectEqual(c, snapshot.findDefinition(path, "c").?.id);
+    }
+
+    // A header edit changes the extension's identity and its members': both
+    // are reported as identity loss with a replacement.
+    _ = try graph.setSourceUnitBytes(unit, "struct Box {}\nextension Box {\n    func c() {}\n}\nextension Box: Hashable {\n    func b() {}\n}\nextension Box {\n    func a() { _ = 1 }\n}\n");
+    const header = try analyzer.indexUnit(&graph, unit);
+    try testing.expectEqual(@as(usize, 4), header.preserved);
+    try testing.expectEqual(@as(usize, 2), header.lost);
+    try testing.expectEqual(@as(usize, 0), header.removed);
+    var last = try graph.publish();
+    defer last.deinit();
+    try testing.expect(last.findDefinition(path, "b").?.id != b);
+    try testing.expectEqual(a, last.findDefinition(path, "a").?.id);
+}
