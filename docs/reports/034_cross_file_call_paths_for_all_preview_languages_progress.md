@@ -518,5 +518,78 @@ analysis.
 | `./scripts/check-plan-status.sh --check`, `./scripts/check-register-status.sh --check`, `./scripts/check-readme-stewardship.sh --all` | no drift |
 | `wc -l MEMORY.md RULES.md` | 349 and 178 |
 
+## Independent Recheck Of Fix Cycle 1, 2026-12-06
+
+Reviewed `79a4687` using a ReleaseSafe build from `ea6c00c`, which has the
+same runtime and tests. Reproduced the newly identified defects with a
+separate ReleaseSafe build of the parent revision `9037b14` as well.
+
+### Open Finding
+
+**P1 — Swift treats a target with build-tool-generated source as closed.**
+[`conventionalManifest`](../../src/frontends/swift.zig#L897) accepts
+`plugins:` on a target. [`contextFor`](../../src/frontends/swift_modules.zig#L364)
+then reads the checked-in target units as the complete member lookup surface.
+In a local package, attach a build tool plugin with
+`.executableTarget(name: "Core", plugins: [.plugin(name: "Generate")])`.
+The plugin returns a build command that writes `Generated.swift` to its work
+directory and declares it as an output. The generated file contains
+`extension Box { func pick() -> Int { 107 } }`. The visible `More.swift`
+defines `extension Box { func pick(_ value: Int = 0) -> Int { 41 } }`, and
+`Box.run()` invokes `pick()`. SwiftPM 6.4.2 runs the package and prints `107`.
+MCP publishes a current `CALLS` fact to `More.swift`, with the same result
+from an incremental sync after attaching the plugin and from a fresh server.
+Disabling the plugin prints `41` and the indexed declaration is then correct.
+This reproduces on `9037b14` and `79a4687`. It is an existing defect exposed
+by this review. Treat a manifest that can attach a build-tool plugin as
+custom under ADR 022 and exercise the attach and detach edit with a fresh
+index and the SwiftPM oracle.
+[SwiftPM build tool plugins](https://docs.swift.org/latest/documentation/packagemanagerdocs/writingbuildtoolplugin/)
+
+### Disposition Of The Three Original Findings
+
+| Finding | Decision | Root cause | Before and after | Neighboring counterexample | Positive control |
+| --- | --- | --- | --- | --- | --- |
+| Swift omitted target sources | fixed | 2. `SourceScan.omitted_directories` now reaches target coverage and the source identity. | 2. Original review showed a current wrong target. A SwiftPM overload in `Sources/Core/build` now prints `107` and MCP withholds the fact, naming the scan gap. | 2. The coverage test keeps another target's skipped directory outside this scope. | 2. Removing `build` restores the fact. A fresh server agrees on each state. |
+| Swift dependency argument side effects | fixed | 2. The manifest walk examines argument expressions and exempts only a plain dependency `path:` literal. | 2. The local path closure mutates `core.exclude`. SwiftPM prints `99` and MCP reports a custom manifest. The original review recorded a wrong target on this form. | 2. The suite rejects a non-literal dependency path. | 2. The literal path compiles, prints `41` and retains the correct fact, with fresh-server parity. |
+| Clojure unbounded metadata walk | fixed | 2. The metadata walk uses the frontend depth bound and withholds a deeper surface. | 2. Original review recorded SIGABRT. A vector nested 128,000 times starts and exits 0 in both default and closed-root modes on the fixed binary. | 2. The deep-provider test withholds a cross-file fact. | 2. A plain provider still resolves with a deep sibling. Clojure 1.12.6 returns `provider:7` in the local oracle. |
+
+### Related Evidence
+
+- The known Kotlin gap is confirmed on `9037b14` and `79a4687` and remains
+  tracked by [Follow-up 030](../followups/030_kotlin_closed_root_skipped_directories.md).
+  With a second `demo.pick()` under `build/`, `kotlinc-jvm 2.4.21` reports
+  overload ambiguity. The synchronized preview still emits a current fact
+  to the visible `Provider.kt`. A directory argument to `kotlinc` also
+  finds the conflicting declaration under `.cache` and `.git`.
+- `semidx_health` with `detail: "full"` does expose the updated Swift
+  `coverage_note`. The effective Clojure configuration remains undiscoverable
+  there. On the same fixture its language status matches in both modes, while
+  the alias call changes from `unresolved` to `fact` when `--clojure-closed-root .`
+  is enabled. This is a separate gap under
+  [MCP capability discovery](../../SPEC.md#mcp-capability-discovery).
+- The Clojure oracle loaded `demo.build.extra` from a skipped directory. MCP
+  withheld the alias fact until the directory moved to `demo/.git`, and fresh
+  indexing agreed. Existing listening JVM endpoints were checked before starting
+  a task-owned nREPL in the isolated fixture. The task-owned process was stopped
+  and reaped after the checks.
+- Zig 0.17.1, `zig fmt --check build.zig src tests`, and the plan and register
+  checks passed. `zig build test-core test test-mcp preview-gate --cache-dir
+  <empty> -Dtree-sitter-prefix=/opt/homebrew/opt/tree-sitter -j5 --summary all`
+  exited 0 with 42 of 42 steps, 534 tests passing, and two expected skips.
+  This recheck focused on the fixes and adjacent cases. The
+  earlier seven-row replay remains the Stage 3 evidence.
+
+| Criterion | Score | Evidence |
+| --- | --- | --- |
+| Semantic correctness | 0 | The SwiftPM plugin fixture selects a different declaration from the current `CALLS` fact. |
+| Supported coverage | 2 | Swift literal dependency and Clojure alias controls still acquire the cross-file facts. |
+| Incremental equivalence | 2 | Swift coverage, dependency and plugin changes matched a fresh index. The Clojure gap and recovery checks also matched. |
+| Failure handling | 2 | Both Clojure startup profiles tolerate the original depth, and scan gaps withhold exact calls within the verified scope. |
+
+**Decision: closure blocked.** The three original findings are verified as
+fixed. Keep Plan 034 `in_progress` pending the Swift build tool plugin fix
+and its independent recheck.
+
 The plan and this log stay `in_progress` until an independent reviewer
 rechecks these fixes and accepts closure.
