@@ -120,6 +120,8 @@ Authority and lifecycle ownership are defined in
 - Apply the [Plan Readiness Gate](docs/agent-policy/documentation.md#plan-readiness-gate) before executing a staged implementation plan.
 - Apply the [MCP capability discovery requirements](SPEC.md#mcp-capability-discovery)
   when adding or changing a user-facing MCP capability, setting, or analysis rule.
+- Follow the [Clojure REPL workflow](docs/agent-policy/tooling.md#clojure-repl-workflow)
+  when working on Clojure code or Clojure analysis.
 
 ## Repository Skills
 

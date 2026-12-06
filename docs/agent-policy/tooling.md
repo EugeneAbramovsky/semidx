@@ -4,7 +4,7 @@ doc_type: "policy"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-05"
+updated: "2026-12-06"
 ---
 
 # Tooling Policy
@@ -239,6 +239,28 @@ against that compiler and its standard library.
    platform and evidence in the migration report.
 4. Update live setup references and `MEMORY.md`. Keep historical reports and
    release notes tied to the toolchains on which they were produced.
+
+## Clojure REPL Workflow
+
+Use a local REPL when editing, debugging, or verifying Clojure code, or when
+working on the behavior of the Clojure frontend and its fixtures.
+
+1. **Find an existing session first.** Check the available REPL connections
+   and the project's configured endpoint or `.nrepl-port` when present.
+   Confirm that a candidate session is running before relying on it.
+2. **Check which code it has loaded.** Verify the project, working copy, and
+   classpath. Use read-only inspection of the relevant namespaces and their
+   source origins to check that the loaded code matches the task's inputs.
+   Reuse a matching session.
+3. **Start a task-owned REPL when needed.** If there is no matching session,
+   start one locally with the project's or fixture's classpath and runtime,
+   then load the code under work. Track the session or process you start.
+   In either session, evaluate the relevant forms and run focused checks
+   against the observed behavior. Report any tooling blocker and the behavior
+   it leaves unverified.
+4. **Clean up after the task.** Disconnect from a reused session. Stop any
+   REPL started for this task and verify it exited, including after a failed
+   probe. Leave other sessions running.
 
 ## Elixir Frontend Addendum
 
