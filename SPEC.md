@@ -150,6 +150,32 @@ A new slice adds one row here and states its coverage in the capability matrix.
 contract, its results report `semantic_contract_version: null`, and source text
 is excluded unless the server is started with an explicit evidence-text opt-in.
 
+## MCP Capability Discovery
+
+Every user-facing MCP capability, setting, and analysis rule must be
+discoverable by a person or an agent using the interface. Describe what each
+does, where it applies, and its prerequisites and limits. For a setting,
+also state its default and how to change it. For an analysis rule, state the
+constructs it covers and what the result or refusal means.
+
+- For people, list supported launch options in `--help` and explain their use
+  in the [MCP reference](docs/mcp/local_preview.md). Document analysis rules and
+  coverage boundaries in the [capability matrix](docs/spec/capability_matrix.md).
+- For agents, publish callable tools and argument schemas through `tools/list`.
+  Expose the effective state and applicable scope of features and settings
+  that change availability, results, or limits in structured MCP discovery or
+  status results. Expose applicable analysis rules, supported constructs, and
+  known coverage boundaries there so a client can inspect them through MCP
+  before querying any source symbol. When a capability is unavailable, state
+  the reason and how to enable it when a remedy is known. When a result
+  depends on a resolution rule, identify that rule in its evidence.
+- Preserve explicit opt-in and consent. Expose safe configuration values and
+  redact credentials and other sensitive values.
+
+When adding or changing a capability, verify the documented discovery path
+in the default configuration and in the relevant enabled or unavailable
+configurations. The discovery response and actual availability must agree.
+
 ## Requirements Still To Specify
 
 | Area | Work needed before the dependent implementation or publication |

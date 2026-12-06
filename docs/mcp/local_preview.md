@@ -115,6 +115,11 @@ zig build mcp -- --root .                  # same, through the build system
 | `--jev-model <id>` | A versioned model id, e.g. `jev-1.13.0`. Moving aliases such as `jev-latest` are rejected. |
 | `--jev-send <categories>` | Must be exactly `query-text,graph-metadata` (either order); no other value is accepted. |
 
+For the current preview, inspect the client's server launch arguments to see
+which Kotlin or Clojure closed roots are configured. See the
+[MCP capability discovery requirement](../../SPEC.md#mcp-capability-discovery)
+for visibility through MCP itself.
+
 `--enable-jev-ranking` accepts only complete consent: any missing, partial, or
 invalid item among the four inputs above fails startup before indexing, and
 names the offending item without ever printing the key. `TYPESAFE_API_KEY` is

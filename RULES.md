@@ -118,6 +118,8 @@ Authority and lifecycle ownership are defined in
 | [tooling.md](docs/agent-policy/tooling.md) | MCP-first retrieval, code reading, editing tools and their required probes, runtime budget for repository tooling |
 
 - Apply the [Plan Readiness Gate](docs/agent-policy/documentation.md#plan-readiness-gate) before executing a staged implementation plan.
+- Apply the [MCP capability discovery requirements](SPEC.md#mcp-capability-discovery)
+  when adding or changing a user-facing MCP capability, setting, or analysis rule.
 
 ## Repository Skills
 

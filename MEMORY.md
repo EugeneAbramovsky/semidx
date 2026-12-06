@@ -197,10 +197,10 @@ documents that own history, rationale, and evidence.
   except `semidx_health` fails closed on a mismatch
   ([ADR 014](docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md),
   [Plan 016](docs/plans/016_trustworthy_working_copy_sync.md)).
-- Tool schemas and validation share declarations in `src/mcp/tools.zig`.
-  Map, references, context, and health default to compact with explicit full
-  detail. Claim categories and freshness remain visible; map does not include
-  existence provenance. Full health adds graph counts and coverage details.
+- MCP schemas and validation share `src/mcp/tools.zig`. Map, references, context,
+  and health default to compact. Map omits existence provenance. Full health
+  adds graph counts and coverage. Effective closed-root settings require launch
+  arguments ([MCP discovery requirement](SPEC.md#mcp-capability-discovery)).
 - Plan 009 provides progressive outline/map discovery, whole-item response
   budgets (32000 structured bytes by default), narrowing hints, authenticated
   snapshot-bound cursors, and context traversal to depth 3. These are consumer
