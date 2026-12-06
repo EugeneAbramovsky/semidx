@@ -8581,7 +8581,7 @@ test "elixir Upkeep maintains cross-unit @behaviour and multi-target defimpl REF
     }
 }
 
-test "Swift SwiftPM-shaped indexing records closed-type facts and never resolves calls across files" {
+test "Swift SwiftPM-shaped indexing records closed-type facts and settles target-scope calls as providers change" {
     var tree = try Tree.init(testing.allocator);
     defer tree.deinit();
     const main_path = "Sources/Demo/Main.swift";
@@ -8612,7 +8612,9 @@ test "Swift SwiftPM-shaped indexing records closed-type facts and never resolves
     const initial = try tree.rescan();
     try testing.expectEqual(@as(usize, 3), initial.added);
     const baseline = tree.invocations();
-    try testing.expectEqual(@as(usize, 3), baseline);
+    // `Main.swift` is analyzed while `Peer.swift`, a unit of its target scope,
+    // is still pending, so it depends on it and is analyzed once more.
+    try testing.expectEqual(@as(usize, 4), baseline);
     var before = try tree.index.publish();
     defer before.deinit();
     const top = before.findDefinition(main_path, "top").?;
@@ -8637,12 +8639,19 @@ test "Swift SwiftPM-shaped indexing records closed-type facts and never resolves
         .designator = "peer",
         .resolution = .unresolved,
     }));
+    // `Open` is internal, so only ADR 022's target-scope rule can decide
+    // `helper()`, and another file's extension declares a second `helper`.
     try testing.expectEqual(@as(usize, 1), before.countRelationships(.{
         .kind = .calls,
         .source = go.id,
         .designator = "helper",
         .resolution = .unresolved,
     }));
+    try testing.expect(std.mem.indexOf(
+        u8,
+        before.firstRelationship(.{ .kind = .calls, .source = go.id }).?.resolution.unresolved.explanation,
+        "declare more than one member named `helper`",
+    ) != null);
     // The manifest records its `package` entity instead of confirmed absence
     // (ADR 022 section 1).
     try testing.expectEqual(@as(usize, 0), before.countDiagnostics(.confirmed_absence));
@@ -8655,11 +8664,21 @@ test "Swift SwiftPM-shaped indexing records closed-type facts and never resolves
     const edit = try tree.rescan();
     try testing.expectEqual(@as(usize, 1), edit.changed);
     try testing.expectEqual(@as(usize, 2), edit.unchanged);
-    try testing.expectEqual(baseline + 1, tree.invocations());
+    // `Main.swift` read `Peer.swift`'s extension, so it is reanalyzed too.
+    try testing.expectEqual(baseline + 2, tree.invocations());
     var after = try tree.index.publish();
     defer after.deinit();
     try testing.expectEqual(peer.id, after.findDefinition(peer_path, "peer").?.id);
     try testing.expectEqual(@as(usize, 2), after.countRelationships(member_calls));
+    // With the competing extension gone, `helper()` names `Open`'s one method
+    // across the closed target scope (ADR 022 section 4).
+    try testing.expectEqual(@as(usize, 1), after.countRelationships(.{
+        .kind = .calls,
+        .source = go.id,
+        .target = after.findDefinition(main_path, "helper").?.id,
+        .resolution = .fact,
+    }));
+    try testing.expectEqual(@as(usize, 0), after.countRelationships(.{ .kind = .calls, .target = global.id }));
 
     try tree.write(main_path, "private struct Box { func run(\n");
     _ = try tree.rescan();
@@ -10240,4 +10259,294 @@ test "a Kotlin member edit in one closed root reanalyzes no typed-parameter call
     try testing.expectEqual(@as(usize, 2), tree.invocations() - before);
     try testing.expect(hasLine(lines.items, &.{"a/src/app/Reader.kt:.viaParam -> a/src/lib/Token.kt:method:value [fact"}));
     try testing.expect(hasLine(lines.items, &.{"b/src/app/Reader.kt:.viaParam -> b/src/lib/Token.kt:method:value [fact"}));
+}
+
+/// A root-relative path and its contents, or a path and a definition name.
+const SwiftFile = struct { []const u8, []const u8 };
+
+const SwiftScopeCase = struct {
+    label: []const u8,
+    files: []const SwiftFile,
+    /// The calling definition: its path and name.
+    caller: SwiftFile,
+    callee: []const u8,
+    /// The expected fact's target, path and name; null when the call must
+    /// stay unresolved with `reason` in its explanation.
+    fact: ?SwiftFile = null,
+    reason: []const u8 = "",
+};
+
+const swift_manifest: SwiftFile = .{ "Package.swift", "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: \"Demo\")\n" };
+
+fn expectSwiftScopeCase(case: SwiftScopeCase) !void {
+    errdefer std.debug.print("case: {s}\n", .{case.label});
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+    for (case.files) |file| try tree.write(file[0], file[1]);
+    _ = try tree.rescan();
+    var snap = try tree.index.publish();
+    defer snap.deinit();
+    try testing.expectEqual(@as(usize, 0), snap.countApproximateAssertions());
+    const caller = snap.findDefinition(case.caller[0], case.caller[1]) orelse return error.CallerNotRecorded;
+    if (case.fact) |target| {
+        const definition = snap.findDefinition(target[0], target[1]) orelse return error.TargetNotRecorded;
+        if (snap.countRelationships(.{ .kind = .calls, .source = caller.id, .target = definition.id, .resolution = .fact }) != 1) {
+            if (snap.firstRelationship(.{ .kind = .calls, .source = caller.id, .designator = case.callee })) |call| {
+                std.debug.print("explanation: {s}\n", .{call.resolution.unresolved.explanation});
+            }
+            return error.FactNotRecorded;
+        }
+        // A target in another unit is read through a declared dependency.
+        if (!std.mem.eql(u8, target[0], case.caller[0])) {
+            const reader = snap.unitByPath(case.caller[0]).?.id;
+            const provider = snap.unitByPath(target[0]).?.id;
+            var declared = false;
+            for (tree.index.graph.dependencies.declarations.items) |dependency| {
+                if (dependency.dependent == reader and dependency.provider == provider) declared = true;
+            }
+            try testing.expect(declared);
+        }
+        return;
+    }
+    const call = snap.firstRelationship(.{ .kind = .calls, .source = caller.id, .designator = case.callee }) orelse
+        return error.CallNotRecorded;
+    try testing.expectEqual(semidx.core.model.ResolutionCategory.unresolved, call.resolution.category());
+    if (std.mem.indexOf(u8, call.resolution.unresolved.explanation, case.reason) == null) {
+        std.debug.print("explanation: {s}\n", .{call.resolution.unresolved.explanation});
+        return error.WrongReason;
+    }
+}
+
+test "Swift target scopes resolve member calls across the files of one SwiftPM target (ADR 022 sections 1 and 4)" {
+    const box_calls_pick: SwiftFile = .{ "Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n}\n" };
+    const cases = [_]SwiftScopeCase{
+        .{
+            .label = "a type and its extension in another file",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "a class and an extension in a subdirectory of the target",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "final class Box {\n    func run() -> Int { pick() }\n}\n" }, .{ "Sources/Core/sub/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/sub/More.swift", "pick" },
+        },
+        .{
+            .label = "a module-qualified extension",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Core.Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "`self.` in an instance method",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { self.pick() }\n    static func make() -> Int { Self.build() }\n}\n" }, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 1 }\n    static func build() -> Int { 2 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "`Self.` in a static method",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { self.pick() }\n    static func make() -> Int { Self.build() }\n}\n" }, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 1 }\n    static func build() -> Int { 2 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "make" },
+            .callee = "build",
+            .fact = .{ "Sources/Core/More.swift", "build" },
+        },
+        .{
+            .label = "a caller in an extension in another file",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box {\n    func pick() -> Int { 1 }\n}\n" }, .{ "Sources/Core/sub/Use.swift", "extension Box {\n    func run() -> Int { pick() }\n}\n" } },
+            .caller = .{ "Sources/Core/sub/Use.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/Box.swift", "pick" },
+        },
+        .{
+            .label = "a test target",
+            .files = &.{ swift_manifest, .{ "Tests/CoreTests/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n}\n" }, .{ "Tests/CoreTests/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Tests/CoreTests/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Tests/CoreTests/More.swift", "pick" },
+        },
+        .{
+            .label = "a type declared twice",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/Twin.swift", "class Box {}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "is declared more than once",
+        },
+        .{
+            .label = "a conforming extension",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box: Equatable {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "declares a conformance",
+        },
+        .{
+            .label = "an extension with an attributed member",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    @Custom func other() {}\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "carries an attribute or a freestanding macro",
+        },
+        .{
+            .label = "an alias chain reaching the type",
+            .files = &.{
+                swift_manifest,
+                .{ "Sources/Core/Box.swift", "struct Box {\n    func pick() -> Int { 1 }\n    func run() -> Int { pick() }\n}\n" },
+                .{ "Sources/Core/Alias.swift", "typealias B = Box\ntypealias C = B\n" },
+                .{ "Sources/Core/More.swift", "extension C {\n    func pick(_ s: String) -> Int { 2 }\n}\n" },
+            },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "declare more than one member named `pick`",
+        },
+        .{
+            .label = "an overload in another file's extension",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box {\n    func pick() -> Int { 1 }\n    func run() -> Int { pick() }\n}\n" }, .{ "Sources/Core/More.swift", "extension Box {\n    func pick(_ n: Int) -> Int { n }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "declare more than one member named `pick`",
+        },
+        .{
+            .label = "a conditional member",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    #if DEBUG\n    func pick() -> Int { 41 }\n    #endif\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "or one that is not a covered method",
+        },
+        .{
+            .label = "a private member of another file",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    private func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "is private to another file",
+        },
+        .{
+            .label = "a member of another file's private extension",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "private extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "is private to another file",
+        },
+        .{
+            .label = "an enum",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Kind.swift", "enum Kind {\n    case a\n}\n" }, .{ "Sources/Core/More.swift", "extension Kind {\n    func pick() -> Int { 41 }\n    func run() -> Int { pick() }\n}\n" } },
+            .caller = .{ "Sources/Core/More.swift", "run" },
+            .callee = "pick",
+            .reason = "is declared as an enum",
+        },
+        .{
+            .label = "an actor",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Worker.swift", "actor Worker {\n    func pick() -> Int { 1 }\n    func run() -> Int { pick() }\n}\n" } },
+            .caller = .{ "Sources/Core/Worker.swift", "run" },
+            .callee = "pick",
+            .reason = "an actor conforms implicitly",
+        },
+        .{
+            .label = "an extension of a type the target does not declare",
+            .files = &.{ swift_manifest, .{ "Sources/Core/More.swift", "extension Array {\n    func pick() -> Int { 41 }\n    func run() -> Int { pick() }\n}\n" } },
+            .caller = .{ "Sources/Core/More.swift", "run" },
+            .callee = "pick",
+            .reason = "declares no file-scope type named `Array`",
+        },
+        .{
+            .label = "an extension in another target",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Tool/More.swift", "extension Box {\n    public func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "declares a member named `pick`",
+        },
+        .{
+            .label = "an extension qualified by another name",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Other.Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "which may extend another type",
+        },
+        .{
+            .label = "a constrained extension",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box<T> {\n    func run() -> Int { pick() }\n}\n" }, .{ "Sources/Core/More.swift", "extension Box where T == Int {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "extension with a `where` clause",
+        },
+        .{
+            .label = "a call between #if and #endif",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box {\n    func run() -> Int {\n        #if DEBUG\n        return pick()\n        #else\n        return 0\n        #endif\n    }\n}\n" }, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "between `#if` and `#endif`",
+        },
+        .{
+            .label = "a unit with an open file scope",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/Debug.swift", "#if DEBUG\nfunc debugOnly() {}\n#endif\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "records no Swift entity and no confirmed absence",
+        },
+        .{
+            .label = "a unit with a file-scope macro attribute",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/Main.swift", "@MainActor func start() {}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "has an open file scope",
+        },
+        .{
+            .label = "a unit that does not parse",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/Broken.swift", "func broken(\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "is not current",
+        },
+        .{
+            .label = "no manifest",
+            .files = &.{ box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "no `Package.swift` manifest is above the unit",
+        },
+        .{
+            .label = "a custom manifest",
+            .files = &.{ .{ "Package.swift", "let package = Package(name: \"Demo\", targets: [.target(name: \"Core\", path: \"Sources/Core\")])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
+        .{
+            .label = "a nearest manifest that is custom inside a conventional one",
+            .files = &.{
+                swift_manifest,
+                .{ "Libs/Inner/Package.swift", "let package = Package(name: \"Inner\", targets: [.target(name: \"Core\", exclude: [\"Old\"])])\n" },
+                .{ "Libs/Inner/Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n}\n" },
+                .{ "Libs/Inner/Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" },
+            },
+            .caller = .{ "Libs/Inner/Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
+        .{
+            .label = "a version-specific manifest",
+            .files = &.{ swift_manifest, .{ "Package@swift-5.9.swift", "let package = Package(name: \"Demo\")\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "version-specific",
+        },
+        .{
+            .label = "a source root other than Sources",
+            .files = &.{ swift_manifest, .{ "src/Core/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n}\n" }, .{ "src/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "src/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "not under `Sources/<target>/`",
+        },
+        .{
+            .label = "a file directly in Sources",
+            .files = &.{ swift_manifest, .{ "Sources/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n}\n" }, .{ "Sources/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "not under `Sources/<target>/`",
+        },
+    };
+    for (cases) |case| try expectSwiftScopeCase(case);
 }

@@ -787,6 +787,15 @@ pub const Graph = struct {
         return &self.unit_assertions.items[index];
     }
 
+    /// The diagnostics of a unit's latest analysis attempt, read-only. A
+    /// frontend projection reads them to tell a unit that confirmed it
+    /// declares nothing from one that is unknown.
+    pub fn unitDiagnostics(self: *const Graph, id: SourceUnitId) []const model.Diagnostic {
+        const index = id.index();
+        if (index >= self.unit_diagnostics.items.len) return &.{};
+        return self.unit_diagnostics.items[index].items;
+    }
+
     fn diagnosticBucket(self: *Graph, id: SourceUnitId) ?*std.ArrayList(model.Diagnostic) {
         const index = id.index();
         if (index >= self.unit_diagnostics.items.len) return null;

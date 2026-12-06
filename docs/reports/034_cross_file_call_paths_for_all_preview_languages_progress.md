@@ -143,6 +143,6 @@ Status: **in progress**. Plan 025 owns the stage evidence in its
 | Plan 025 stage | State |
 | --- | --- |
 | 1. Module surface recording | completed, 2026-12-06 |
-| 2. Target-scope projection and cross-file facts | next |
-| 3. Invalidation | pending |
+| 2. Target-scope projection and cross-file facts | completed, 2026-12-06 |
+| 3. Invalidation | next |
 | 4. End-to-end proof and closure | pending |

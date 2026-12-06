@@ -106,13 +106,71 @@ and its method that were previously unsupported.
 | `zig build test-core -Dgrammars-dir=/nonexistent -Dtree-sitter-prefix=/nonexistent --summary all` | 6/6 steps succeeded |
 | `zig build test --summary all` | 26/26 steps, 388/389 tests passed, 1 skipped (the existing skip) |
 
+## Stage 2: Target-Scope Projection And Cross-File Facts, 2026-12-06
+
+Status: **completed**.
+
+### What changed
+
+- `src/frontends/swift_modules.zig` (new): the nearest-manifest and
+  `Sources/<X>` / `Tests/<X>` scope derivation, the manifest's layout, the
+  closure of the other units of the scope, and their file-scope types,
+  extensions, typealiases, and methods, all read from current facts and
+  labels. It also keeps the reader hints Stage 3 uses: `pkg` keys for every
+  directory above a reader, the reader's `scope` key, and `name` keys for the
+  type, extension, and alias names it may ask about.
+- `src/frontends/swift.zig`: `swift.Context`, the rule of ADR 022 section 4
+  beside the ADR 018 rule, `.external` targets, and a `DraftDependency` on
+  the manifest, on a unit that keeps the scope open, and on every unit whose
+  type, extension, or typealias the rule read. A fact names its rule in its
+  method text.
+- `src/frontends/root.zig`: the Swift context and the reader hints, wired as
+  the Elixir context is.
+- `src/core/graph.zig`: decision D3 needed one read-only accessor,
+  `Graph.unitDiagnostics`, to read whether a unit with no Swift entity
+  reported `confirmed_absence`. It adds no kind, field, or write path.
+
+### Decisions inside ADR 022's boundary
+
+| # | Decision | Why |
+| --- | --- | --- |
+| S2-1 | A function or method that carries any attribute records `swift.attributed = true`. | Rule 6 requires no attribute on the target, and the rule may read another unit only through graph facts and labels. |
+| S2-2 | A package directory that also holds a `Package@swift-*.swift` unit gives no target scope. | SwiftPM may read a version-specific manifest instead of `Package.swift`, and the indexer does not know the tools version. |
+| S2-3 | A method of an extension with a `where` clause counts as a competitor but is never a target. | Its availability depends on a constraint the rule does not evaluate. |
+| S2-4 | A method of `extension <X>.T` is a target only when `<X>` is the scope's target name and the scope declares no file-scope type or typealias named `<X>`. Any other qualified extension that may extend `T` only competes. | Probe M shows a module-qualified extension naming the type; a type named like the module would be found first, and another qualifier may name a nested type. |
+| S2-5 | A call between `#if` and `#endif` inside a body is unresolved with its own reason, read from the order of the body's siblings, for both rules. | Rule 6. The ADR 018 rule already refused it through the unit-wide `#if` condition; the reason is now specific. |
+| S2-6 | A file-scope typealias named `T` counts as a second declaration of `T`. | Rule 2 requires exactly one declaration; an alias of that name is a redeclaration the rule does not follow. |
+| S2-7 | A unit of the scope that is pending, stale, or failed keeps the scope open, and its reader depends on it. | Rule 1. The dependency makes `Upkeep` reanalyze the reader when that unit is analyzed later in the same batch. |
+
+### Tests
+
+| Matrix row | Test |
+| --- | --- |
+| Target scope | `Swift target scopes resolve member calls across the files of one SwiftPM target (ADR 022 sections 1 and 4)`: `Sources/<X>`, `Sources/<X>/sub`, and `Tests/<X>` resolve; no manifest, a custom manifest, a custom nearest manifest inside a conventional one, a version-specific manifest, `src/<X>`, and a file directly in `Sources/` give no scope |
+| Cross-file facts | The same test: a type and its extension in another file, a class, a module-qualified extension, `self.` and `Self.`, a caller in an extension, each with the `.external` target's provider dependency checked; and the unresolved negatives for a type declared twice, a conforming extension, an attributed extension member, an alias chain, an overload in another file, a conditional member, a private member and a private extension in another file, an enum, an actor, an undeclared extended type, another target, another qualifier, a constrained extension, a call between `#if` and `#endif`, a zero-entity hazard unit, an open file scope, and a unit that does not parse |
+
+`Swift SwiftPM-shaped indexing records closed-type facts and settles
+target-scope calls as providers change` replaces the test that asserted no
+call resolves across files. Its overloaded `helper` stays unresolved while
+another file's extension declares a second `helper`, and becomes a fact once
+an edit removes that extension; the edit reanalyzes the reader through its
+dependency.
+
+### Verification
+
+| Command | Result |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Zig 0.17.1 matches |
+| `zig fmt --check build.zig src tests` | pass |
+| `zig build test-core -Dgrammars-dir=/nonexistent -Dtree-sitter-prefix=/nonexistent --summary all` | 6/6 steps succeeded |
+| `zig build test --summary all` | 26/26 steps succeeded |
+
+Residual risk: the projection lists the graph's live units once per analysis
+of a Swift unit that has a manifest above it, so a large Swift repository pays
+that walk per unit. It is a measurement question for Stage 4, not a
+correctness one.
+
 ### Next
 
-Stage 2: the target-scope projection in `src/frontends/swift_modules.zig`,
-the Swift analysis context, and the call rule of ADR 022 section 4. Two
-decisions are planned for it, both toward fewer facts: a directory whose
-manifest has a version-specific sibling `Package@swift-*.swift` has no
-target scope, because SwiftPM may read that manifest instead; and a method of
-an extension with a `where` clause counts as a competitor but is never a
-target, because its availability depends on a constraint the rule does not
-evaluate.
+Stage 3: Swift aspects, the `Upkeep` comparison and `recordRenames` arm, and
+incremental-against-fresh tests.

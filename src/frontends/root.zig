@@ -27,6 +27,7 @@ pub const kotlin = @import("kotlin.zig");
 pub const kotlin_scope = @import("kotlin_scope.zig");
 pub const kotlin_types = @import("kotlin_types.zig");
 pub const swift = @import("swift.zig");
+pub const swift_modules = @import("swift_modules.zig");
 
 const model = core.model;
 const contract = core.contract;
@@ -85,6 +86,9 @@ pub const Analyzer = struct {
     /// Explicit Kotlin/JVM compilation roots, declaration & blocker
     /// inventories, closure state, and reader invalidation hints (ADR 023).
     kotlin_scope: kotlin_scope.Scope,
+    /// Superset hints of which units read which part of a Swift target
+    /// scope (ADR 022 section 5), re-read from the graph on every lookup.
+    swift_modules: swift_modules.Modules,
 
     pub const default_budget: ts.Budget = .{ .max_bytes = 8 << 20 };
 
@@ -99,6 +103,7 @@ pub const Analyzer = struct {
             .elixir_modules = elixir_modules.Modules.init(gpa),
             .python_modules = python_modules.Modules.init(gpa),
             .kotlin_scope = kotlin_scope.Scope.init(gpa),
+            .swift_modules = swift_modules.Modules.init(gpa),
         };
     }
 
@@ -120,6 +125,7 @@ pub const Analyzer = struct {
             .elixir_modules = elixir_modules.Modules.init(gpa),
             .python_modules = python_modules.Modules.init(gpa),
             .kotlin_scope = scope,
+            .swift_modules = swift_modules.Modules.init(gpa),
         };
     }
 
@@ -133,6 +139,7 @@ pub const Analyzer = struct {
         self.elixir_modules.deinit();
         self.python_modules.deinit();
         self.kotlin_scope.deinit();
+        self.swift_modules.deinit();
         self.* = undefined;
     }
 
@@ -253,7 +260,17 @@ pub const Analyzer = struct {
                 }
                 try kotlin.analyze(builder, input, tree, context);
             },
-            .swift => try swift.analyze(builder, input, tree),
+            .swift => {
+                var scratch = std.heap.ArenaAllocator.init(self.gpa);
+                defer scratch.deinit();
+                var context = swift.Context.empty;
+                if (graph) |repository| {
+                    context = try swift_modules.contextFor(repository, input.unit.id, input.unit.path, scratch.allocator());
+                    const names = try swift.readerNames(scratch.allocator(), tree.root(), input.unit.bytes);
+                    try self.swift_modules.noteReads(repository, input.unit.id, input.unit.path, context, names, scratch.allocator());
+                }
+                try swift.analyze(builder, input, tree, context);
+            },
         }
     }
 

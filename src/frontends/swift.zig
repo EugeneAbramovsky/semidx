@@ -34,6 +34,71 @@ pub const file_scope_label = "swift.file_scope";
 pub const extended_label = "swift.extended";
 pub const aliased_label = "swift.aliased";
 pub const target_layout_label = "swift.target_layout";
+/// `true` on a function or method that carries any attribute, so ADR 018
+/// condition 5 can be read for a target in another unit.
+pub const attributed_label = "swift.attributed";
+pub const static_label = "swift.static";
+
+/// A method another unit of the target scope declares, as its current facts
+/// and labels record it (ADR 022 section 4).
+pub const ExternalMethod = struct {
+    name: []const u8,
+    is_static: bool,
+    access: []const u8,
+    attributed: bool,
+    target: contract.ExternalTarget,
+};
+
+/// A file-scope type or extension another unit of the target scope declares.
+pub const ExternalOwner = struct {
+    role: []const u8,
+    /// The type's name, or the extension's extended type as written.
+    name: []const u8,
+    access: []const u8,
+    supertypes: bool,
+    member_scope_closed: bool,
+    /// `swift.members`.
+    members: []const []const u8,
+    /// `swift.extended`; empty for a type.
+    extended: []const []const u8,
+    /// An extension whose header has a `where` clause.
+    constrained: bool,
+    methods: []const ExternalMethod,
+    unit: model.SourceUnitId,
+};
+
+/// A `typealias` another unit of the target scope declares.
+pub const ExternalAlias = struct {
+    name: []const u8,
+    aliased: []const []const u8,
+    file_scope: bool,
+    unit: model.SourceUnitId,
+};
+
+/// What the other units of a unit's target scope record (ADR 022 section 1).
+pub const TargetScope = struct {
+    /// `<X>` of `Sources/<X>` or `Tests/<X>`.
+    target_name: []const u8,
+    manifest: model.SourceUnitId,
+    /// Why the other units do not close the scope; null when they do.
+    open_reason: ?[]const u8 = null,
+    /// The unit that keeps the scope open, read so a change there reaches the
+    /// reader.
+    blocking: ?model.SourceUnitId = null,
+    owners: []const ExternalOwner = &.{},
+    aliases: []const ExternalAlias = &.{},
+};
+
+pub const Context = struct {
+    /// The unit is analyzed in an index, where target scopes can exist.
+    repository: bool = false,
+    scope: ?TargetScope = null,
+    /// Why the unit has no target scope, when `repository` holds and `scope`
+    /// is null.
+    no_scope: []const u8 = "",
+
+    pub const empty: Context = .{};
+};
 
 const eql = std.mem.eql;
 
@@ -370,6 +435,14 @@ const Member = struct {
     index: u32 = 0,
     is_static: bool = false,
     attributed: bool = false,
+    access: []const u8 = "internal",
+};
+
+/// A `typealias` this unit records, for the alias reach of ADR 022 rule 3.
+const LocalAlias = struct {
+    name: []const u8,
+    aliased: []const []const u8,
+    file_scope: bool,
 };
 
 /// What ADR 018 conditions 1, 2, and 5 read about a covered top-level type or
@@ -386,6 +459,10 @@ const TypeFacts = struct {
     /// The type's or extension's batch-local entity.
     entity: u32,
     members: std.StringHashMapUnmanaged(Member) = .empty,
+    /// For an extension: every type name its extended type writes.
+    extended: []const []const u8 = &.{},
+    /// For an extension: its header has a `where` clause.
+    constrained: bool = false,
 };
 
 /// A covered callable whose body is walked for calls.
@@ -424,6 +501,11 @@ const Analysis = struct {
     file_scope_reason: []const u8 = "",
     /// Start bytes of the `typealias` declarations recorded as entities.
     recorded_aliases: std.AutoHashMapUnmanaged(u32, void) = .empty,
+    /// The recorded typealiases, for the target-scope rule.
+    aliases: std.ArrayList(LocalAlias) = .empty,
+    context: Context = .empty,
+    /// The other units the target-scope rule read.
+    dependencies: std.AutoArrayHashMapUnmanaged(model.SourceUnitId, void) = .empty,
 
     fn deinit(self: *Analysis) void {
         const gpa = self.builder.gpa;
@@ -433,6 +515,13 @@ const Analysis = struct {
         self.types.deinit(gpa);
         self.callers.deinit(gpa);
         self.recorded_aliases.deinit(gpa);
+        self.aliases.deinit(gpa);
+        self.dependencies.deinit(gpa);
+    }
+
+    fn dependOn(self: *Analysis, unit: model.SourceUnitId) !void {
+        if (unit == self.builder.unit) return;
+        try self.dependencies.put(self.builder.gpa, unit, {});
     }
 
     fn note(self: *Analysis, form: []const u8) !void {
@@ -452,13 +541,13 @@ const Analysis = struct {
     }
 };
 
-pub fn analyze(builder: *contract.BatchBuilder, input: contract.FrontendInput, tree: ts.Tree) !void {
+pub fn analyze(builder: *contract.BatchBuilder, input: contract.FrontendInput, tree: ts.Tree, context: Context) !void {
     const root = tree.root();
     if (root.hasError()) {
         try builder.addDiagnostic(.analysis_failed, "the Swift source unit does not parse cleanly");
         return;
     }
-    var analysis: Analysis = .{ .builder = builder, .source = input.unit.bytes, .path = input.unit.path };
+    var analysis: Analysis = .{ .builder = builder, .source = input.unit.bytes, .path = input.unit.path, .context = context };
     defer analysis.deinit();
     try scanUnit(&analysis, root);
     scanFileScope(&analysis, root);
@@ -482,6 +571,47 @@ pub fn analyze(builder: *contract.BatchBuilder, input: contract.FrontendInput, t
         try builder.addDiagnostic(.confirmed_absence, "the parsed unit declares no covered Swift definition");
     }
     for (analysis.callers.items) |caller| try walkCalls(&analysis, caller);
+    for (analysis.dependencies.keys()) |provider| {
+        try builder.addDependency(provider, "Swift target-scope member lookup (ADR 022 section 4)");
+    }
+}
+
+/// The names a Swift unit may ask its target scope about, read from syntax
+/// before analysis so the reader can be hinted: its file-scope type names,
+/// its extensions' bare extended names, and every typealias name it declares.
+pub fn readerNames(allocator: Allocator, root: ts.Node, source: []const u8) ![]const []const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    if (root.hasError()) return names.items;
+    var top = root.namedChildren();
+    while (top.next()) |node| {
+        if (typeRole(node) != null) {
+            if (node.childByFieldName("name")) |name| try names.append(allocator, identifierText(name, source));
+        }
+        if (isExtension(node)) {
+            if (node.childByFieldName("name")) |extended| {
+                if (child(extended, "type_identifier")) |first| try names.append(allocator, identifierText(first, source));
+            }
+        }
+    }
+    var stack: std.ArrayList(ts.Node) = .empty;
+    defer stack.deinit(allocator);
+    try stack.append(allocator, root);
+    while (stack.pop()) |node| {
+        if (kind(node, "typealias_declaration")) {
+            if (node.childByFieldName("name")) |name| try names.append(allocator, identifierText(name, source));
+        }
+        try appendChildren(&stack, allocator, node);
+    }
+    return names.items;
+}
+
+fn splitList(builder: *contract.BatchBuilder, value: []const u8) ![]const []const u8 {
+    var items: std.ArrayList([]const u8) = .empty;
+    var parts = std.mem.splitScalar(u8, value, ',');
+    while (parts.next()) |part| {
+        if (part.len != 0) try items.append(builder.allocator(), part);
+    }
+    return items.items;
 }
 
 /// Reads the unit-wide conditions under which no call is a fact: `#if`, a
@@ -888,13 +1018,19 @@ fn analyzeScope(analysis: *Analysis, bodies: []const ScopeBody, container: ?Cont
             continue;
         }
         if (eql(u8, item.role, "typealias")) {
+            const aliased = try aliasedNames(analysis, item.node);
             const labels = [_]model.ExtensionLabel{
                 .{ .key = "swift.construct", .value = "typealias" },
                 .{ .key = access_label, .value = effectiveAccess(item.node, item.block_access) },
-                .{ .key = aliased_label, .value = try aliasedNames(analysis, item.node) },
+                .{ .key = aliased_label, .value = aliased },
             };
             _ = try addDefinition(builder, item, container, &labels);
             try analysis.recorded_aliases.put(gpa, item.node.startByte(), {});
+            try analysis.aliases.append(gpa, .{
+                .name = item.name,
+                .aliased = try splitList(builder, aliased),
+                .file_scope = container == null,
+            });
             if (container) |owner| (try analysis.member(owner.slot, item.name)).other += 1;
             continue;
         }
@@ -915,6 +1051,7 @@ fn analyzeScope(analysis: *Analysis, bodies: []const ScopeBody, container: ?Cont
             slot.index = index;
             slot.is_static = is_static;
             slot.attributed = attributed;
+            slot.access = effectiveAccess(item.node, item.block_access);
         }
         if (item.node.childByFieldName("body") != null) {
             try analysis.callers.append(gpa, .{
@@ -999,10 +1136,11 @@ fn addExtension(analysis: *Analysis, group: ExtensionGroup) !void {
         try bodies.append(gpa, .{ .node = members, .access = writtenAccess(block) });
     }
     const supertypes = child(first, "inheritance_specifier") != null;
+    const extended = try typeNamesOf(analysis, &.{first.childByFieldName("name").?});
     const labels = [_]model.ExtensionLabel{
         .{ .key = "swift.construct", .value = "extension" },
         .{ .key = supertypes_label, .value = if (supertypes) "declared" else "none" },
-        .{ .key = extended_label, .value = try typeNamesOf(analysis, &.{first.childByFieldName("name").?}) },
+        .{ .key = extended_label, .value = extended },
     };
     const index = try addDefinition(builder, .{
         .node = first,
@@ -1020,6 +1158,8 @@ fn addExtension(analysis: *Analysis, group: ExtensionGroup) !void {
         .body_macro = body_macro,
         .member_macro = member_macro,
         .entity = index,
+        .extended = try splitList(builder, extended),
+        .constrained = child(first, "type_constraints") != null,
     });
     const slot = analysis.types.items.len - 1;
     // Extension members are contained by the extension, under a container name
@@ -1098,12 +1238,16 @@ fn boundNames(gpa: Allocator, node: ts.Node, source: []const u8, names: *std.Arr
 /// extension carries its effective access, which the block's modifier caps.
 fn addCallable(analysis: *Analysis, item: Declaration, container: ?Container) !u32 {
     const source = analysis.source;
-    var labels: [5]model.ExtensionLabel = undefined;
+    var labels: [6]model.ExtensionLabel = undefined;
     labels[0] = .{ .key = "swift.construct", .value = "func" };
     labels[1] = .{ .key = access_label, .value = effectiveAccess(item.node, item.block_access) };
     var count: usize = 2;
     if (isStatic(item.node, source)) {
-        labels[count] = .{ .key = "swift.static", .value = "true" };
+        labels[count] = .{ .key = static_label, .value = "true" };
+        count += 1;
+    }
+    if (hasAttribute(item.node)) {
+        labels[count] = .{ .key = attributed_label, .value = "true" };
         count += 1;
     }
     if (child(item.node, "async") != null) {
@@ -1159,6 +1303,9 @@ const Frame = struct {
     closure: bool = false,
     /// Inside a freestanding macro expansion, which may rewrite its arguments.
     macro: bool = false,
+    /// Between `#if` and `#endif` in the body, whose condition this slice
+    /// does not evaluate.
+    conditional: bool = false,
 };
 
 /// Records every call in a covered callable's body. Calls in nested `func`
@@ -1173,6 +1320,8 @@ fn walkCalls(analysis: *Analysis, caller: Caller) !void {
 
     var stack: std.ArrayList(Frame) = .empty;
     defer stack.deinit(gpa);
+    var inside: std.ArrayList(bool) = .empty;
+    defer inside.deinit(gpa);
     try stack.append(gpa, .{ .node = body });
     while (stack.pop()) |frame| {
         const node = frame.node;
@@ -1187,10 +1336,28 @@ fn walkCalls(analysis: *Analysis, caller: Caller) !void {
             inner.macro = true;
         }
         if (kind(node, "call_expression")) try recordCall(analysis, caller, &locals, frame, node);
-        var i = node.childCount();
+        // `#if`, `#else`, and `#endif` are siblings of the statements they
+        // enclose, so which children sit inside a region is read in order.
+        const count = node.childCount();
+        inside.clearRetainingCapacity();
+        var depth: usize = 0;
+        var j: u32 = 0;
+        while (j < count) : (j += 1) {
+            const item = node.childAt(j).?;
+            if (kind(item, "directive")) {
+                switch (directive(item)) {
+                    .open => depth += 1,
+                    .close => depth -|= 1,
+                    .branch, .other => {},
+                }
+            }
+            try inside.append(gpa, depth > 0);
+        }
+        var i = count;
         while (i > 0) {
             i -= 1;
             inner.node = node.childAt(i).?;
+            inner.conditional = frame.conditional or inside.items[i];
             try stack.append(gpa, inner);
         }
     }
@@ -1263,10 +1430,18 @@ fn collectLocalBindings(analysis: *Analysis, caller: ts.Node, locals: *std.Strin
 
 const CalleeForm = enum { bare, self_member, type_member, receiver, implicit_member, computed };
 
+const Rule = enum { single_unit, target_scope };
+
+const LocalFact = struct { index: u32, rule: Rule };
+
 const CallDecision = union(enum) {
-    definition: u32,
+    local: LocalFact,
+    external: contract.ExternalTarget,
     unresolved: []const u8,
 };
+
+const single_unit_method = "bare, `self.`, or `Self.` callee naming the one covered method of that name in the enclosing private or fileprivate class or struct, closed within this source unit (ADR 018 conditions 1-6)";
+const target_scope_method = "bare, `self.`, or `Self.` callee naming the one method of that name across the class or struct and every extension that may extend it, in a closed SwiftPM target scope (ADR 022 section 4)";
 
 fn recordCall(
     analysis: *Analysis,
@@ -1309,21 +1484,24 @@ fn recordCall(
     }
     if (name.len == 0 and form != .computed) form = .computed;
 
-    const decision = decideCall(analysis, caller, locals, frame, form, name);
+    const decision = try decideCall(analysis, caller, locals, frame, form, name);
     // `receiver.m(...)` keeps the name it calls and no qualifier: nothing in one
     // unit establishes whether the receiver is a value, a type, or a module.
     try builder.addRelationship(.{
         .kind = .calls,
         .source = .{ .entity = caller.index },
         .target = switch (decision) {
-            .definition => |index| .{ .local = index },
+            .local => |fact| .{ .local = fact.index },
+            .external => |target| .{ .external = target },
             .unresolved => .{ .designator = .{ .name = try builder.dupe(name) } },
         },
         .evidence = evidenceOf(builder.unit, call, written),
         .resolution = switch (decision) {
-            .definition => .{ .fact = .{
-                .method = "bare, `self.`, or `Self.` callee naming the one covered method of that name in the enclosing private or fileprivate class or struct, closed within this source unit (ADR 018 conditions 1-6)",
-            } },
+            .local => |fact| .{ .fact = .{ .method = switch (fact.rule) {
+                .single_unit => single_unit_method,
+                .target_scope => target_scope_method,
+            } } },
+            .external => .{ .fact = .{ .method = target_scope_method } },
             .unresolved => |explanation| .{ .unresolved = .{
                 .missing = .target_entity,
                 .explanation = explanation,
@@ -1350,16 +1528,17 @@ fn recordMacro(analysis: *Analysis, caller: Caller, macro: ts.Node) !void {
     });
 }
 
-/// Decides a call under ADR 018 conditions 1-6. Every check that fails names
-/// its own reason, so an unresolved call says why it is not a fact.
+/// Decides a call: a fact when ADR 018's single-unit rule or ADR 022's
+/// target-scope rule establishes it. Every check that fails names its own
+/// reason, so an unresolved call says why it is not a fact.
 fn decideCall(
-    analysis: *const Analysis,
+    analysis: *Analysis,
     caller: Caller,
     locals: *const std.StringHashMapUnmanaged(void),
     frame: Frame,
     form: CalleeForm,
     name: []const u8,
-) CallDecision {
+) !CallDecision {
     switch (form) {
         .bare, .self_member, .type_member => {},
         .receiver => return .{ .unresolved = "the callee is a member of a receiver expression; one source unit does not establish whether the receiver is a value, a type, or a module" },
@@ -1368,11 +1547,26 @@ fn decideCall(
     }
     if (frame.closure) return .{ .unresolved = "the call is inside a closure, whose parameters, captures, or result builder may rebind the callee" };
     if (frame.macro) return .{ .unresolved = "the call is an argument of a freestanding macro expansion, which may rewrite it" };
+    if (frame.conditional) return .{ .unresolved = "the call is between `#if` and `#endif`, whose compilation condition this slice does not evaluate" };
     const slot = caller.owner orelse return .{ .unresolved = switch (form) {
         .bare => "a bare callee in a top-level function may name a function declared or overloaded in another file of the module",
         else => "`self` and `Self` in a top-level function name no enclosing type",
     } };
     const owner = analysis.types.items[slot];
+    const single = singleUnitDecision(analysis, caller, locals, form, name, owner);
+    if (single != .unresolved) return single;
+    return (try targetScopeDecision(analysis, caller, slot, locals, form, name, single.unresolved)) orelse single;
+}
+
+/// ADR 018 conditions 1-6, decided from this unit alone.
+fn singleUnitDecision(
+    analysis: *const Analysis,
+    caller: Caller,
+    locals: *const std.StringHashMapUnmanaged(void),
+    form: CalleeForm,
+    name: []const u8,
+    owner: TypeFacts,
+) CallDecision {
     if (eql(u8, owner.role, "enum")) return .{ .unresolved = "an enum may conform implicitly to Equatable and Hashable, whose extensions in another file can supply members" };
     if (eql(u8, owner.role, "actor")) return .{ .unresolved = "an actor conforms implicitly to Actor, whose extensions in another file can supply members" };
     if (eql(u8, owner.role, "extension")) return .{ .unresolved = "the calling method is declared in an extension, whose extended type's members one source unit does not establish" };
@@ -1395,11 +1589,334 @@ fn decideCall(
     if (target.methods == 0) return .{ .unresolved = "the enclosing type's member of this name is not a covered method" };
     if (target.methods + target.other > 1) return .{ .unresolved = "the enclosing type declares more than one member of this name, or one this slice does not cover" };
     if (target.attributed) return .{ .unresolved = "the target method carries an attribute" };
-    if (form == .self_member and caller.is_static) return .{ .unresolved = "`self.` inside a static method names the type, not an instance" };
-    if (form == .type_member and !caller.is_static) return .{ .unresolved = "`Self.` inside an instance method is not covered" };
-    if (caller.is_static != target.is_static) return .{ .unresolved = "the calling and the target method differ in static and instance context" };
-    if (form == .bare and locals.contains(name)) return .{ .unresolved = "a parameter or local binding in the calling method has this name" };
-    return .{ .definition = target.index };
+    if (contextReason(caller, locals, form, name, target.is_static)) |reason| return .{ .unresolved = reason };
+    return .{ .local = .{ .index = target.index, .rule = .single_unit } };
+}
+
+/// ADR 018 condition 6's checks of the call against its target.
+fn contextReason(
+    caller: Caller,
+    locals: *const std.StringHashMapUnmanaged(void),
+    form: CalleeForm,
+    name: []const u8,
+    target_static: bool,
+) ?[]const u8 {
+    if (form == .self_member and caller.is_static) return "`self.` inside a static method names the type, not an instance";
+    if (form == .type_member and !caller.is_static) return "`Self.` inside an instance method is not covered";
+    if (caller.is_static != target_static) return "the calling and the target method differ in static and instance context";
+    if (form == .bare and locals.contains(name)) return "a parameter or local binding in the calling method has this name";
+    return null;
+}
+
+/// The type whose members a call in `owner` looks up under ADR 022 section 4:
+/// a top-level class or struct, or the extended type of an extension written
+/// as exactly that bare name.
+fn lookupType(owner: TypeFacts) ?[]const u8 {
+    if (eql(u8, owner.role, "class") or eql(u8, owner.role, "struct")) return owner.name;
+    if (!eql(u8, owner.role, "extension") or owner.name.len == 0) return null;
+    for (owner.name) |byte| {
+        if (!(std.ascii.isAlphanumeric(byte) or byte >= 128 or byte == '_')) return null;
+    }
+    return owner.name;
+}
+
+fn contains(names: []const []const u8, name: []const u8) bool {
+    for (names) |item| {
+        if (eql(u8, item, name)) return true;
+    }
+    return false;
+}
+
+fn intersects(a: []const []const u8, b: []const []const u8) bool {
+    for (a) |item| {
+        if (contains(b, item)) return true;
+    }
+    return false;
+}
+
+fn isPrivate(level: []const u8) bool {
+    return eql(u8, level, "private") or eql(u8, level, "fileprivate");
+}
+
+/// The one method a call may name, where it is, and whether it can be the
+/// target at all.
+const Candidate = struct {
+    is_static: bool,
+    attributed: bool,
+    access: []const u8,
+    target: union(enum) { local: u32, external: contract.ExternalTarget },
+    /// Why this method cannot be the target even when it is the only one.
+    ineligible: ?[]const u8 = null,
+};
+
+/// The one file-scope declaration of the looked-up type.
+const Declared = struct {
+    role: []const u8,
+    access: []const u8,
+    supertypes: bool,
+    member_scope_closed: bool,
+    local_slot: ?usize = null,
+    external: ?usize = null,
+};
+
+/// Whether the target scope declares a file-scope type or typealias named
+/// `name`, in this unit or another.
+fn scopeDeclares(analysis: *const Analysis, scope: TargetScope, name: []const u8) bool {
+    for (analysis.types.items) |facts| {
+        if (isTypeRole(facts.role) and eql(u8, facts.name, name)) return true;
+    }
+    for (analysis.aliases.items) |alias| {
+        if (eql(u8, alias.name, name)) return true;
+    }
+    for (scope.owners) |owner| {
+        if (!eql(u8, owner.role, "extension") and eql(u8, owner.name, name)) return true;
+    }
+    for (scope.aliases) |alias| {
+        if (eql(u8, alias.name, name)) return true;
+    }
+    return false;
+}
+
+/// Why a method of an extension named `extension_name` cannot be the target
+/// of a lookup in `type_name`, if it cannot. The extension may still extend
+/// the type, so its members always compete.
+fn extensionIneligible(
+    analysis: *Analysis,
+    scope: TargetScope,
+    extension_name: []const u8,
+    constrained: bool,
+    type_name: []const u8,
+    name: []const u8,
+) !?[]const u8 {
+    const builder = analysis.builder;
+    if (constrained) return try builder.print(
+        "the only method named `{s}` is in an extension with a `where` clause, whose members depend on a constraint this rule does not evaluate",
+        .{name},
+    );
+    if (eql(u8, extension_name, type_name)) return null;
+    // `extension <X>.T` names `T` through the module of target `<X>`, unless
+    // the module declares a type of that name, which `<X>` would then name.
+    const qualified = try builder.print("{s}.{s}", .{ scope.target_name, type_name });
+    if (eql(u8, extension_name, qualified) and !scopeDeclares(analysis, scope, scope.target_name)) return null;
+    return try builder.print(
+        "the only method named `{s}` is in `extension {s}`, which may extend another type than `{s}`",
+        .{ name, extension_name, type_name },
+    );
+}
+
+/// ADR 022 section 4, over this unit's own surface and what the other units
+/// of its target scope record. Null when the rule does not apply to `owner`
+/// or the unit was not analyzed in an index.
+fn targetScopeDecision(
+    analysis: *Analysis,
+    caller: Caller,
+    caller_slot: usize,
+    locals: *const std.StringHashMapUnmanaged(void),
+    form: CalleeForm,
+    name: []const u8,
+    single_reason: []const u8,
+) !?CallDecision {
+    const context = analysis.context;
+    if (!context.repository) return null;
+    const type_name = lookupType(analysis.types.items[caller_slot]) orelse return null;
+    const builder = analysis.builder;
+    const gpa = builder.gpa;
+    const scope = context.scope orelse return .{ .unresolved = try builder.print(
+        "{s}; and the unit has no SwiftPM target scope: {s}",
+        .{ single_reason, context.no_scope },
+    ) };
+
+    // 1. The scope is closed.
+    try analysis.dependOn(scope.manifest);
+    if (scope.open_reason) |why| {
+        if (scope.blocking) |unit| try analysis.dependOn(unit);
+        return .{ .unresolved = try builder.print("the SwiftPM target scope is not closed: {s}", .{why}) };
+    }
+    if (analysis.file_scope_open) return .{ .unresolved = try builder.print(
+        "the SwiftPM target scope is not closed: this unit's file scope is open ({s})",
+        .{analysis.file_scope_reason},
+    ) };
+
+    // 2. The type is declared exactly once.
+    var declarations: usize = 0;
+    var declared: ?Declared = null;
+    for (analysis.types.items, 0..) |facts, slot| {
+        if (!isTypeRole(facts.role) or !eql(u8, facts.name, type_name)) continue;
+        declarations += 1;
+        declared = .{
+            .role = facts.role,
+            .access = facts.access,
+            .supertypes = facts.supertypes,
+            .member_scope_closed = !(facts.attributed or facts.body_macro or facts.member_macro),
+            .local_slot = slot,
+        };
+    }
+    for (analysis.aliases.items) |alias| {
+        if (alias.file_scope and eql(u8, alias.name, type_name)) declarations += 1;
+    }
+    for (scope.owners, 0..) |owner, index| {
+        if (eql(u8, owner.role, "extension") or !eql(u8, owner.name, type_name)) continue;
+        declarations += 1;
+        try analysis.dependOn(owner.unit);
+        declared = .{
+            .role = owner.role,
+            .access = owner.access,
+            .supertypes = owner.supertypes,
+            .member_scope_closed = owner.member_scope_closed,
+            .external = index,
+        };
+    }
+    for (scope.aliases) |alias| {
+        if (!alias.file_scope or !eql(u8, alias.name, type_name)) continue;
+        declarations += 1;
+        try analysis.dependOn(alias.unit);
+    }
+    if (declarations == 0) return .{ .unresolved = try builder.print(
+        "the SwiftPM target scope declares no file-scope type named `{s}`; the extension may extend a type of another module",
+        .{type_name},
+    ) };
+    if (declarations > 1) return .{ .unresolved = try builder.print(
+        "`{s}` is declared more than once in the SwiftPM target scope",
+        .{type_name},
+    ) };
+    const decl = declared orelse return .{ .unresolved = try builder.print(
+        "`{s}` is declared in the SwiftPM target scope as a typealias, whose aliased type this rule does not follow",
+        .{type_name},
+    ) };
+    if (!eql(u8, decl.role, "class") and !eql(u8, decl.role, "struct")) return .{ .unresolved = try builder.print(
+        "`{s}` is declared as {s} {s}; this rule covers only a class or struct",
+        .{ type_name, if (eql(u8, decl.role, "enum") or eql(u8, decl.role, "actor")) "an" else "a", decl.role },
+    ) };
+    if (decl.supertypes) return .{ .unresolved = try builder.print(
+        "`{s}` declares inheritance or protocol conformances, which can supply members",
+        .{type_name},
+    ) };
+    if (!decl.member_scope_closed) return .{ .unresolved = try builder.print(
+        "`{s}` or one of its members carries an attribute, or its body a freestanding macro expansion, which may add members",
+        .{type_name},
+    ) };
+
+    // 3. Every extension that may extend the type is closed. An alias name
+    // reaches the type when some typealias of the scope aliases it, directly
+    // or through another alias.
+    var reach: std.ArrayList([]const u8) = .empty;
+    defer reach.deinit(gpa);
+    try reach.append(gpa, type_name);
+    var grew = true;
+    while (grew) {
+        grew = false;
+        for (analysis.aliases.items) |alias| {
+            if (contains(reach.items, alias.name) or !intersects(alias.aliased, reach.items)) continue;
+            try reach.append(gpa, alias.name);
+            grew = true;
+        }
+        for (scope.aliases) |alias| {
+            if (contains(reach.items, alias.name) or !intersects(alias.aliased, reach.items)) continue;
+            try analysis.dependOn(alias.unit);
+            try reach.append(gpa, alias.name);
+            grew = true;
+        }
+    }
+
+    // 4. Exactly one member of the name, across the type and those extensions.
+    var methods: usize = 0;
+    var others: usize = 0;
+    var found: ?Candidate = null;
+    if (decl.local_slot) |slot| {
+        if (analysis.types.items[slot].members.get(name)) |member| {
+            methods += member.methods;
+            others += member.other;
+            if (member.methods == 1) found = .{
+                .is_static = member.is_static,
+                .attributed = member.attributed,
+                .access = member.access,
+                .target = .{ .local = member.index },
+            };
+        }
+    }
+    if (decl.external) |index| {
+        const owner = scope.owners[index];
+        if (contains(owner.members, name)) others += 1;
+        for (owner.methods) |method| {
+            if (!eql(u8, method.name, name)) continue;
+            methods += 1;
+            found = .{ .is_static = method.is_static, .attributed = method.attributed, .access = method.access, .target = .{ .external = method.target } };
+        }
+    }
+    for (analysis.types.items) |facts| {
+        if (!eql(u8, facts.role, "extension") or !intersects(facts.extended, reach.items)) continue;
+        if (facts.supertypes) return .{ .unresolved = try builder.print(
+            "an extension that may extend `{s}` declares a conformance, which brings protocol extension members into lookup",
+            .{type_name},
+        ) };
+        if (facts.attributed or facts.body_macro or facts.member_macro) return .{ .unresolved = try builder.print(
+            "an extension that may extend `{s}` carries an attribute or a freestanding macro expansion, which may add members",
+            .{type_name},
+        ) };
+        const member = facts.members.get(name) orelse continue;
+        methods += member.methods;
+        others += member.other;
+        if (member.methods == 1) found = .{
+            .is_static = member.is_static,
+            .attributed = member.attributed,
+            .access = member.access,
+            .target = .{ .local = member.index },
+            .ineligible = try extensionIneligible(analysis, scope, facts.name, facts.constrained, type_name, name),
+        };
+    }
+    for (scope.owners) |owner| {
+        if (!eql(u8, owner.role, "extension") or !intersects(owner.extended, reach.items)) continue;
+        try analysis.dependOn(owner.unit);
+        if (owner.supertypes) return .{ .unresolved = try builder.print(
+            "an extension that may extend `{s}` declares a conformance, which brings protocol extension members into lookup",
+            .{type_name},
+        ) };
+        if (!owner.member_scope_closed) return .{ .unresolved = try builder.print(
+            "an extension that may extend `{s}` carries an attribute or a freestanding macro expansion, which may add members",
+            .{type_name},
+        ) };
+        if (contains(owner.members, name)) others += 1;
+        for (owner.methods) |method| {
+            if (!eql(u8, method.name, name)) continue;
+            methods += 1;
+            found = .{
+                .is_static = method.is_static,
+                .attributed = method.attributed,
+                .access = method.access,
+                .target = .{ .external = method.target },
+                .ineligible = try extensionIneligible(analysis, scope, owner.name, owner.constrained, type_name, name),
+            };
+        }
+    }
+    if (methods == 0 and others == 0) return .{ .unresolved = try builder.print(
+        "neither `{s}` nor an extension that may extend it declares a member named `{s}`; it may name a global or another module's declaration",
+        .{ type_name, name },
+    ) };
+    if (methods != 1 or others != 0) return .{ .unresolved = try builder.print(
+        "`{s}` and the extensions that may extend it declare more than one member named `{s}`, or one that is not a covered method",
+        .{ type_name, name },
+    ) };
+    const target = found.?;
+    if (target.ineligible) |why| return .{ .unresolved = why };
+
+    // 5. The target is visible from this file.
+    if (target.target == .external and isPrivate(target.access)) return .{ .unresolved = try builder.print(
+        "the only method named `{s}` is private to another file, so lookup from this file passes it by",
+        .{name},
+    ) };
+    if (decl.external != null and isPrivate(decl.access)) return .{ .unresolved = try builder.print(
+        "`{s}` is private to another file",
+        .{type_name},
+    ) };
+
+    // 6. ADR 018's call conditions.
+    if (caller.attributed) return .{ .unresolved = "the calling method carries an attribute, which may be a body macro that replaces its body" };
+    if (target.attributed) return .{ .unresolved = "the target method carries an attribute" };
+    if (contextReason(caller, locals, form, name, target.is_static)) |reason| return .{ .unresolved = reason };
+    return switch (target.target) {
+        .local => |index| .{ .local = .{ .index = index, .rule = .target_scope } },
+        .external => |external| .{ .external = external },
+    };
 }
 
 fn evidenceOf(unit: model.SourceUnitId, node: ts.Node, text: []const u8) model.SourceEvidence {
@@ -1432,7 +1949,7 @@ fn testBatchAt(path: []const u8, source: []const u8) !contract.BatchBuilder {
     const unit: contract.SourceUnit = .{ .id = @fromBackingInt(@intCast(1)), .path = path, .language = .swift, .bytes = source };
     var builder = contract.BatchBuilder.init(testing.allocator, unit.id, capabilities);
     errdefer builder.deinit();
-    try analyze(&builder, .{ .unit = unit }, tree);
+    try analyze(&builder, .{ .unit = unit }, tree, .empty);
     return builder;
 }
 
