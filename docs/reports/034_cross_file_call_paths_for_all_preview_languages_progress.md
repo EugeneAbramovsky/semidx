@@ -255,3 +255,65 @@ executing agent; the plan's independent closure review is still to come.
 
 Accepted at this revision after 1 fix cycle, subject to the independent
 review.
+
+## Stage 3: Qualify All Seven, 2026-12-06
+
+Status: **evidence complete; closure awaits the independent review**.
+
+One ReleaseSafe binary built from the clean tree at `ddf51f5`
+(`semidx-mcp 0.1.0-preview.4`, SHA-256
+`699a47f38cb92765d07f02fc6812c121ba85e92241efd285250166095ead2c68`), Zig
+0.17.1, tree-sitter runtime 0.26.3, default candidate budget 100,000. Grammar
+pins: Java `e10607b`, Clojure `e43eff8`, Zig `6479aa1`, Python `293fdc0`,
+Elixir `e2d9e6e`, Kotlin `77dd60e`, Swift `82bb3a5`. Oracles: `kotlinc-jvm`
+2.4.21 (Plan 026 labels), Apple Swift 6.4.2 (Plan 025 fixture), Clojure 1.12.6
+on OpenJDK 25.0.4.1 (Stage 2). Every request used the stdio procedure of the
+readiness section; every server exited 0.
+
+| Language | Corpus or fixture | Scope | Endpoints | Outcome | Known unsupported family |
+| --- | --- | --- | --- | --- | --- |
+| Java | Dubbo `df9c5e1` | derived source root, default options | `SingleRouterChain.java` `route` → `router/RouterSnapshotSwitcher.java` `setSnapshot` | `found`, 3 hops, 73 candidates; cross-file step at `SingleRouterChain.java:289` | on-demand and static imports, classpath and external supertypes |
+| Kotlin | `fixtures/kotlin-cross-file` | `--kotlin-closed-root compilation_a --kotlin-closed-root compilation_b` | `compilation_a/.../Callers.kt` `rule2ImportAlias` → `.../Library.kt` `top` | `found`, 1 hop, call site 51 | calls with arguments, after parameter reads, in lambdas, extensions |
+| Python | disposable copy of the `vertical_slice_test.zig` 6150-6155 tree | indexed package and module | `consumer.py` `run` → `pkg/sub.py` `ping` | `found`, 1 hop, call site 3 | method calls through dynamic dispatch, untyped receivers |
+| Elixir | disposable copy of the `vertical_slice_test.zig` 8113-8152 tree | closed open import in one application | `lib/service.ex` `run` → `lib/helpers.ex` `format` | `found`, 1 hop, call site 8 | framework and custom `use`, `import Kernel, only:` |
+| Zig | `fixtures/vertical-slice/zig/imports` | literal relative `@import` | `session.zig` `run` → `wire.zig` `writeString` | `found`, 1 hop, call site 44 | package imports, receivers, container-member targets |
+| Swift | copy of `fixtures/swift-target-scope` | one conventional SwiftPM target (ADR 022) | `Sources/Core/Box.swift` `run` → `Sources/Core/sub/More.swift` `pick` | `found`, 1 hop, call site 6 | `enum` and `actor`, top-level, receiver, protocol, and cross-target calls |
+| Clojure | copy of `fixtures/clojure-cross-file` | `--clojure-closed-root .` (ADR 028) | `demo/caller.clj` `run` → `demo/provider.clj` `value` | `found`, 1 hop, call site 4 | aliases under binding forms or macros, `:refer`, multi-arity, metadata, other munging |
+
+Every step is a current `calls` fact from the language's own producer, and the
+Java, Kotlin, Python, Elixir, and Zig rows equal their Stage 0 results exactly.
+
+Withdrawal and recovery, each in one server process on a copy: the provider
+file was moved out of the root and back, with `semidx_sync` after each move.
+
+| Language | Before | Withdrawn | Recovered | Fresh process after recovery |
+| --- | --- | --- | --- | --- |
+| Swift | `found` (revision 18, 12 units) | `pick` has no definition; `run`'s call unresolved: "neither `Box` nor an extension that may extend it declares a member named `pick`" (11 units) | `found`, same definitions and call site (12 units) | `found`, same definitions and call site |
+| Clojure | `found` (revision 5, 3 units) | `value` has no definition; `run`'s call unresolved with qualifier `p`: "no `demo/provider.clj` resource for namespace `demo.provider` exists in the Clojure closed root" (2 units) | `found`, same definitions and call site | `found`, same definitions and call site |
+
+The copies equal the committed fixtures after the replay.
+
+### Closure verification
+
+| Command | Result |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Zig 0.17.1 matches |
+| `zig fmt --check build.zig src tests` | pass |
+| `zig build test-core -Dgrammars-dir=/nonexistent -Dtree-sitter-prefix=/nonexistent --summary all` | 6/6 steps succeeded |
+| `zig build test --summary all` | 26/26 steps, 394/395 tests passed, 1 skipped (the existing skip) |
+| `zig build test-mcp --summary all` | 15/15 steps succeeded |
+| `zig build preview-gate` | exit 0, 48 hard passes, no hard failure |
+| `./scripts/check-plan-status.sh --check`, `./scripts/check-register-status.sh --check`, `./scripts/check-readme-stewardship.sh --all` | no drift |
+| `wc -l MEMORY.md RULES.md` | 349 and 174 |
+
+### Definition of done
+
+| Condition | State |
+| --- | --- |
+| All seven rows include a confirmed cross-file step | met, table above |
+| The two new families have negative and edit evidence | met: Plan 025 and Stage 2 tests, and the withdrawal and recovery table |
+| The independent review accepts closure | **open**: the reviews recorded here and in the Plan 025 log are the executing agent's own |
+| Plan and log `completed` | open until the review |
+
+The plan and this log stay `in_progress` until an independent reviewer
+accepts closure.

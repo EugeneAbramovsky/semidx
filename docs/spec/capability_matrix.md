@@ -37,6 +37,14 @@ distinct on every surface:
 "Not recorded" in the tables below means no claim and no diagnostic is
 produced for that construct: absence of a claim there says nothing.
 
+## Cross-File Call Paths
+
+Each preview language has one replayed `semidx_call_path` with an exact
+`CALLS` step across two source files, under the scope its row states:
+[Plan 034 Stage 3](../reports/034_cross_file_call_paths_for_all_preview_languages_progress.md#stage-3-qualify-all-seven-2026-12-06).
+It demonstrates one call family per language, not breadth; the sections below
+state each language's coverage.
+
 ## Source Ingestion
 
 Producer `source-ingestion`.
