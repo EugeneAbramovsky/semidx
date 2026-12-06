@@ -83,6 +83,38 @@ specifies the upgrade of source discovery if its recognized-language policy
 changes. Language counts and pending files honor the existing scan limits and
 exclusion rules.
 
+### One-Time Setup And Language Support Notices
+
+Provide two opportunities to surface optional support links. Show the project
+funding link once per local semidx profile during package onboarding. The CLI
+entry point is `semidx-mcp packages status --onboarding`. For MCP, emit an
+actionable notice with the first explicit `semidx_sync` for the profile. When
+discovery first finds a recognized language with no analyzer in a working
+copy, show one notice for that working copy and language. Include a language
+request link and the project funding link when configured. A compatible package
+awaiting installation or an existing analyzer unavailable on this platform
+gets its ordinary installation or compatibility remedy. When setup and
+language notices coincide, show the funding link once in the combined notice.
+
+Keep the status and actionable links available on demand through package
+status. In MCP, expose `request_language_url` and `funding_url` as separate
+optional fields, with an explicit one-time notice signal for client display.
+The server can track when it emits that signal. The client decides when it
+can display it to the operator. Ordinary status and graph queries stay
+read-only and do not consume a notice. Store notice history in the operator's
+local semidx profile outside indexed working copies. Record the decision to
+emit atomically so concurrent clients, reconnects, restarts, and repeated syncs
+do not re-emit it. Key setup notices by profile and language notices by
+working-copy root and catalog language ID. If local state is unwritable, keep
+the links discoverable on demand and skip proactive notices.
+
+Resolve links from project-maintained release configuration. Omit a link until
+its destination is configured. Rendering a link performs no network request,
+submits no issue, and shares no source or repository data. Funding is
+voluntary and provides no package access or analysis entitlement. A GitHub
+Sponsors page can be the project funding destination when set up by the
+maintainer. [GitHub funding links](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/displaying-a-sponsor-button-in-your-repository)
+
 ## Stages
 
 ### Stage 0 — Boundary And Reference Evidence
@@ -109,7 +141,10 @@ match the previous sync. Publish the resulting batch once. Add package status,
 sync offers, and equivalent CLI status. Prove on the fixture that the Java
 entities keep their IDs and that docs, excluded paths and unknown suffixes
 cannot create package offers. Stage 1 can use a local test adapter to verify
-scheduling before the real worker exists.
+scheduling before the real worker exists. Add one recognized language with no
+analyzer to the fixture and verify that status distinguishes it from a missing
+installable package. Implement the setup and unsupported-language notices on
+the same discovery surface, with maintainer-configured optional links.
 
 ### Stage 2 — Install Verified Packages
 
@@ -161,6 +196,9 @@ and activation with the same source bytes, and a no-op sync does not republish.
 Exercise a second checkout that already contains Clojure on first scan, an
 already installed package with new source files, and a client without
 elicitation. Prove the same sequence with a local archive on an offline host.
+Exercise setup and known unsupported-language notices with configured links,
+including simultaneous setup and detection, a restarted server using the same
+profile, another working copy, and links absent from release configuration.
 Compare an edit and deletion of the Clojure provider against a fresh process on
 the final bytes. Update `SPEC.md`, MCP and install references, capability matrix,
 README entry point, and `MEMORY.md` to match the verified behavior. Record exact
@@ -171,6 +209,7 @@ commands, artifacts, timings, and compatibility scope in the progress log.
 | Risk | Required proof |
 | --- | --- |
 | False discovery or misleading absence | Extension and exclusion tests plus a stdio fixture with known missing, unknown and active languages |
+| Repeated or misleading support invitation | CLI and stdio checks for first setup, first detection of each unsupported language, repeat sync, reconnect, restart, on-demand links and absent funding configuration |
 | Install without consent or unsafe artifact | CLI/MCP integration tests for decline, missing capability, changed artifact, invalid signature, malicious archive path, and interrupted install |
 | Wrong frontend output or incompatible worker | Real bundled versus packaged equivalence, malformed protocol and mismatched request/byte identity tests |
 | Whole-index rebuild or mixed snapshot | Stable unrelated IDs, unchanged source bytes on activation, invalidated token, and exact same-session versus fresh final graph comparison |
