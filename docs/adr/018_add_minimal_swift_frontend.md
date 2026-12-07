@@ -4,7 +4,7 @@ doc_type: "adr"
 lifecycle: "accepted"
 status: "accepted"
 agent_action: "reference_for_context"
-updated: "2026-12-02"
+updated: "2026-12-06"
 ---
 
 # 018: Add A Minimal Swift Frontend
@@ -330,7 +330,9 @@ requirement without adding Node.js or `tree-sitter generate` to the build.
   `actor`, inside closures, and in top-level functions stay unresolved in this
   first slice (still queryable as unresolved
   mentions via `semidx_references`); a follow-up tracks Swift module/target and
-  extension resolution.
+  extension resolution. [ADR 022](022_swift_member_calls_within_swiftpm_targets.md)
+  later resolves `class` and `struct` member calls across one SwiftPM target,
+  with extensions, under its own conditions.
 - This decision does not admit `extension` merging, `init`/properties as
   entities, `REFERENCES`, `module`, `IMPORTS`, `Package.swift` parsing,
   persistence, or a semantic contract version.

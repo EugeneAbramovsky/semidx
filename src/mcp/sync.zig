@@ -25,6 +25,27 @@ const identity = semidx.source.identity;
 
 pub const SourceStateId = identity.SourceStateId;
 
+/// The closed-root state the published snapshot was analyzed under, owning
+/// its memory. Captured when a snapshot is published and replaced only with
+/// it, so it never describes an index that is partly updated or rebuilt and
+/// not yet published.
+pub const PublishedRoots = struct {
+    arena: std.heap.ArenaAllocator,
+    report: semidx.frontends.closed_roots.Report,
+
+    pub fn capture(gpa: Allocator, index: *const semidx.Index) Allocator.Error!PublishedRoots {
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        errdefer arena.deinit();
+        const report = try index.closedRootReport(arena.allocator());
+        return .{ .arena = arena, .report = report };
+    }
+
+    pub fn deinit(self: *PublishedRoots) void {
+        self.arena.deinit();
+        self.* = undefined;
+    }
+};
+
 pub const Error = Allocator.Error || Writer.Error;
 
 /// The server state this coordinator reads and mutates, addressed through
@@ -42,7 +63,9 @@ pub const Target = struct {
     rebuilds: *u32,
     last_scan: *semidx.Index.ScanOutcome,
     source_state_id: *SourceStateId,
+    closed_roots: *PublishedRoots,
     kotlin_closed_roots: []const []const u8 = &.{},
+    clojure_closed_root: ?[]const u8 = null,
 };
 
 /// What a rebuild-then-reconcile step failed at, and whether the emergency
@@ -155,11 +178,17 @@ pub fn run(target: Target) Error!Outcome {
 
     const previous = target.snapshot.revision;
     const outcome = target.index.applyScan(found) catch |err| return reconcileFailed(target, found, avail, "applying the scan", err);
-    const next = target.index.publish() catch |err| return reconcileFailed(target, found, avail, "publishing", err);
+    var next = target.index.publish() catch |err| return reconcileFailed(target, found, avail, "publishing", err);
+    const roots = PublishedRoots.capture(target.gpa, target.index) catch |err| {
+        next.deinit();
+        return reconcileFailed(target, found, avail, "publishing", err);
+    };
 
     const rebuilt = target.retired.* != null;
     target.snapshot.deinit();
     target.snapshot.* = next;
+    target.closed_roots.deinit();
+    target.closed_roots.* = roots;
     if (target.retired.*) |*retired| {
         retired.deinit();
         target.retired.* = null;
@@ -189,6 +218,7 @@ fn rebuild(target: Target, found: semidx.source.SourceScan, avail: []const bool)
     const floor = target.index.graph.idFloor();
     var fresh = semidx.Index.initAfterWithOptions(target.gpa, target.root, floor, .{
         .kotlin_closed_roots = target.kotlin_closed_roots,
+        .clojure_closed_root = target.clojure_closed_root,
     }) catch |err| {
         try target.log.print("semidx-mcp: sync: recovery: creating a fresh index failed: {t}\n", .{err});
         try target.log.flush();

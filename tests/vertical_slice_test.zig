@@ -8581,7 +8581,7 @@ test "elixir Upkeep maintains cross-unit @behaviour and multi-target defimpl REF
     }
 }
 
-test "Swift SwiftPM-shaped indexing records closed-type facts and never resolves calls across files" {
+test "Swift SwiftPM-shaped indexing records closed-type facts and settles target-scope calls as providers change" {
     var tree = try Tree.init(testing.allocator);
     defer tree.deinit();
     const main_path = "Sources/Demo/Main.swift";
@@ -8612,7 +8612,9 @@ test "Swift SwiftPM-shaped indexing records closed-type facts and never resolves
     const initial = try tree.rescan();
     try testing.expectEqual(@as(usize, 3), initial.added);
     const baseline = tree.invocations();
-    try testing.expectEqual(@as(usize, 3), baseline);
+    // `Main.swift` is analyzed while `Peer.swift`, a unit of its target scope,
+    // is still pending, so it depends on it and is analyzed once more.
+    try testing.expectEqual(@as(usize, 4), baseline);
     var before = try tree.index.publish();
     defer before.deinit();
     const top = before.findDefinition(main_path, "top").?;
@@ -8637,24 +8639,46 @@ test "Swift SwiftPM-shaped indexing records closed-type facts and never resolves
         .designator = "peer",
         .resolution = .unresolved,
     }));
+    // `Open` is internal, so only ADR 022's target-scope rule can decide
+    // `helper()`, and another file's extension declares a second `helper`.
     try testing.expectEqual(@as(usize, 1), before.countRelationships(.{
         .kind = .calls,
         .source = go.id,
         .designator = "helper",
         .resolution = .unresolved,
     }));
-    try testing.expectEqual(@as(usize, 1), before.countDiagnostics(.confirmed_absence));
+    try testing.expect(std.mem.indexOf(
+        u8,
+        before.firstRelationship(.{ .kind = .calls, .source = go.id }).?.resolution.unresolved.explanation,
+        "declare more than one member named `helper`",
+    ) != null);
+    // The manifest records its `package` entity instead of confirmed absence
+    // (ADR 022 section 1).
+    try testing.expectEqual(@as(usize, 0), before.countDiagnostics(.confirmed_absence));
+    const package = before.findDefinition("Package.swift", "Demo").?;
+    try testing.expectEqualStrings("package", package.identity.role);
+    try testing.expectEqualStrings("conventional", package.extension.get("swift.target_layout").?);
     try testing.expectEqual(@as(usize, 0), before.countApproximateAssertions());
 
     try tree.write(peer_path, "func pick(_ s: String) -> String { \"edited\" }\nfunc peer() { _ = 1 }\n");
     const edit = try tree.rescan();
     try testing.expectEqual(@as(usize, 1), edit.changed);
     try testing.expectEqual(@as(usize, 2), edit.unchanged);
-    try testing.expectEqual(baseline + 1, tree.invocations());
+    // `Main.swift` read `Peer.swift`'s extension, so it is reanalyzed too.
+    try testing.expectEqual(baseline + 2, tree.invocations());
     var after = try tree.index.publish();
     defer after.deinit();
     try testing.expectEqual(peer.id, after.findDefinition(peer_path, "peer").?.id);
     try testing.expectEqual(@as(usize, 2), after.countRelationships(member_calls));
+    // With the competing extension gone, `helper()` names `Open`'s one method
+    // across the closed target scope (ADR 022 section 4).
+    try testing.expectEqual(@as(usize, 1), after.countRelationships(.{
+        .kind = .calls,
+        .source = go.id,
+        .target = after.findDefinition(main_path, "helper").?.id,
+        .resolution = .fact,
+    }));
+    try testing.expectEqual(@as(usize, 0), after.countRelationships(.{ .kind = .calls, .target = global.id }));
 
     try tree.write(main_path, "private struct Box { func run(\n");
     _ = try tree.rescan();
@@ -9229,20 +9253,25 @@ const kotlin_parity_roots: []const []const u8 = &.{ "a/src", "b/src" };
 /// requires both to publish the same Kotlin references and calls. Returns
 /// the reference lines.
 fn expectKotlinParity(tree: *Tree) !std.ArrayList([]u8) {
-    return expectKotlinParityOf(tree, .references);
+    return expectKotlinParityOf(tree, .references, .{});
 }
 
 /// As `expectKotlinParity`, returning the call lines.
 fn expectKotlinCallParity(tree: *Tree) !std.ArrayList([]u8) {
-    return expectKotlinParityOf(tree, .calls);
+    return expectKotlinParityOf(tree, .calls, .{});
 }
 
-fn expectKotlinParityOf(tree: *Tree, returned: model.RelationshipKind) !std.ArrayList([]u8) {
+/// Both indexes take a scan with `scan_options`.
+fn expectKotlinParityOf(tree: *Tree, returned: model.RelationshipKind, scan_options: semidx.source.scan.Options) !std.ArrayList([]u8) {
     const gpa = testing.allocator;
-    _ = try tree.rescan();
+    {
+        var rescanned = try semidx.source.discovery.scanDir(gpa, testing.io, tree.tmp.dir, "tree", scan_options);
+        defer rescanned.deinit();
+        _ = try tree.index.applyScan(rescanned);
+    }
     var fresh = try semidx.Index.initWithOptions(gpa, "tree", .{ .kotlin_closed_roots = kotlin_parity_roots });
     defer fresh.deinit();
-    var found = try semidx.source.discovery.scanDir(gpa, testing.io, tree.tmp.dir, "tree", .{});
+    var found = try semidx.source.discovery.scanDir(gpa, testing.io, tree.tmp.dir, "tree", scan_options);
     defer found.deinit();
     _ = try fresh.applyScan(found);
 
@@ -9795,6 +9824,124 @@ test "Kotlin top-level calls match a fresh index across provider, competitor, cl
     }
 }
 
+/// One step of the skipped-directory sequence: rescans with `scan_options`,
+/// requires a fresh index to publish the same Kotlin claims, then requires
+/// each root's `caller` to call its own `pick` as a fact (`null`) or to stay
+/// unresolved with an explanation containing the given text.
+fn expectKotlinGapStep(
+    tree: *Tree,
+    step: []const u8,
+    scan_options: semidx.source.scan.Options,
+    a_reason: ?[]const u8,
+    b_reason: ?[]const u8,
+) !void {
+    errdefer std.debug.print("step: {s}\n", .{step});
+    var lines = try expectKotlinParityOf(tree, .calls, scan_options);
+    defer freeLines(testing.allocator, &lines);
+    errdefer for (lines.items) |line| std.debug.print("  {s}\n", .{line});
+    const roots = [_][2]?[]const u8{ .{ "a", a_reason }, .{ "b", b_reason } };
+    for (roots) |root| {
+        var caller_buf: [64]u8 = undefined;
+        const caller = try std.fmt.bufPrint(&caller_buf, "{s}/src/demo/Caller.kt:.caller -> ", .{root[0].?});
+        if (root[1]) |reason| {
+            try testing.expect(hasLine(lines.items, &.{ caller, "?pick [unresolved: ", reason }));
+        } else {
+            var fact_buf: [96]u8 = undefined;
+            const fact = try std.fmt.bufPrint(&fact_buf, "{s}{s}/src/demo/Provider.kt:function:pick [fact", .{ caller, root[0].? });
+            try testing.expect(hasLine(lines.items, &.{fact}));
+        }
+    }
+}
+
+test "a directory the scan skips inside a Kotlin closed root keeps that root open and is named, as a fresh index does" {
+    // Follow-up 030. `kotlinc-jvm 2.4.21` given the root directory compiles
+    // an overload of `pick` under `build`, `.cache` or `.git` with the
+    // others and reports overload ambiguity in `caller`.
+    const gpa = testing.allocator;
+    var tree = try Tree.initWithOptions(gpa, .{ .kotlin_closed_roots = kotlin_parity_roots });
+    defer tree.deinit();
+    const overload = "package demo\n\nfun pick(): Int = 107\n";
+    for ([_][]const u8{ "a", "b" }) |root| {
+        var buf: [64]u8 = undefined;
+        try tree.write(try std.fmt.bufPrint(&buf, "{s}/src/demo/Caller.kt", .{root}), "package demo\n\nfun caller(): Int = pick()\n");
+        try tree.write(try std.fmt.bufPrint(&buf, "{s}/src/demo/Provider.kt", .{root}), "package demo\n\nfun pick(): Int = 41\n");
+    }
+    const build_gap = "the scan did not ingest `a/src/build` inside the explicit Kotlin closed root";
+    const cache_gap = "the scan did not ingest `a/src/.cache` inside the explicit Kotlin closed root";
+    const incomplete = "the scan of the explicit Kotlin closed root is incomplete";
+    try expectKotlinGapStep(&tree, "initial", .{}, null, null);
+
+    // A skipped directory is a gap whether or not it holds anything yet.
+    try tree.tmp.dir.createDirPath(testing.io, "a/src/build");
+    try expectKotlinGapStep(&tree, "an empty skipped directory created in root a", .{}, build_gap, null);
+    try tree.write("a/src/build/Overload.kt", overload);
+    try expectKotlinGapStep(&tree, "an overload written into it", .{}, build_gap, null);
+    try tree.tmp.dir.deleteTree(testing.io, "a/src/build");
+    try expectKotlinGapStep(&tree, "the directory removed", .{}, null, null);
+
+    // A hidden directory the policy skips is a gap like any other, and the
+    // byte-least gap is the one named.
+    try tree.write("a/src/.cache/Overload.kt", overload);
+    try expectKotlinGapStep(&tree, "a skipped hidden directory", .{}, cache_gap, null);
+    try tree.write("a/src/deep/build/Overload.kt", overload);
+    try expectKotlinGapStep(&tree, "a second, nested gap", .{}, cache_gap, null);
+    try tree.tmp.dir.deleteTree(testing.io, "a/src/.cache");
+    try expectKotlinGapStep(&tree, "the named gap removed while another stays", .{}, "the scan did not ingest `a/src/deep/build`", null);
+    try tree.tmp.dir.deleteTree(testing.io, "a/src/deep");
+    try expectKotlinGapStep(&tree, "the last gap removed", .{}, null, null);
+
+    // A hidden directory the scan enters is ingested, so its overload is a
+    // known competitor rather than a gap.
+    try tree.write("a/src/.generated/Overload.kt", overload);
+    try expectKotlinGapStep(&tree, "an ingested hidden directory", .{}, "[unresolved: ", null);
+    {
+        var lines = try expectKotlinParityOf(&tree, .calls, .{});
+        defer freeLines(gpa, &lines);
+        try testing.expect(!hasLine(lines.items, &.{"did not ingest"}));
+    }
+    try tree.tmp.dir.deleteTree(testing.io, "a/src/.generated");
+    try expectKotlinGapStep(&tree, "the ingested hidden directory removed", .{}, null, null);
+
+    // Skipped directories outside every root change nothing, a sibling of
+    // root b's `src` included.
+    try tree.write("build/Overload.kt", overload);
+    try tree.write("outside/.cache/Overload.kt", overload);
+    try tree.write("b/build/Overload.kt", overload);
+    try expectKotlinGapStep(&tree, "skipped directories outside every root", .{}, null, null);
+
+    // A gap in root b opens it alone.
+    try tree.write("b/src/target/Overload.kt", overload);
+    try expectKotlinGapStep(&tree, "a gap in root b", .{}, null, "the scan did not ingest `b/src/target`");
+    try tree.tmp.dir.deleteTree(testing.io, "b/src/target");
+
+    // The existing scan diagnostics still open their roots, before any gap.
+    try tree.tmp.dir.createDirPath(testing.io, "a/src/build");
+    tree.tmp.dir.symLink(testing.io, ".", "a/src/loop", .{ .is_directory = true }) catch |err| switch (err) {
+        error.AccessDenied, error.Unexpected => return error.SkipZigTest,
+        else => return err,
+    };
+    try expectKotlinGapStep(&tree, "a symbolic link beside a gap", .{}, incomplete, null);
+    try tree.tmp.dir.deleteFile(testing.io, "a/src/loop");
+    try expectKotlinGapStep(&tree, "the symbolic link removed", .{}, build_gap, null);
+    // A spent unit budget opens every root. The four Kotlin units are the
+    // only units; which one the walk drops follows directory order, so every
+    // caller left must be open.
+    {
+        var lines = try expectKotlinParityOf(&tree, .calls, .{ .budgets = .{ .max_units = 3 } });
+        defer freeLines(gpa, &lines);
+        var callers: usize = 0;
+        for (lines.items) |line| {
+            if (std.mem.indexOf(u8, line, "/src/demo/Caller.kt:.caller -> ") == null) continue;
+            callers += 1;
+            try testing.expect(std.mem.indexOf(u8, line, incomplete) != null);
+        }
+        try testing.expect(callers > 0);
+    }
+    try expectKotlinGapStep(&tree, "the budget restored", .{}, build_gap, null);
+    try tree.tmp.dir.deleteTree(testing.io, "a/src/build");
+    try expectKotlinGapStep(&tree, "back to the start", .{}, null, null);
+}
+
 test "a Kotlin provider edit in one closed root reanalyzes no top-level caller of the other" {
     var tree = try Tree.initWithOptions(testing.allocator, .{ .kotlin_closed_roots = kotlin_parity_roots });
     defer tree.deinit();
@@ -10235,4 +10382,829 @@ test "a Kotlin member edit in one closed root reanalyzes no typed-parameter call
     try testing.expectEqual(@as(usize, 2), tree.invocations() - before);
     try testing.expect(hasLine(lines.items, &.{"a/src/app/Reader.kt:.viaParam -> a/src/lib/Token.kt:method:value [fact"}));
     try testing.expect(hasLine(lines.items, &.{"b/src/app/Reader.kt:.viaParam -> b/src/lib/Token.kt:method:value [fact"}));
+}
+
+/// A root-relative path and its contents, or a path and a definition name.
+const SwiftFile = struct { []const u8, []const u8 };
+
+const SwiftScopeCase = struct {
+    label: []const u8,
+    files: []const SwiftFile,
+    /// The calling definition: its path and name.
+    caller: SwiftFile,
+    callee: []const u8,
+    /// The expected fact's target, path and name; null when the call must
+    /// stay unresolved with `reason` in its explanation.
+    fact: ?SwiftFile = null,
+    reason: []const u8 = "",
+};
+
+const swift_manifest: SwiftFile = .{ "Package.swift", "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: \"Demo\")\n" };
+
+fn expectSwiftScopeCase(case: SwiftScopeCase) !void {
+    errdefer std.debug.print("case: {s}\n", .{case.label});
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+    for (case.files) |file| try tree.write(file[0], file[1]);
+    _ = try tree.rescan();
+    var snap = try tree.index.publish();
+    defer snap.deinit();
+    try testing.expectEqual(@as(usize, 0), snap.countApproximateAssertions());
+    const caller = snap.findDefinition(case.caller[0], case.caller[1]) orelse return error.CallerNotRecorded;
+    if (case.fact) |target| {
+        const definition = snap.findDefinition(target[0], target[1]) orelse return error.TargetNotRecorded;
+        if (snap.countRelationships(.{ .kind = .calls, .source = caller.id, .target = definition.id, .resolution = .fact }) != 1) {
+            if (snap.firstRelationship(.{ .kind = .calls, .source = caller.id, .designator = case.callee })) |call| {
+                std.debug.print("explanation: {s}\n", .{call.resolution.unresolved.explanation});
+            }
+            return error.FactNotRecorded;
+        }
+        // A target in another unit is read through a declared dependency.
+        if (!std.mem.eql(u8, target[0], case.caller[0])) {
+            const reader = snap.unitByPath(case.caller[0]).?.id;
+            const provider = snap.unitByPath(target[0]).?.id;
+            var declared = false;
+            for (tree.index.graph.dependencies.declarations.items) |dependency| {
+                if (dependency.dependent == reader and dependency.provider == provider) declared = true;
+            }
+            try testing.expect(declared);
+        }
+        return;
+    }
+    const call = snap.firstRelationship(.{ .kind = .calls, .source = caller.id, .designator = case.callee }) orelse
+        return error.CallNotRecorded;
+    try testing.expectEqual(semidx.core.model.ResolutionCategory.unresolved, call.resolution.category());
+    if (std.mem.indexOf(u8, call.resolution.unresolved.explanation, case.reason) == null) {
+        std.debug.print("explanation: {s}\n", .{call.resolution.unresolved.explanation});
+        return error.WrongReason;
+    }
+}
+
+test "Swift target scopes resolve member calls across the files of one SwiftPM target (ADR 022 sections 1 and 4)" {
+    const box_calls_pick: SwiftFile = .{ "Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n}\n" };
+    const cases = [_]SwiftScopeCase{
+        .{
+            .label = "a type and its extension in another file",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "a class and an extension in a subdirectory of the target",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "final class Box {\n    func run() -> Int { pick() }\n}\n" }, .{ "Sources/Core/sub/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/sub/More.swift", "pick" },
+        },
+        .{
+            .label = "a module-qualified extension",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Core.Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "`self.` in an instance method",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { self.pick() }\n    static func make() -> Int { Self.build() }\n}\n" }, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 1 }\n    static func build() -> Int { 2 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "`Self.` in a static method",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { self.pick() }\n    static func make() -> Int { Self.build() }\n}\n" }, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 1 }\n    static func build() -> Int { 2 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "make" },
+            .callee = "build",
+            .fact = .{ "Sources/Core/More.swift", "build" },
+        },
+        .{
+            .label = "a caller in an extension in another file",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box {\n    func pick() -> Int { 1 }\n}\n" }, .{ "Sources/Core/sub/Use.swift", "extension Box {\n    func run() -> Int { pick() }\n}\n" } },
+            .caller = .{ "Sources/Core/sub/Use.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/Box.swift", "pick" },
+        },
+        .{
+            .label = "a test target",
+            .files = &.{ swift_manifest, .{ "Tests/CoreTests/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n}\n" }, .{ "Tests/CoreTests/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Tests/CoreTests/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Tests/CoreTests/More.swift", "pick" },
+        },
+        .{
+            .label = "a type declared twice",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/Twin.swift", "class Box {}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "is declared more than once",
+        },
+        .{
+            .label = "a conforming extension",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box: Equatable {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "declares a conformance",
+        },
+        .{
+            .label = "an extension with an attributed member",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    @Custom func other() {}\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "carries an attribute or a freestanding macro",
+        },
+        .{
+            .label = "an alias chain reaching the type",
+            .files = &.{
+                swift_manifest,
+                .{ "Sources/Core/Box.swift", "struct Box {\n    func pick() -> Int { 1 }\n    func run() -> Int { pick() }\n}\n" },
+                .{ "Sources/Core/Alias.swift", "typealias B = Box\ntypealias C = B\n" },
+                .{ "Sources/Core/More.swift", "extension C {\n    func pick(_ s: String) -> Int { 2 }\n}\n" },
+            },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "declare more than one member named `pick`",
+        },
+        .{
+            .label = "an overload in another file's extension",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box {\n    func pick() -> Int { 1 }\n    func run() -> Int { pick() }\n}\n" }, .{ "Sources/Core/More.swift", "extension Box {\n    func pick(_ n: Int) -> Int { n }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "declare more than one member named `pick`",
+        },
+        .{
+            .label = "a conditional member",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    #if DEBUG\n    func pick() -> Int { 41 }\n    #endif\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "or one that is not a covered method",
+        },
+        .{
+            .label = "a private member of another file",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    private func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "is private to another file",
+        },
+        .{
+            .label = "a member of another file's private extension",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "private extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "is private to another file",
+        },
+        .{
+            .label = "an enum",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Kind.swift", "enum Kind {\n    case a\n}\n" }, .{ "Sources/Core/More.swift", "extension Kind {\n    func pick() -> Int { 41 }\n    func run() -> Int { pick() }\n}\n" } },
+            .caller = .{ "Sources/Core/More.swift", "run" },
+            .callee = "pick",
+            .reason = "is declared as an enum",
+        },
+        .{
+            .label = "an actor",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Worker.swift", "actor Worker {\n    func pick() -> Int { 1 }\n    func run() -> Int { pick() }\n}\n" } },
+            .caller = .{ "Sources/Core/Worker.swift", "run" },
+            .callee = "pick",
+            .reason = "an actor conforms implicitly",
+        },
+        .{
+            .label = "an extension of a type the target does not declare",
+            .files = &.{ swift_manifest, .{ "Sources/Core/More.swift", "extension Array {\n    func pick() -> Int { 41 }\n    func run() -> Int { pick() }\n}\n" } },
+            .caller = .{ "Sources/Core/More.swift", "run" },
+            .callee = "pick",
+            .reason = "declares no file-scope type named `Array`",
+        },
+        .{
+            .label = "an extension in another target",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Tool/More.swift", "extension Box {\n    public func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "declares a member named `pick`",
+        },
+        .{
+            .label = "an extension qualified by another name",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Other.Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "which may extend another type",
+        },
+        .{
+            .label = "a constrained extension",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box<T> {\n    func run() -> Int { pick() }\n}\n" }, .{ "Sources/Core/More.swift", "extension Box where T == Int {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "extension with a `where` clause",
+        },
+        .{
+            .label = "a call between #if and #endif",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box {\n    func run() -> Int {\n        #if DEBUG\n        return pick()\n        #else\n        return 0\n        #endif\n    }\n}\n" }, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "between `#if` and `#endif`",
+        },
+        .{
+            .label = "a unit with an open file scope",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/Debug.swift", "#if DEBUG\nfunc debugOnly() {}\n#endif\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "records no Swift entity and no confirmed absence",
+        },
+        .{
+            .label = "a unit with a file-scope macro attribute",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/Main.swift", "@MainActor func start() {}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "has an open file scope",
+        },
+        .{
+            .label = "a unit that does not parse",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/Broken.swift", "func broken(\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "is not current",
+        },
+        .{
+            .label = "no manifest",
+            .files = &.{ box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "no `Package.swift` manifest is above the unit",
+        },
+        .{
+            .label = "a custom manifest",
+            .files = &.{ .{ "Package.swift", "let package = Package(name: \"Demo\", targets: [.target(name: \"Core\", path: \"Sources/Core\")])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
+        .{
+            .label = "a nearest manifest that is custom inside a conventional one",
+            .files = &.{
+                swift_manifest,
+                .{ "Libs/Inner/Package.swift", "let package = Package(name: \"Inner\", targets: [.target(name: \"Core\", exclude: [\"Old\"])])\n" },
+                .{ "Libs/Inner/Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n}\n" },
+                .{ "Libs/Inner/Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" },
+            },
+            .caller = .{ "Libs/Inner/Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
+        .{
+            .label = "a version-specific manifest",
+            .files = &.{ swift_manifest, .{ "Package@swift-5.9.swift", "let package = Package(name: \"Demo\")\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "version-specific",
+        },
+        .{
+            .label = "a source root other than Sources",
+            .files = &.{ swift_manifest, .{ "src/Core/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n}\n" }, .{ "src/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "src/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "not under `Sources/<target>/`",
+        },
+        .{
+            .label = "an extension in a hidden file, which SwiftPM does not compile",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/.More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "declares a member named `pick`",
+        },
+        .{
+            .label = "an extension in a hidden directory, which SwiftPM does not compile",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/.hidden/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "declares a member named `pick`",
+        },
+        .{
+            .label = "a manifest with resources, which can take Swift files out of the target",
+            .files = &.{ .{ "Package.swift", "let package = Package(name: \"Demo\", targets: [.target(name: \"Core\", resources: [.copy(\"Res\")])])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
+        .{
+            .label = "a manifest nested inside the target directory",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/Nested/Package.swift", "let package = Package(name: \"Inner\")\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "lies inside the target directory",
+        },
+        .{
+            .label = "a file directly in Sources",
+            .files = &.{ swift_manifest, .{ "Sources/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n}\n" }, .{ "Sources/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "not under `Sources/<target>/`",
+        },
+        .{
+            .label = "an overload in a target directory the scan excludes, which SwiftPM compiles",
+            .files = &.{ swift_manifest, .{ "Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { pick(7) }\n}\n" }, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/build/Overload.swift", "extension Box {\n    func pick(_ value: Int) -> Int { value + 100 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "the scan did not ingest `Sources/Core/build`",
+        },
+        .{
+            .label = "an excluded hidden directory in the target, which SwiftPM does not compile",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Core/.build/Overload.swift", "extension Box {\n    func pick(_ value: Int) -> Int { value }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "an excluded directory in another target and at the package root",
+            .files = &.{ swift_manifest, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" }, .{ "Sources/Other/build/Overload.swift", "extension Box {\n    func pick(_ value: Int) -> Int { value }\n}\n" }, .{ "build/Out.swift", "let out = 1\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "a dependency path written as a plain literal",
+            .files = &.{ .{ "Package.swift", "let package = Package(name: \"Demo\", dependencies: [.package(path: \"Dependency\")])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "a dependency argument that runs code excluding a source",
+            .files = &.{
+                .{ "Package.swift", "let core = Target.executableTarget(name: \"Core\")\nlet package = Package(name: \"Demo\", dependencies: [.package(path: { core.exclude = [\"More.swift\"]; return \"Dependency\" }())], targets: [core])\n" },
+                box_calls_pick,
+                .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" },
+            },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
+        .{
+            .label = "a target with a build tool plugin, which can add generated sources",
+            .files = &.{ .{ "Package.swift", "let package = Package(name: \"Demo\", targets: [.executableTarget(name: \"Core\", plugins: [.plugin(name: \"Generate\")]), .plugin(name: \"Generate\", capability: .buildTool())])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick(_ value: Int = 0) -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
+        .{
+            .label = "a plugin declared but attached to no target",
+            .files = &.{ .{ "Package.swift", "let package = Package(name: \"Demo\", targets: [.executableTarget(name: \"Core\"), .plugin(name: \"Generate\", capability: .buildTool())])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick(_ value: Int = 0) -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .fact = .{ "Sources/Core/More.swift", "pick" },
+        },
+        .{
+            .label = "unsafe flags, which can hand the compiler more sources",
+            .files = &.{ .{ "Package.swift", "let package = Package(name: \"Demo\", targets: [.executableTarget(name: \"Core\", swiftSettings: [.unsafeFlags([\"Extra/Gen.swift\"])])])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
+        .{
+            .label = "a dependency path that is not a plain literal",
+            .files = &.{ .{ "Package.swift", "let dir = \"Dependency\"\nlet package = Package(name: \"Demo\", dependencies: [.package(path: dir)])\n" }, box_calls_pick, .{ "Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n" } },
+            .caller = .{ "Sources/Core/Box.swift", "run" },
+            .callee = "pick",
+            .reason = "layout is custom",
+        },
+    };
+    for (cases) |case| try expectSwiftScopeCase(case);
+}
+
+/// Every current `calls` claim made by a Swift definition, one sorted line
+/// each: the caller's path and name and the call site's byte, then the
+/// target's path and name, or the designator and the unresolved explanation.
+/// Entity ids are process-local, so nothing here names one.
+fn swiftCallLines(gpa: std.mem.Allocator, snap: *const semidx.core.Snapshot) ![]u8 {
+    return languageCallLines(gpa, snap, .swift);
+}
+
+fn languageCallLines(gpa: std.mem.Allocator, snap: *const semidx.core.Snapshot, language: semidx.core.model.Language) ![]u8 {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    var lines: std.ArrayList([]const u8) = .empty;
+    var calls = snap.relationships(.{ .kind = .calls, .freshness = .current });
+    while (calls.next()) |assertion| {
+        const relationship = assertion.relationship().?;
+        const source = snap.entityById(relationship.source) orelse continue;
+        if (source.identity.language != language) continue;
+        const source_path = snap.unit(source.evidence.?.unit).?.path;
+        const site = assertion.evidence.?.range.start_byte;
+        const line = switch (relationship.target) {
+            .entity => |id| blk: {
+                const target = snap.entityById(id).?;
+                break :blk try std.fmt.allocPrint(scratch, "{s}:{s}@{d} -> {s}:{s} {s}", .{
+                    source_path,                              source.identity.name.?, site,
+                    snap.unit(target.evidence.?.unit).?.path, target.identity.name.?, @tagName(assertion.resolution.category()),
+                });
+            },
+            .designator => |designator| try std.fmt.allocPrint(scratch, "{s}:{s}@{d} -> ?{s} {s}", .{
+                source_path, source.identity.name.?, site, designator.name, assertion.resolution.unresolved.explanation,
+            }),
+        };
+        try lines.append(scratch, line);
+    }
+    std.mem.sort([]const u8, lines.items, {}, struct {
+        fn less(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.less);
+    return std.mem.join(gpa, "\n", lines.items);
+}
+
+/// Checks the tree's incremental Swift calls against a fresh index of the
+/// same files, and returns how many of them are facts.
+fn expectSwiftMatchesFresh(tree: *Tree, step: []const u8) !usize {
+    errdefer std.debug.print("step: {s}\n", .{step});
+    var incremental = try tree.index.publish();
+    defer incremental.deinit();
+    const observed = try swiftCallLines(testing.allocator, &incremental);
+    defer testing.allocator.free(observed);
+
+    var fresh = try semidx.Index.init(testing.allocator, "tree");
+    defer fresh.deinit();
+    var found = try semidx.source.discovery.scanDir(testing.allocator, testing.io, tree.tmp.dir, "tree", .{});
+    defer found.deinit();
+    _ = try fresh.applyScan(found);
+    var oracle = try fresh.publish();
+    defer oracle.deinit();
+    const expected = try swiftCallLines(testing.allocator, &oracle);
+    defer testing.allocator.free(expected);
+    try testing.expectEqualStrings(expected, observed);
+    return incremental.countRelationships(.{ .kind = .calls, .resolution = .fact });
+}
+
+fn expectSwiftRunCall(tree: *Tree, step: []const u8, fact: bool, reason: []const u8) !void {
+    errdefer std.debug.print("step: {s}\n", .{step});
+    _ = try tree.rescan();
+    _ = try expectSwiftMatchesFresh(tree, step);
+    var snap = try tree.index.publish();
+    defer snap.deinit();
+    const run = snap.findDefinition("Sources/Core/Box.swift", "run").?;
+    if (fact) {
+        try testing.expectEqual(@as(usize, 1), snap.countRelationships(.{ .kind = .calls, .source = run.id, .resolution = .fact }));
+        return;
+    }
+    const call = snap.firstRelationship(.{ .kind = .calls, .source = run.id, .designator = "pick" }) orelse return error.CallNotRecorded;
+    if (std.mem.indexOf(u8, call.resolution.unresolved.explanation, reason) == null) {
+        std.debug.print("explanation: {s}\n", .{call.resolution.unresolved.explanation});
+        return error.WrongReason;
+    }
+}
+
+test "Swift target-scope calls after provider, manifest, hazard, move, and parse edits equal a fresh index (ADR 022 section 5)" {
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+    const more = "extension Box {\n    func pick() -> Int { 41 }\n}\n";
+    try tree.write(swift_manifest[0], swift_manifest[1]);
+    try tree.write("Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n    func again() -> Int { self.twin() }\n}\n");
+    try tree.write("Sources/Core/Twin.swift", "extension Box {\n    func twin() -> Int { 2 }\n}\n");
+    try tree.write("Sources/Tool/Main.swift", "struct Tool {\n    func go() -> Int { pick() }\n}\n");
+    try expectSwiftRunCall(&tree, "initial", false, "declares a member named `pick`");
+
+    try tree.write("Sources/Core/More.swift", more);
+    try expectSwiftRunCall(&tree, "extension added", true, "");
+    try tree.write("Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n    func pick(_ n: Int) -> Int { n }\n}\n");
+    try expectSwiftRunCall(&tree, "extension edited with an overload", false, "more than one member named `pick`");
+    try tree.write("Sources/Core/More.swift", "extension Box {\n    private func pick() -> Int { 41 }\n}\n");
+    try expectSwiftRunCall(&tree, "extension member made private", false, "private to another file");
+    try tree.remove("Sources/Core/More.swift");
+    try expectSwiftRunCall(&tree, "extension removed", false, "declares a member named `pick`");
+    try tree.write("Sources/Core/More.swift", more);
+    try expectSwiftRunCall(&tree, "extension restored", true, "");
+
+    try tree.write("Sources/Core/Debug.swift", "@MainActor func start() {}\n");
+    try expectSwiftRunCall(&tree, "hazard added", false, "has an open file scope");
+    try tree.remove("Sources/Core/Debug.swift");
+    try expectSwiftRunCall(&tree, "hazard removed", true, "");
+
+    try tree.write("Package.swift", "let package = Package(name: \"Demo\", targets: [.target(name: \"Core\", path: \"Sources/Core\")])\n");
+    try expectSwiftRunCall(&tree, "manifest made custom", false, "layout is custom");
+    try tree.write(swift_manifest[0], swift_manifest[1]);
+    try expectSwiftRunCall(&tree, "manifest made conventional again", true, "");
+
+    try tree.move("Sources/Core/More.swift", "Sources/Tool/More.swift");
+    try expectSwiftRunCall(&tree, "extension moved to another target", false, "declares a member named `pick`");
+    try tree.move("Sources/Tool/More.swift", "Sources/Core/sub/More.swift");
+    try expectSwiftRunCall(&tree, "extension moved back into a subdirectory", true, "");
+
+    try tree.write("Sources/Core/sub/More.swift", "extension Box {\n    func pick( -> Int { 41 }\n}\n");
+    try expectSwiftRunCall(&tree, "provider parse broken", false, "is not current");
+    try tree.write("Sources/Core/sub/More.swift", more);
+    try expectSwiftRunCall(&tree, "provider parse restored", true, "");
+
+    try tree.write("Sources/Core/Alias.swift", "typealias Crate = Box\n");
+    try tree.write("Sources/Core/Other.swift", "extension Crate {\n    func pick(_ s: String) -> Int { 0 }\n}\n");
+    try expectSwiftRunCall(&tree, "an extension through a new alias", false, "more than one member named `pick`");
+}
+
+test "Swift target-scope calls after scan coverage, dependency-argument, and plugin edits equal a fresh index" {
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+    const closure_manifest = "let core = Target.executableTarget(name: \"Core\")\nlet package = Package(name: \"Demo\", dependencies: [.package(path: { core.exclude = [\"More.swift\"]; return \"Dependency\" }())], targets: [core])\n";
+    const literal_manifest = "let package = Package(name: \"Demo\", dependencies: [.package(path: \"Dependency\")])\n";
+    try tree.write(swift_manifest[0], swift_manifest[1]);
+    try tree.write("Sources/Core/Box.swift", "struct Box {\n    func run() -> Int { pick() }\n}\n");
+    try tree.write("Sources/Core/More.swift", "extension Box {\n    func pick() -> Int { 41 }\n}\n");
+    try tree.write("Sources/Tool/Main.swift", "struct Tool {\n    func go() -> Int { 1 }\n}\n");
+    try expectSwiftRunCall(&tree, "initial", true, "");
+
+    // An excluded directory is a gap whether or not it holds anything yet.
+    try tree.tmp.dir.createDirPath(testing.io, "Sources/Core/build");
+    try expectSwiftRunCall(&tree, "an empty excluded directory created in the target", false, "the scan did not ingest `Sources/Core/build`");
+    try tree.write("Sources/Core/build/Overload.swift", "extension Box {\n    func pick(_ value: Int) -> Int { value + 100 }\n}\n");
+    try expectSwiftRunCall(&tree, "an overload written into it", false, "the scan did not ingest `Sources/Core/build`");
+    try tree.move("Sources/Core/build", "Sources/Core/.build");
+    try expectSwiftRunCall(&tree, "the directory hidden", true, "");
+    try tree.move("Sources/Core/.build", "Sources/Core/build");
+    try expectSwiftRunCall(&tree, "the directory unhidden", false, "the scan did not ingest `Sources/Core/build`");
+    try tree.tmp.dir.deleteTree(testing.io, "Sources/Core/build");
+    try expectSwiftRunCall(&tree, "the directory removed", true, "");
+    try tree.tmp.dir.createDirPath(testing.io, "Sources/Tool/build");
+    try expectSwiftRunCall(&tree, "an excluded directory in another target", true, "");
+
+    // A scan diagnostic in the target is a gap too.
+    try tree.write("Outside.txt", "let outside = 1\n");
+    tree.tmp.dir.symLink(testing.io, "../../Outside.txt", "Sources/Core/Link.swift", .{}) catch |err| switch (err) {
+        error.AccessDenied, error.Unexpected => return error.SkipZigTest,
+        else => return err,
+    };
+    try expectSwiftRunCall(&tree, "a symbolic link added to the target", false, "the scan did not ingest `Sources/Core/Link.swift`");
+    try tree.remove("Sources/Core/Link.swift");
+    try expectSwiftRunCall(&tree, "the symbolic link removed", true, "");
+
+    try tree.write("Package.swift", closure_manifest);
+    try expectSwiftRunCall(&tree, "a dependency argument that runs code", false, "layout is custom");
+    try tree.write("Package.swift", literal_manifest);
+    try expectSwiftRunCall(&tree, "a plain literal dependency path", true, "");
+
+    try tree.write("Package.swift", "let package = Package(name: \"Demo\", targets: [.executableTarget(name: \"Core\", plugins: [.plugin(name: \"Generate\")]), .plugin(name: \"Generate\", capability: .buildTool())])\n");
+    try expectSwiftRunCall(&tree, "a build tool plugin attached", false, "layout is custom");
+    try tree.write("Package.swift", "let package = Package(name: \"Demo\", targets: [.executableTarget(name: \"Core\"), .plugin(name: \"Generate\", capability: .buildTool())])\n");
+    try expectSwiftRunCall(&tree, "the plugin detached", true, "");
+}
+
+test "Swift SwiftPM fixture package resolves target-scope calls end to end (Plan 025 Stage 4)" {
+    const root = try std.fs.path.join(testing.allocator, &.{
+        std.fs.path.dirname(build_options.fixtures_dir).?,
+        "swift-target-scope",
+    });
+    defer testing.allocator.free(root);
+    var found = try semidx.source.discovery.scan(testing.allocator, testing.io, root, .{});
+    defer found.deinit();
+    try testing.expectEqual(@as(usize, 12), found.units.len);
+    var index = try semidx.Index.init(testing.allocator, root);
+    defer index.deinit();
+    _ = try index.applyScan(found);
+    var snap = try index.publish();
+    defer snap.deinit();
+    try testing.expectEqual(@as(usize, 0), snap.countApproximateAssertions());
+    try testing.expectEqual(@as(usize, 12), snap.countUnits(.current));
+
+    // `swift run Tool` printed `41 box 41 7 1 tool-ext` on the pinned
+    // toolchain: these are the declarations those calls selected.
+    const facts = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
+        .{ "Sources/Core/Box.swift", "run", "Sources/Core/sub/More.swift", "pick" },
+        .{ "Sources/Core/Box.swift", "label", "Sources/Core/Qualified.swift", "describe" },
+        .{ "Sources/Core/Use.swift", "total", "Sources/Core/Box.swift", "run" },
+        .{ "Tests/CoreTests/Probe.swift", "check", "Tests/CoreTests/ProbeExtras.swift", "value" },
+    };
+    for (facts) |fact| {
+        const source = snap.findDefinition(fact[0], fact[1]).?;
+        const target = snap.findDefinition(fact[2], fact[3]).?;
+        try testing.expectEqual(@as(usize, 1), snap.countRelationships(.{ .kind = .calls, .source = source.id, .target = target.id, .resolution = .fact }));
+    }
+    try testing.expectEqual(facts.len, snap.countRelationships(.{ .kind = .calls, .resolution = .fact }));
+
+    const unresolved = [_]struct { []const u8, []const u8, []const u8, []const u8 }{
+        .{ "Sources/Core/Box.swift", "peek", "secret", "private to another file" },
+        .{ "Sources/Core/Shelf.swift", "fill", "put", "more than one member named `put`" },
+        .{ "Sources/Tool/main.swift", "pick", "relabel", "declares no file-scope type named `Box`" },
+    };
+    for (unresolved) |case| {
+        const source = snap.findDefinition(case[0], case[1]).?;
+        const call = snap.firstRelationship(.{ .kind = .calls, .source = source.id, .designator = case[2] }).?;
+        try testing.expect(std.mem.indexOf(u8, call.resolution.unresolved.explanation, case[3]) != null);
+    }
+    const global = snap.findDefinition("Sources/Core/Globals.swift", "secret").?;
+    try testing.expectEqual(@as(usize, 0), snap.countRelationships(.{ .kind = .calls, .target = global.id }));
+}
+
+const ClojureAliasCase = struct {
+    label: []const u8,
+    files: []const SwiftFile,
+    root: []const u8 = ".",
+    caller: SwiftFile = .{ "demo/caller.clj", "run" },
+    /// The written call head, `alias/name`.
+    callee: []const u8 = "value",
+    fact: ?SwiftFile = null,
+    reason: []const u8 = "",
+};
+
+const clj_provider: SwiftFile = .{ "demo/provider.clj", "(ns demo.provider)\n(defn value [x] (str \"provider:\" x))\n" };
+const clj_other: SwiftFile = .{ "demo/other.clj", "(ns demo.other)\n(defn value [x] (str \"other:\" x))\n" };
+/// A provider whose body nests deeper than the Clojure frontend reads.
+const clj_deep_opens: [80]u8 = @splat('[');
+const clj_deep_closes: [80]u8 = @splat(']');
+const clj_deep_provider = "(ns demo.provider)\n(defn value [x] " ++ clj_deep_opens ++ clj_deep_closes ++ ")\n";
+const clj_caller: SwiftFile = .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [x]\n  (p/value x))\n" };
+
+fn expectClojureAliasCase(case: ClojureAliasCase) !void {
+    errdefer std.debug.print("case: {s}\n", .{case.label});
+    var tree = try Tree.initWithOptions(testing.allocator, .{ .clojure_closed_root = case.root });
+    defer tree.deinit();
+    for (case.files) |file| try tree.write(file[0], file[1]);
+    _ = try tree.rescan();
+    var snap = try tree.index.publish();
+    defer snap.deinit();
+    const caller = snap.findDefinition(case.caller[0], case.caller[1]) orelse return error.CallerNotRecorded;
+    if (case.fact) |target| {
+        const definition = snap.findDefinition(target[0], target[1]) orelse return error.TargetNotRecorded;
+        if (snap.countRelationships(.{ .kind = .calls, .source = caller.id, .target = definition.id, .resolution = .fact }) != 1) {
+            if (snap.firstRelationship(.{ .kind = .calls, .source = caller.id, .designator = case.callee })) |call| {
+                std.debug.print("explanation: {s}\n", .{call.resolution.unresolved.explanation});
+            }
+            return error.FactNotRecorded;
+        }
+        return;
+    }
+    const call = snap.firstRelationship(.{ .kind = .calls, .source = caller.id, .designator = case.callee }) orelse
+        return error.CallNotRecorded;
+    try testing.expectEqual(semidx.core.model.ResolutionCategory.unresolved, call.resolution.category());
+    // The written qualifier survives every unresolved outcome.
+    try testing.expect(call.relationship().?.target.designator.qualifier != null);
+    if (std.mem.indexOf(u8, call.resolution.unresolved.explanation, case.reason) == null) {
+        std.debug.print("explanation: {s}\n", .{call.resolution.unresolved.explanation});
+        return error.WrongReason;
+    }
+}
+
+test "Clojure alias calls resolve through a closed source root under ADR 028" {
+    const cases = [_]ClojureAliasCase{
+        .{ .label = "the oracle positive", .files = &.{ clj_provider, clj_other, clj_caller }, .fact = .{ "demo/provider.clj", "value" } },
+        .{ .label = "the alias retargeted to the decoy", .files = &.{ clj_provider, clj_other, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.other :as p]))\n(defn run [x]\n  (p/value x))\n" } }, .fact = .{ "demo/other.clj", "value" } },
+        .{ .label = "a root below the scan root", .root = "src", .files = &.{ .{ "src/demo/provider.clj", clj_provider[1] }, .{ "src/demo/caller.clj", clj_caller[1] } }, .caller = .{ "src/demo/caller.clj", "run" }, .fact = .{ "src/demo/provider.clj", "value" } },
+        .{ .label = "the private twin", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn- value [x] (str \"provider:\" x))\n" }, clj_caller }, .reason = "is private (`defn-`)" },
+        .{ .label = "a qualifier that is no alias", .files = &.{ clj_provider, clj_other, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [x]\n  (o/value x))\n" } }, .reason = "not an alias this unit's `ns` form requires" },
+        .{ .label = "a missing provider", .files = &.{.{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.missing :as p]))\n(defn run [x]\n  (p/value x))\n" }}, .reason = "no `demo/missing.clj` resource" },
+        .{ .label = "a provider that does not parse", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn value [x] (str x)\n" }, clj_caller }, .reason = "is not current" },
+        .{ .label = "a provider declaring another namespace", .files = &.{ .{ "demo/provider.clj", "(ns demo.elsewhere)\n(defn value [x] x)\n" }, clj_caller }, .reason = "does not declare namespace `demo.provider`" },
+        .{ .label = "a provider with an unsupported form", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(def limit 1)\n(defn value [x] x)\n" }, clj_caller }, .reason = "file surface outside the admitted shape" },
+        .{ .label = "a provider with metadata", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn ^:dynamic value [x] x)\n" }, clj_caller }, .reason = "file surface outside the admitted shape" },
+        .{ .label = "a provider nested deeper than the surface is read", .files = &.{ .{ "demo/provider.clj", clj_deep_provider }, clj_caller }, .reason = "file surface outside the admitted shape" },
+        .{ .label = "an excluded directory a require can reach", .files = &.{ clj_provider, clj_caller, .{ "demo/target/impostor.clj", "(ns demo.provider)\n(defn value [x] x)\n" } }, .reason = "the scan of the Clojure closed root is incomplete" },
+        .{ .label = "an excluded hidden directory, which no require reaches", .files = &.{ clj_provider, clj_caller, .{ ".cache/impostor.clj", "(ns demo.provider)\n(defn value [x] x)\n" } }, .fact = .{ "demo/provider.clj", "value" } },
+        .{ .label = "an excluded hyphenated directory, which no require reaches", .files = &.{ clj_provider, clj_caller, .{ "zig-out/impostor.clj", "(ns demo.provider)\n(defn value [x] x)\n" } }, .fact = .{ "demo/provider.clj", "value" } },
+        .{ .label = "an excluded directory outside the root", .root = "src", .files = &.{ .{ "src/demo/provider.clj", clj_provider[1] }, .{ "src/demo/caller.clj", clj_caller[1] }, .{ "target/impostor.clj", "(ns demo.provider)\n(defn value [x] x)\n" } }, .caller = .{ "src/demo/caller.clj", "run" }, .fact = .{ "src/demo/provider.clj", "value" } },
+        .{ .label = "a provider with an attribute map", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn value {:private true} [x] x)\n" }, clj_caller }, .reason = "file surface outside the admitted shape" },
+        .{ .label = "a provider redefining defn", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn defn [x] x)\n(defn value [x] x)\n" }, clj_caller }, .reason = "file surface outside the admitted shape" },
+        .{ .label = "a provider declaring the name twice", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn value [x] x)\n(defn value [x] (str x))\n" }, clj_caller }, .reason = "declares `value` more than once" },
+        .{ .label = "a variadic provider", .files = &.{ .{ "demo/provider.clj", "(ns demo.provider)\n(defn value [& xs] xs)\n" }, clj_caller }, .reason = "has no single fixed arity" },
+        .{ .label = "a wrong arity", .files = &.{ clj_provider, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [x]\n  (p/value x 2))\n" } }, .reason = "takes 1 arguments and the call passes 2" },
+        .{ .label = "a provider with a .cljc twin", .files = &.{ clj_provider, .{ "demo/provider.cljc", clj_provider[1] }, clj_caller }, .reason = "a `.cljc` resource of the same name" },
+        .{ .label = "a namespace redeclared at another path", .files = &.{ clj_provider, .{ "demo/impostor.clj", "(ns demo.provider)\n(defn value [x] (str \"impostor:\" x))\n" }, clj_caller }, .reason = "`demo/impostor.clj` also declares namespace `demo.provider`" },
+        .{ .label = "an alias bound twice", .files = &.{ clj_provider, clj_other, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]\n            [demo.other :as p]))\n(defn run [x]\n  (p/value x))\n" } }, .reason = "binds the alias more than once" },
+        .{ .label = "a caller surface with another form", .files = &.{ clj_provider, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(def limit 1)\n(defn run [x]\n  (p/value x))\n" } }, .reason = "file surface is not the admitted shape" },
+        .{ .label = "a caller with a :refer clause", .files = &.{ clj_provider, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p :refer [value]]))\n(defn run [x]\n  (p/value x))\n" } }, .reason = "file surface is not the admitted shape" },
+        .{ .label = "a destructuring caller", .files = &.{ clj_provider, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [{:keys [x]}]\n  (p/value x))\n" } }, .reason = "not an ordinary single-arity `defn`" },
+        .{ .label = "a call under a binding form", .files = &.{ clj_provider, .{ "demo/caller.clj", "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [x]\n  (let [y x] (p/value y)))\n" } }, .reason = "cannot rule out as a macro" },
+        .{ .label = "a caller outside the root", .root = "src", .files = &.{ .{ "src/demo/provider.clj", clj_provider[1] }, .{ "demo/caller.clj", clj_caller[1] } }, .reason = "names nothing defined in the analyzed source unit" },
+    };
+    for (cases) |case| try expectClojureAliasCase(case);
+}
+
+test "a Clojure form nested far deeper than the frontend reads is indexed with and without a closed root" {
+    // The shape of the review reproduction: one ordinary function whose body
+    // is a vector nested 128,000 times, under the scan's size budget.
+    const depth = 128_000;
+    const head = "(ns demo.deep)\n(defn f [x]\n  ";
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(testing.allocator);
+    try bytes.appendSlice(testing.allocator, head);
+    try bytes.appendNTimes(testing.allocator, '[', depth);
+    try bytes.appendNTimes(testing.allocator, ']', depth);
+    try bytes.appendSlice(testing.allocator, ")\n");
+
+    for ([_]?[]const u8{ null, "." }) |root| {
+        var tree = try Tree.initWithOptions(testing.allocator, .{ .clojure_closed_root = root });
+        defer tree.deinit();
+        try tree.write("demo/deep.clj", bytes.items);
+        try tree.write(clj_provider[0], clj_provider[1]);
+        try tree.write(clj_caller[0], clj_caller[1]);
+        _ = try tree.rescan();
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try testing.expect(snap.findDefinition("demo/deep.clj", "f") != null);
+        const caller = snap.findDefinition("demo/caller.clj", "run").?;
+        const provider = snap.findDefinition("demo/provider.clj", "value").?;
+        const facts = snap.countRelationships(.{ .kind = .calls, .source = caller.id, .target = provider.id, .resolution = .fact });
+        try testing.expectEqual(@as(usize, if (root == null) 0 else 1), facts);
+    }
+}
+
+/// Checks the tree's incremental Clojure calls against a fresh index of the
+/// same files under the same closed root.
+fn expectClojureMatchesFresh(tree: *Tree, step: []const u8) !void {
+    errdefer std.debug.print("step: {s}\n", .{step});
+    var incremental = try tree.index.publish();
+    defer incremental.deinit();
+    const observed = try languageCallLines(testing.allocator, &incremental, .clojure);
+    defer testing.allocator.free(observed);
+    var fresh = try semidx.Index.initWithOptions(testing.allocator, "tree", .{ .clojure_closed_root = "." });
+    defer fresh.deinit();
+    var found = try semidx.source.discovery.scanDir(testing.allocator, testing.io, tree.tmp.dir, "tree", .{});
+    defer found.deinit();
+    _ = try fresh.applyScan(found);
+    var oracle = try fresh.publish();
+    defer oracle.deinit();
+    const expected = try languageCallLines(testing.allocator, &oracle, .clojure);
+    defer testing.allocator.free(expected);
+    try testing.expectEqualStrings(expected, observed);
+}
+
+/// Rescans, checks parity with a fresh index, and checks `run`'s alias call.
+fn expectClojureRunCall(tree: *Tree, step: []const u8, target: ?SwiftFile, reason: []const u8) !void {
+    errdefer std.debug.print("step: {s}\n", .{step});
+    _ = try tree.rescan();
+    try expectClojureMatchesFresh(tree, step);
+    var snap = try tree.index.publish();
+    defer snap.deinit();
+    const run = snap.findDefinition("demo/caller.clj", "run").?;
+    if (target) |expected| {
+        const definition = snap.findDefinition(expected[0], expected[1]).?;
+        try testing.expectEqual(@as(usize, 1), snap.countRelationships(.{ .kind = .calls, .source = run.id, .target = definition.id, .resolution = .fact }));
+        return;
+    }
+    const call = snap.firstRelationship(.{ .kind = .calls, .source = run.id, .designator = "value" }) orelse return error.CallNotRecorded;
+    if (std.mem.indexOf(u8, call.resolution.unresolved.explanation, reason) == null) {
+        std.debug.print("explanation: {s}\n", .{call.resolution.unresolved.explanation});
+        return error.WrongReason;
+    }
+}
+
+test "Clojure alias calls after provider and alias edits equal a fresh index, and reach only their readers (ADR 028)" {
+    var tree = try Tree.initWithOptions(testing.allocator, .{ .clojure_closed_root = "." });
+    defer tree.deinit();
+    try tree.write(clj_other[0], clj_other[1]);
+    try tree.write(clj_caller[0], clj_caller[1]);
+    try expectClojureRunCall(&tree, "provider absent", null, "no `demo/provider.clj` resource");
+
+    var before = tree.invocations();
+    try tree.write(clj_provider[0], clj_provider[1]);
+    try expectClojureRunCall(&tree, "provider added", .{ "demo/provider.clj", "value" }, "");
+    // The new provider and its one reader, hinted under its resource path.
+    try testing.expectEqual(before + 2, tree.invocations());
+
+    try tree.remove(clj_provider[0]);
+    try expectClojureRunCall(&tree, "provider removed", null, "no `demo/provider.clj` resource");
+    try tree.write(clj_provider[0], clj_provider[1]);
+    try expectClojureRunCall(&tree, "provider restored", .{ "demo/provider.clj", "value" }, "");
+
+    try tree.write(clj_caller[0], "(ns demo.caller\n  (:require [demo.other :as p]))\n(defn run [x]\n  (p/value x))\n");
+    try expectClojureRunCall(&tree, "alias retargeted to the decoy", .{ "demo/other.clj", "value" }, "");
+    try tree.write(clj_caller[0], clj_caller[1]);
+    try expectClojureRunCall(&tree, "alias retargeted back", .{ "demo/provider.clj", "value" }, "");
+
+    before = tree.invocations();
+    try tree.write(clj_provider[0], "(ns demo.provider)\n(defn- value [x] (str \"provider:\" x))\n");
+    try expectClojureRunCall(&tree, "provider made private", null, "is private (`defn-`)");
+    try testing.expectEqual(before + 2, tree.invocations());
+    try tree.write(clj_provider[0], clj_provider[1]);
+    try expectClojureRunCall(&tree, "provider made public again", .{ "demo/provider.clj", "value" }, "");
+
+    // An edit to a unit no reader looked up reanalyzes that unit alone.
+    before = tree.invocations();
+    try tree.write(clj_other[0], "(ns demo.other)\n(defn value [x] (str \"elsewhere:\" x))\n");
+    try expectClojureRunCall(&tree, "unrelated edit", .{ "demo/provider.clj", "value" }, "");
+    try testing.expectEqual(before + 1, tree.invocations());
+
+    try tree.move(clj_provider[0], "demo/provider_old.clj");
+    try expectClojureRunCall(&tree, "provider moved off its resource path", null, "no `demo/provider.clj` resource");
+    try tree.move("demo/provider_old.clj", clj_provider[0]);
+    try expectClojureRunCall(&tree, "provider moved back", .{ "demo/provider.clj", "value" }, "");
+
+    try tree.write("demo/provider.cljc", clj_provider[1]);
+    try expectClojureRunCall(&tree, "a .cljc twin added", null, "a `.cljc` resource of the same name");
+    try tree.remove("demo/provider.cljc");
+    try expectClojureRunCall(&tree, "the .cljc twin removed", .{ "demo/provider.clj", "value" }, "");
+
+    try tree.write("demo/impostor.clj", "(ns demo.provider)\n(defn value [x] (str \"impostor:\" x))\n");
+    try expectClojureRunCall(&tree, "a redeclaring unit added", null, "also declares namespace `demo.provider`");
+    try tree.remove("demo/impostor.clj");
+    try expectClojureRunCall(&tree, "the redeclaring unit removed", .{ "demo/provider.clj", "value" }, "");
+
+    // A directory the exclusion policy skips may hold a redeclaring unit, so
+    // the scan no longer establishes the root's resources while it is there.
+    try tree.write("demo/target/impostor.clj", "(ns demo.provider)\n(defn value [x] (str \"impostor:\" x))\n");
+    try expectClojureRunCall(&tree, "an excluded directory a require can reach created", null, "the scan of the Clojure closed root is incomplete");
+    try tree.move("demo/target", "demo/zig-out");
+    try expectClojureRunCall(&tree, "the excluded directory renamed out of require's reach", .{ "demo/provider.clj", "value" }, "");
+    try tree.move("demo/zig-out", "demo/target");
+    try expectClojureRunCall(&tree, "the excluded directory renamed back", null, "the scan of the Clojure closed root is incomplete");
+    try tree.tmp.dir.deleteTree(testing.io, "demo/target");
+    try expectClojureRunCall(&tree, "the excluded directory removed", .{ "demo/provider.clj", "value" }, "");
+
+    try tree.write(clj_provider[0], "(ns demo.provider)\n(defn value [x] (str x)\n");
+    try expectClojureRunCall(&tree, "provider parse broken", null, "is not current");
+    try tree.write(clj_provider[0], clj_provider[1]);
+    try expectClojureRunCall(&tree, "provider parse restored", .{ "demo/provider.clj", "value" }, "");
 }

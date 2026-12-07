@@ -83,7 +83,7 @@ From the root of a semidx checkout:
 ./scripts/check-zig-version.sh
 ./scripts/setup-tree-sitter-grammars.sh   # prepares grammars and translate-c locally
 zig build                                  # installs zig-out/bin/semidx-mcp
-zig-out/bin/semidx-mcp --version           # semidx-mcp 0.1.0-preview.4
+zig-out/bin/semidx-mcp --version           # semidx-mcp 0.1.0-preview.5
 zig build test-mcp                         # optional: unit tests and the stdio smoke test
 zig build dogfood                          # optional: habit loop and refresh recovery on a copy of this repository
 zig build preview-gate                     # optional: the habit loop gate, dogfood plus a small fixture profile
@@ -104,7 +104,8 @@ zig build mcp -- --root .                  # same, through the build system
 | Option | Meaning |
 | --- | --- |
 | `--root <dir>` | Directory to index. Default: the current directory. Result paths are relative to it and `/`-separated. |
-| `--kotlin-closed-root <dir>` | Repeatable opt-in: a directory relative to `--root` (`.` for the whole root) that holds one independent source-only Kotlin/JVM compilation. You assert that its Kotlin files, the Kotlin stdlib and the JDK are the compilation's only inputs: no generated or Java sources, friend modules, compiler plugins or other libraries. semidx reads no build file and does not check this. Inside such a root, Kotlin signature types, bare top-level calls and calls on typed parameters can become cross-file facts ([ADR 023](../adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md), [capability matrix](../spec/capability_matrix.md#kotlin)). An absolute path, a `..` segment, an overlap, a duplicate, a symbolic link, an excluded directory, or a directory missing at startup stops startup with exit status 1 and names the reason on stderr. Changing the roots takes a new process. |
+| `--kotlin-closed-root <dir>` | Repeatable opt-in: a directory relative to `--root` (`.` for the whole root) that holds one independent source-only Kotlin/JVM compilation. You assert that its Kotlin files, the Kotlin stdlib and the JDK are the compilation's only inputs: no generated or Java sources, friend modules, compiler plugins or other libraries. semidx reads no build file and does not check this. Inside such a root, Kotlin signature types, bare top-level calls and calls on typed parameters can become cross-file facts ([ADR 023](../adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md), [capability matrix](../spec/capability_matrix.md#kotlin)). A directory the scan skips inside a root, such as `build`, `target`, `.cache` or `.git`, keeps that root open, because the compiler reads it: the root's lookups stay unresolved and name the directory. Name a source directory without any skipped descendants. A root of `.` with a skipped `.git` directory stays open. An absolute path, a `..` segment, an overlap, a duplicate, a symbolic link, an excluded directory, or a directory missing at startup stops startup with exit status 1 and names the reason on stderr. Changing the roots takes a new process. |
+| `--clojure-closed-root <dir>` | Opt-in, at most once: a directory relative to `--root` (`.` for the whole root) that you assert is the only project source entry on the Clojure classpath, with the standard Clojure runtime and JDK and no alternate `.cljc` or AOT resources, generated declarations, or custom loading. semidx reads no build file and does not check this. Inside it, `(alias/name ...)` in an ordinary `defn` can become a cross-file fact to the one public fixed-arity `defn` of the required namespace's `.clj` resource ([ADR 028](../adr/028_clojure_aliased_calls_within_a_closed_source_root.md), [capability matrix](../spec/capability_matrix.md#clojure)). An absolute path, a `..` segment, a symbolic link, an excluded directory, or a directory missing at startup stops startup with exit status 1 and names the reason on stderr; giving it twice is a usage error. Changing it takes a new process. |
 | `--allow-evidence-text` | Opt-in: include the source text producers recorded as evidence for each claim, at most 400 bytes per claim. Off by default. See [Source Text](#source-text). |
 | `--call-path-max-candidates <n>` | Lower the [call path](#call-paths) candidate budget from its qualified default of 100,000 to `n`, at least 1. A larger value is a usage error. |
 | `--version` | Print `semidx-mcp <product version>` to stdout and exit. |
@@ -113,6 +114,11 @@ zig build mcp -- --root .                  # same, through the build system
 | `--jev-endpoint <url>` | The exact consented HTTPS destination, e.g. `https://api.typesafe.ai/v1/systemone`. No userinfo, query, or fragment. |
 | `--jev-model <id>` | A versioned model id, e.g. `jev-1.13.0`. Moving aliases such as `jev-latest` are rejected. |
 | `--jev-send <categories>` | Must be exactly `query-text,graph-metadata` (either order); no other value is accepted. |
+
+For the current preview, inspect the client's server launch arguments to see
+which Kotlin or Clojure closed roots are configured. See the
+[MCP capability discovery requirement](../../SPEC.md#mcp-capability-discovery)
+for visibility through MCP itself.
 
 `--enable-jev-ranking` accepts only complete consent: any missing, partial, or
 invalid item among the four inputs above fails startup before indexing, and
@@ -293,7 +299,7 @@ defaults, and maxima the server validates.
 
 | Tool | Arguments (defaults) | Returns |
 | --- | --- | --- |
-| `semidx_health` | none | Product version, root, snapshot revision, refresh recovery state (`recovery`: rebuild count, a rebuilt index awaiting publication, a rebuild still needed), unit counts by analysis state and language, entity and assertion counts, per-language parser availability and declared coverage, diagnostic counts, the last scan outcome, and whether evidence text is enabled. |
+| `semidx_health` | `detail` (`compact` or `full`) | Product version, root, snapshot revision, refresh recovery state (`recovery`: rebuild count, a rebuilt index awaiting publication, a rebuild still needed), unit counts by analysis state and language, entity and assertion counts, per-language parser availability and declared coverage, diagnostic counts, the last scan outcome, and whether evidence text is enabled. `full` adds `closed_roots`: for `kotlin` and `clojure`, whether the opt-in is `enabled` and each configured root of the published snapshot as `closed` or `open`. An open root carries a `reason` (`root_unavailable`, `unit_budget`, `scan_diagnostic`, `omitted_directory`, `java_input`, `pending_or_stale_unit` or `unclosed_unit`, first applicable in that order) and, when one is known, the byte-least root-relative `reason_path` behind it. A change on disk shows only after `semidx_sync` publishes it. |
 | `semidx_outline` | `path_prefix` (a directory; omitted for the root), `language`, `limit` (100, max 1000 entries), `max_response_bytes`, `cursor` | The directories and files directly under `path_prefix`, sorted by name, with counts and no definitions. See [Outline](#outline). |
 | `semidx_repo_map` | `path_prefix`, `language`, `limit` (100, max 1000 files), `definitions_per_file` (50, max 500), `detail` (`compact`), `max_response_bytes`, `cursor` | Units sorted by path, each with its analysis state, diagnostic counts, and top-level definitions (definitions with an empty container path), plus the number of nested definitions. `path_prefix` is a plain string prefix of unit paths. `compact` gives each unit's `id`, `path`, `language`, and `analysis`, and each definition's `id`, `role`, `name`, `freshness`, and `range` lines; `full` gives the unit's revisions and entity id and each definition as an entity with its `evidence`. |
 | `semidx_find_definitions` | `name`, `path`, `language`, `role`, `freshness` (`current`), `resolution` (`any`), `limit` (50, max 500), `max_response_bytes`, `cursor` | Definitions matching every given filter, each with its existence claim's resolution, producer, and freshness. `snapshot.token` binds the returned ids to this snapshot and process for `semidx_call_path`. |
@@ -327,8 +333,9 @@ Every successful result additionally carries `snapshot.source_state_id`
 immediately before that result saw — [ADR 014](../adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
 D2) and `working_copy: {status, observed_source_state_id}`. The identity
 covers discovery input and scan policy, not analysis options: two processes
-over the same files with different `--kotlin-closed-root` lists report the same
-`source_state_id` and can publish different Kotlin facts. `semidx_outline`,
+over the same files with different `--kotlin-closed-root` lists or
+`--clojure-closed-root` values report the same `source_state_id` and can publish
+different Kotlin or Clojure facts. `semidx_outline`,
 `semidx_repo_map`, `semidx_find_definitions`, `semidx_references`,
 `semidx_context`, and `semidx_rank_context` run this comparison as a
 fail-closed preflight (ADR 014 D4) immediately before answering: a match
@@ -343,7 +350,7 @@ diagnose a mismatch rather than being blocked by one. `semidx_sync` and
 `semidx_refresh` report the post-operation state, always `"in_sync"`, since a
 completed sync is itself the comparison.
 
-The product version (`0.1.0-preview.4`) is reported by `--version`, in
+The product version (`0.1.0-preview.5`) is reported by `--version`, in
 `serverInfo.version`, and as `product_version` in `semidx_health`. It versions
 the binary and its behavior; it is not a semantic contract version.
 
@@ -692,6 +699,15 @@ A found two-hop path, abridged:
      "freshness": "current", "producer": {"name": "frontend.zig"},
      "call_site": {"path": "middle.zig", "range": {"start_line": 4, "end_line": 4}}}]}}
 ```
+
+A real three-hop path on [apache/dubbo](https://github.com/apache/dubbo) at
+`df9c5e1`, from `SingleRouterChain.route` to
+`RouterSnapshotSwitcher.setSnapshot` in `dubbo-cluster`, inspected 73
+candidates. Its calls are at `SingleRouterChain.java` lines 150
+(`routeAndPrint`), 158 (`logRouterSnapshot`) and 289 (`setSnapshot`, through a
+field whose type comes from a single-type import). Each step is a current
+`frontend.java` fact.
+[Evidence](../reports/034_cross_file_call_paths_for_all_preview_languages_progress.md#stage-0-freeze-and-replay-the-existing-cases-2026-12-06)
 
 **Unresolved example.** A `no_path` result may cite the first current,
 unresolved call the search read from a definition it reached, as

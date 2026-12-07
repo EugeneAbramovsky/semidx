@@ -42,6 +42,9 @@ pub const Options = struct {
     /// Opt-in: explicit root-relative directories that each declare an
     /// independent Kotlin/JVM compilation (ADR 023).
     kotlin_closed_roots: []const []const u8 = &.{},
+    /// Opt-in: the one root-relative directory the operator asserts is the
+    /// only project source entry on the Clojure classpath (ADR 028).
+    clojure_closed_root: ?[]const u8 = null,
     /// Validated Jev ranking outbound consent (ADR 013 D2), or null when
     /// `--enable-jev-ranking` was absent or consent was incomplete. Never
     /// carries the API key: its value is read and checked for presence in
@@ -90,6 +93,9 @@ pub const Server = struct {
     /// D2-D3): the identity of the scan that last actually reconciled into the
     /// index, kept unchanged by an idempotent sync.
     source_state_id: sync.SourceStateId,
+    /// The closed-root state `snapshot` was analyzed under, for
+    /// `semidx_health`.
+    closed_roots: sync.PublishedRoots,
     /// Set by a legacy `initialize`. Modern requests never read it.
     legacy_initialized: bool,
     /// Secret per process, authenticating the cursors it issues: a cursor
@@ -117,8 +123,13 @@ pub const Server = struct {
     pub fn init(gpa: Allocator, io: Io, options: Options, log: *Writer, jev_api_key: ?[]const u8) !Server {
         var index = semidx.Index.initWithOptions(gpa, options.root, .{
             .kotlin_closed_roots = options.kotlin_closed_roots,
+            .clojure_closed_root = options.clojure_closed_root,
         }) catch |err| {
-            try log.print("semidx-mcp: invalid --kotlin-closed-root configuration: {t}\n", .{err});
+            if (options.clojure_closed_root != null and options.kotlin_closed_roots.len == 0) {
+                try log.print("semidx-mcp: invalid --clojure-closed-root configuration: {t}\n", .{err});
+            } else {
+                try log.print("semidx-mcp: invalid --kotlin-closed-root configuration: {t}\n", .{err});
+            }
             try log.flush();
             return err;
         };
@@ -131,6 +142,15 @@ pub const Server = struct {
                 try log.print("semidx-mcp: invalid --kotlin-closed-root {s}: {t}\n", .{ rel, dir_status });
                 try log.flush();
                 return error.InvalidKotlinClosedRoot;
+            }
+        }
+
+        if (index.clojureClosedRoot()) |rel| {
+            const dir_status = semidx.source.discovery.checkRelativeDirectory(io, options.root, rel);
+            if (dir_status != .ok) {
+                try log.print("semidx-mcp: invalid --clojure-closed-root {s}: {t}\n", .{ rel, dir_status });
+                try log.flush();
+                return error.InvalidClojureClosedRoot;
             }
         }
 
@@ -151,6 +171,8 @@ pub const Server = struct {
         var snapshot = try index.publish();
         errdefer snapshot.deinit();
         const source_state_id = try semidx.source.identity.calculate(gpa, found);
+        var closed_roots = try sync.PublishedRoots.capture(gpa, &index);
+        errdefer closed_roots.deinit();
 
         try log.print("semidx-mcp: indexed {d} source units under {s}; snapshot revision {d}; {d} scan diagnostics\n", .{
             snapshot.units.len,
@@ -181,6 +203,7 @@ pub const Server = struct {
             .rebuilds = 0,
             .last_scan = outcome,
             .source_state_id = source_state_id,
+            .closed_roots = closed_roots,
             .legacy_initialized = false,
             .cursor_key = cursor_key,
             .message_arena = std.heap.ArenaAllocator.init(gpa),
@@ -200,6 +223,7 @@ pub const Server = struct {
         if (self.jev_adapter) |*adapter| adapter.deinit();
         self.message_arena.deinit();
         self.snapshot.deinit();
+        self.closed_roots.deinit();
         if (self.retired) |*retired| retired.deinit();
         self.index.deinit();
         for (self.owned_kotlin_closed_roots) |rel| self.gpa.free(rel);
@@ -492,6 +516,7 @@ pub const Server = struct {
                 .rebuilt_index_unpublished = self.retired != null,
                 .needs_rebuild = self.poisoned,
             },
+            .closed_roots = self.closed_roots.report,
             .outbound_projection = if (self.options.jev) |consent| .{
                 .destination_origin = consent.origin,
                 .model = consent.model,
@@ -525,7 +550,9 @@ pub const Server = struct {
             .rebuilds = &self.rebuilds,
             .last_scan = &self.last_scan,
             .source_state_id = &self.source_state_id,
+            .closed_roots = &self.closed_roots,
             .kotlin_closed_roots = self.owned_kotlin_closed_roots,
+            .clojure_closed_root = self.options.clojure_closed_root,
         });
         switch (outcome) {
             .scan_failed => |err| return ctx.fail("refresh could not scan the root: {t}; the index was not changed and snapshot revision {d} is still published", .{ err, previous }),
@@ -3313,6 +3340,213 @@ test "the java class-shape and modifier labels reach a tool result" {
     try testing.expectEqual(@as(usize, 4), checked);
 }
 
+/// Sends one `tools/call` to `server` and returns its `result`.
+fn callServerTool(server: *Server, arena: Allocator, name: []const u8, arguments: []const u8) !std.json.ObjectMap {
+    const line = try std.fmt.allocPrint(arena, "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{" ++
+        "{s},\"name\":\"{s}\",\"arguments\":{s}}}}}", .{ modern_meta, name, arguments });
+    var out: Writer.Allocating = .init(arena);
+    try server.handleLine(line, &out.writer);
+    const response = try std.json.parseFromSliceLeaky(std.json.Value, arena, out.written(), .{});
+    const result = response.object.get("result").?.object;
+    try testing.expect(!result.get("isError").?.bool);
+    return result;
+}
+
+/// The resolution of the one call `caller` in `path` makes, as
+/// `semidx_references` renders it in full.
+fn kotlinCallerResolution(server: *Server, arena: Allocator, path: []const u8) !std.json.ObjectMap {
+    const arguments = try std.fmt.allocPrint(arena, "{{\"name\":\"caller\",\"path\":\"{s}\",\"direction\":\"outgoing\",\"detail\":\"full\"}}", .{path});
+    const result = try callServerTool(server, arena, "semidx_references", arguments);
+    // The other outgoing relationship is the reference to the return type.
+    var call: ?std.json.ObjectMap = null;
+    for (result.get("structuredContent").?.object.get("relationships").?.array.items) |item| {
+        if (!std.mem.eql(u8, item.object.get("kind").?.string, "calls")) continue;
+        try testing.expect(call == null);
+        call = item.object;
+    }
+    return call.?.get("resolution").?.object;
+}
+
+/// Syncs the long-lived `server`, then requires a server started fresh on
+/// the same tree to project the same graph and closed-root state and to
+/// render each root's `caller` call identically. A `null` reason expects
+/// that call to be a fact; text expects it unresolved with that text in its
+/// explanation.
+fn expectKotlinGapSync(
+    server: *Server,
+    arena: Allocator,
+    root: []const u8,
+    step: []const u8,
+    reasons: [2]?[]const u8,
+) !void {
+    errdefer std.debug.print("step: {s}\n", .{step});
+    const synced = (try callServerTool(server, arena, "semidx_sync", "{}")).get("structuredContent").?.object;
+    try testing.expectEqualStrings("in_sync", synced.get("working_copy").?.object.get("status").?.string);
+
+    var log: Writer.Allocating = .init(arena);
+    var fresh = try Server.init(std.heap.c_allocator, test_io, .{ .root = root, .kotlin_closed_roots = kotlin_gap_roots }, &log.writer, null);
+    defer fresh.deinit();
+    try testing.expectEqualStrings(try projectServer(arena, &fresh), try projectServer(arena, server));
+
+    for (kotlin_gap_roots, reasons) |rel, reason| {
+        const path = try std.fmt.allocPrint(arena, "{s}/demo/Caller.kt", .{rel});
+        const observed = try kotlinCallerResolution(server, arena, path);
+        const expected = try kotlinCallerResolution(&fresh, arena, path);
+        try testing.expectEqualStrings(
+            try std.json.Stringify.valueAlloc(arena, std.json.Value{ .object = expected }, .{}),
+            try std.json.Stringify.valueAlloc(arena, std.json.Value{ .object = observed }, .{}),
+        );
+        if (reason) |text| {
+            try testing.expectEqualStrings("unresolved", observed.get("category").?.string);
+            const explanation = observed.get("explanation").?.string;
+            if (std.mem.indexOf(u8, explanation, text) == null) {
+                std.debug.print("explanation: {s}\n", .{explanation});
+                return error.WrongReason;
+            }
+        } else {
+            try testing.expectEqualStrings("fact", observed.get("category").?.string);
+        }
+    }
+}
+
+const kotlin_gap_roots: []const []const u8 = &.{ "comp_a/src", "comp_b/src" };
+
+test "a long-lived server keeps a Kotlin closed root open over a skipped directory inside it, as a fresh server does at each sync" {
+    // Follow-up 030: a directory the scan skips inside the root may hold
+    // compilation inputs, here an overload `kotlinc-jvm 2.4.21` reports as
+    // ambiguous, so the root's call stays unresolved and names it.
+    var arena_state = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    for (kotlin_gap_roots) |rel| {
+        try tmp.dir.createDirPath(test_io, try std.fmt.allocPrint(arena, "{s}/demo", .{rel}));
+        try tmp.dir.writeFile(test_io, .{ .sub_path = try std.fmt.allocPrint(arena, "{s}/demo/Caller.kt", .{rel}), .data = "package demo\n\nfun caller(): Int = pick()\n" });
+        try tmp.dir.writeFile(test_io, .{ .sub_path = try std.fmt.allocPrint(arena, "{s}/demo/Provider.kt", .{rel}), .data = "package demo\n\nfun pick(): Int = 41\n" });
+    }
+    const overload = "package demo\n\nfun pick(): Int = 107\n";
+    const root = try tmp.dir.realPathFileAlloc(test_io, ".", arena);
+    var log: Writer.Allocating = .init(arena);
+    var server = try Server.init(testing.allocator, test_io, .{ .root = root, .kotlin_closed_roots = kotlin_gap_roots }, &log.writer, null);
+    defer server.deinit();
+
+    try expectKotlinGapSync(&server, arena, root, "initial", .{ null, null });
+
+    try tmp.dir.createDirPath(test_io, "comp_a/src/build");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "comp_a/src/build/Overload.kt", .data = overload });
+    try expectKotlinGapSync(&server, arena, root, "overload under build", .{ "the scan did not ingest `comp_a/src/build` inside the explicit Kotlin closed root", null });
+    try tmp.dir.deleteTree(test_io, "comp_a/src/build");
+    try expectKotlinGapSync(&server, arena, root, "build removed", .{ null, null });
+
+    try tmp.dir.createDirPath(test_io, "comp_a/src/.cache");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "comp_a/src/.cache/Overload.kt", .data = overload });
+    try expectKotlinGapSync(&server, arena, root, "overload under .cache", .{ "the scan did not ingest `comp_a/src/.cache` inside the explicit Kotlin closed root", null });
+    try tmp.dir.deleteTree(test_io, "comp_a/src/.cache");
+    try expectKotlinGapSync(&server, arena, root, ".cache removed", .{ null, null });
+
+    // Outside every root, a skipped directory changes the source state but
+    // neither root's calls.
+    try tmp.dir.createDirPath(test_io, "build");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "build/Overload.kt", .data = overload });
+    try tmp.dir.createDirPath(test_io, "comp_b/build");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "comp_b/build/Overload.kt", .data = overload });
+    const before = server.source_state_id;
+    try expectKotlinGapSync(&server, arena, root, "skipped directories outside every root", .{ null, null });
+    try testing.expect(!std.mem.eql(u8, &before, &server.source_state_id));
+}
+
+/// `closed_roots` of a full `semidx_health` result.
+fn healthClosedRoots(server: *Server, arena: Allocator) !std.json.ObjectMap {
+    const result = try callServerTool(server, arena, "semidx_health", "{\"detail\":\"full\"}");
+    return result.get("structuredContent").?.object.get("closed_roots").?.object;
+}
+
+/// Requires `language`'s closed roots in `closed` to be `expected`, written
+/// as `path=closed` or `path=open:reason[:reason_path]` in root order.
+fn expectClosedRoots(closed: std.json.ObjectMap, arena: Allocator, language: []const u8, expected: []const []const u8) !void {
+    const entry = closed.get(language).?.object;
+    try testing.expectEqual(expected.len > 0, entry.get("enabled").?.bool);
+    const roots = entry.get("roots").?.array.items;
+    try testing.expectEqual(expected.len, roots.len);
+    for (roots, expected) |root, want| {
+        const fields = root.object;
+        var got = try std.fmt.allocPrint(arena, "{s}={s}", .{ fields.get("path").?.string, fields.get("state").?.string });
+        if (fields.get("reason")) |reason| got = try std.fmt.allocPrint(arena, "{s}:{s}", .{ got, reason.string });
+        if (fields.get("reason_path")) |path| got = try std.fmt.allocPrint(arena, "{s}:{s}", .{ got, path.string });
+        try testing.expectEqualStrings(want, got);
+    }
+}
+
+test "full semidx_health reports each opt-in closed root of the published snapshot as closed or open with its reason" {
+    var arena_state = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    for (kotlin_gap_roots) |rel| {
+        try tmp.dir.createDirPath(test_io, try std.fmt.allocPrint(arena, "{s}/demo", .{rel}));
+        try tmp.dir.writeFile(test_io, .{ .sub_path = try std.fmt.allocPrint(arena, "{s}/demo/Caller.kt", .{rel}), .data = "package demo\n\nfun caller(): Int = 1\n" });
+    }
+    try tmp.dir.createDirPath(test_io, "clj/demo");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "clj/demo/core.clj", .data = "(ns demo.core)\n(defn value [] 1)\n" });
+    const root = try tmp.dir.realPathFileAlloc(test_io, ".", arena);
+    const options: Options = .{ .root = root, .kotlin_closed_roots = kotlin_gap_roots, .clojure_closed_root = "clj" };
+    const both_closed = [_][]const u8{ "comp_a/src=closed", "comp_b/src=closed" };
+
+    // Off: neither option is enabled, and compact health says nothing of them.
+    {
+        var log: Writer.Allocating = .init(arena);
+        var plain = try Server.init(testing.allocator, test_io, .{ .root = root }, &log.writer, null);
+        defer plain.deinit();
+        const closed = try healthClosedRoots(&plain, arena);
+        try expectClosedRoots(closed, arena, "kotlin", &.{});
+        try expectClosedRoots(closed, arena, "clojure", &.{});
+        const compact = try callServerTool(&plain, arena, "semidx_health", "{}");
+        try testing.expect(compact.get("structuredContent").?.object.get("closed_roots") == null);
+    }
+
+    var log: Writer.Allocating = .init(arena);
+    var server = try Server.init(testing.allocator, test_io, options, &log.writer, null);
+    defer server.deinit();
+    try expectClosedRoots(try healthClosedRoots(&server, arena), arena, "kotlin", &both_closed);
+    try expectClosedRoots(try healthClosedRoots(&server, arena), arena, "clojure", &.{"clj=closed"});
+
+    // Skipped directories inside both kinds of root. Clojure's `require`
+    // reaches no hidden segment, so `.cache` alone would leave it closed.
+    try tmp.dir.createDirPath(test_io, "comp_a/src/build");
+    try tmp.dir.createDirPath(test_io, "clj/.cache");
+    try tmp.dir.createDirPath(test_io, "clj/target");
+    // Until a sync publishes them, health reports the published snapshot.
+    try expectClosedRoots(try healthClosedRoots(&server, arena), arena, "kotlin", &both_closed);
+    _ = try callServerTool(&server, arena, "semidx_sync", "{}");
+    const incomplete = [_][]const u8{ "comp_a/src=open:omitted_directory:comp_a/src/build", "comp_b/src=closed" };
+    const clojure_incomplete = [_][]const u8{"clj=open:omitted_directory:clj/target"};
+    try expectClosedRoots(try healthClosedRoots(&server, arena), arena, "kotlin", &incomplete);
+    try expectClosedRoots(try healthClosedRoots(&server, arena), arena, "clojure", &clojure_incomplete);
+    {
+        var fresh_log: Writer.Allocating = .init(arena);
+        var fresh = try Server.init(std.heap.c_allocator, test_io, options, &fresh_log.writer, null);
+        defer fresh.deinit();
+        try expectClosedRoots(try healthClosedRoots(&fresh, arena), arena, "kotlin", &incomplete);
+        try expectClosedRoots(try healthClosedRoots(&fresh, arena), arena, "clojure", &clojure_incomplete);
+    }
+
+    // A configured root that disappears opens alone, naming itself.
+    try tmp.dir.deleteTree(test_io, "comp_a/src/build");
+    try tmp.dir.deleteTree(test_io, "clj/target");
+    try tmp.dir.deleteTree(test_io, "comp_b");
+    _ = try callServerTool(&server, arena, "semidx_sync", "{}");
+    try expectClosedRoots(try healthClosedRoots(&server, arena), arena, "kotlin", &.{ "comp_a/src=closed", "comp_b/src=open:root_unavailable:comp_b/src" });
+    try expectClosedRoots(try healthClosedRoots(&server, arena), arena, "clojure", &.{"clj=closed"});
+
+    // Restored, every root closes again.
+    try tmp.dir.createDirPath(test_io, "comp_b/src/demo");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "comp_b/src/demo/Caller.kt", .data = "package demo\n\nfun caller(): Int = 1\n" });
+    _ = try callServerTool(&server, arena, "semidx_sync", "{}");
+    try expectClosedRoots(try healthClosedRoots(&server, arena), arena, "kotlin", &both_closed);
+}
+
 test "Server validates kotlin_closed_roots, preserves source_state_id, tracks availability, and keeps options across rebuild" {
     var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
@@ -3401,4 +3635,66 @@ test "Server validates kotlin_closed_roots, preserves source_state_id, tracks av
     try testing.expectEqualStrings("comp_b/src", srv_scoped.index.kotlinClosedRoots()[1]);
     try testing.expectEqual(semidx.frontends.kotlin_scope.ClosureBlocker.closed, srv_scoped.index.kotlinClosureStatus(0));
     try testing.expectEqual(semidx.frontends.kotlin_scope.ClosureBlocker.closed, srv_scoped.index.kotlinClosureStatus(1));
+}
+
+test "Server validates clojure_closed_root, preserves source_state_id, scopes the alias rule, and keeps it across rebuild" {
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(test_io, "src/demo");
+    try tmp.dir.createDirPath(test_io, "build/gen");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "src/demo/provider.clj", .data = "(ns demo.provider)\n(defn value [x] (str \"provider:\" x))\n" });
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "src/demo/caller.clj", .data = "(ns demo.caller\n  (:require [demo.provider :as p]))\n(defn run [x]\n  (p/value x))\n" });
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "plain.clj", .data = "(ns plain)\n" });
+
+    const root = try tmp.dir.realPathFileAlloc(test_io, ".", testing.allocator);
+    defer testing.allocator.free(root);
+
+    var log_plain: Writer.Allocating = .init(testing.allocator);
+    defer log_plain.deinit();
+    var srv_plain = try Server.init(testing.allocator, test_io, .{ .root = root }, &log_plain.writer, null);
+    defer srv_plain.deinit();
+    var log_scoped: Writer.Allocating = .init(testing.allocator);
+    defer log_scoped.deinit();
+    var srv_scoped = try Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "./src/" }, &log_scoped.writer, null);
+    defer srv_scoped.deinit();
+
+    // The option is analysis context: the same scan has the same identity.
+    try testing.expect(semidx.source.identity.same(srv_plain.source_state_id, srv_scoped.source_state_id));
+    try testing.expectEqualStrings("src", srv_scoped.index.clojureClosedRoot().?);
+    try testing.expect(srv_plain.index.clojureClosedRoot() == null);
+    const run_plain = srv_plain.snapshot.findDefinition("src/demo/caller.clj", "run").?;
+    const run_scoped = srv_scoped.snapshot.findDefinition("src/demo/caller.clj", "run").?;
+    const value_scoped = srv_scoped.snapshot.findDefinition("src/demo/provider.clj", "value").?;
+    try testing.expectEqual(@as(usize, 0), srv_plain.snapshot.countRelationships(.{ .kind = .calls, .source = run_plain.id, .resolution = .fact }));
+    try testing.expectEqual(@as(usize, 1), srv_scoped.snapshot.countRelationships(.{ .kind = .calls, .source = run_scoped.id, .target = value_scoped.id, .resolution = .fact }));
+
+    // Reject an absolute path, a parent segment, an excluded, missing, or
+    // file path, and a symbolic link.
+    var log_err: Writer.Allocating = .init(testing.allocator);
+    defer log_err.deinit();
+    try testing.expectError(error.AbsolutePath, Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "/src" }, &log_err.writer, null));
+    try testing.expectError(error.ParentSegment, Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "src/../.." }, &log_err.writer, null));
+    try testing.expectError(error.ExcludedDirectory, Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "build/gen" }, &log_err.writer, null));
+    try testing.expectError(error.InvalidClojureClosedRoot, Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "missing_dir" }, &log_err.writer, null));
+    try testing.expectError(error.InvalidClojureClosedRoot, Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "plain.clj" }, &log_err.writer, null));
+    try testing.expect(std.mem.indexOf(u8, log_err.written(), "invalid --clojure-closed-root") != null);
+    tmp.dir.symLink(test_io, "src", "sym_src", .{ .is_directory = true }) catch |err| switch (err) {
+        error.AccessDenied, error.Unexpected => return error.SkipZigTest,
+        else => return err,
+    };
+    try testing.expectError(error.InvalidClojureClosedRoot, Server.init(testing.allocator, test_io, .{ .root = root, .clojure_closed_root = "sym_src" }, &log_err.writer, null));
+    tmp.dir.deleteFile(test_io, "sym_src") catch {};
+
+    // A poisoned rebuild keeps the root on the replacement index.
+    srv_scoped.poisoned = true;
+    var out: Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try srv_scoped.handleLine(
+        "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{" ++ modern_meta ++ ",\"name\":\"semidx_sync\",\"arguments\":{}}}",
+        &out.writer,
+    );
+    try testing.expect(!srv_scoped.poisoned);
+    try testing.expectEqualStrings("src", srv_scoped.index.clojureClosedRoot().?);
+    const run_rebuilt = srv_scoped.snapshot.findDefinition("src/demo/caller.clj", "run").?;
+    try testing.expectEqual(@as(usize, 1), srv_scoped.snapshot.countRelationships(.{ .kind = .calls, .source = run_rebuilt.id, .resolution = .fact }));
 }

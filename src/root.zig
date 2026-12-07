@@ -77,6 +77,8 @@ pub const Index = struct {
 
     pub const Options = struct {
         kotlin_closed_roots: []const []const u8 = &.{},
+        /// The optional Clojure closed source root (ADR 028).
+        clojure_closed_root: ?[]const u8 = null,
         excluded_directories: []const []const u8 = &source.scan.default_excluded_directories,
     };
 
@@ -104,10 +106,11 @@ pub const Index = struct {
         floor: Graph.IdFloor,
         options: Options,
     ) !Index {
-        var analyzer = try Analyzer.initWithKotlinRoots(
+        var analyzer = try Analyzer.initWithClosedRoots(
             gpa,
             Analyzer.default_budget,
             options.kotlin_closed_roots,
+            options.clojure_closed_root,
             options.excluded_directories,
         );
         errdefer analyzer.deinit();
@@ -120,6 +123,49 @@ pub const Index = struct {
 
     pub fn kotlinClosedRoots(self: *const Index) []const []u8 {
         return self.analyzer.kotlin_scope.roots.items;
+    }
+
+    /// The normalized Clojure closed root, or null when none is configured.
+    pub fn clojureClosedRoot(self: *const Index) ?[]const u8 {
+        return self.analyzer.clojure_resources.root();
+    }
+
+    /// The state of every configured closed root, copied into `allocator`:
+    /// what the snapshot this index publishes next was analyzed under.
+    pub fn closedRootReport(self: *const Index, allocator: std.mem.Allocator) std.mem.Allocator.Error!frontends.closed_roots.Report {
+        const scope = &self.analyzer.kotlin_scope;
+        const kotlin = try allocator.alloc(frontends.closed_roots.RootState, scope.rootCount());
+        for (kotlin, 0..) |*state, sid| {
+            state.* = try copyRootState(allocator, scope.rootState(&self.graph, @intCast(sid)));
+        }
+        const clojure = if (self.analyzer.clojure_resources.rootState()) |state|
+            try copyRootState(allocator, state)
+        else
+            null;
+        return .{ .kotlin = kotlin, .clojure = clojure };
+    }
+
+    fn copyRootState(
+        allocator: std.mem.Allocator,
+        state: frontends.closed_roots.RootState,
+    ) std.mem.Allocator.Error!frontends.closed_roots.RootState {
+        var copy: frontends.closed_roots.RootState = .{ .path = try allocator.dupe(u8, state.path) };
+        if (state.open) |open| {
+            copy.open = .{
+                .reason = open.reason,
+                .path = if (open.path) |path| try allocator.dupe(u8, path) else null,
+            };
+        }
+        return copy;
+    }
+
+    /// Whether a Clojure move changes which resource path a unit occupies
+    /// inside the closed root, so the unit and the readers of both paths owe
+    /// a pass even within one directory.
+    fn clojureResourceMoved(self: *const Index, origin: []const u8, destination: []const u8) bool {
+        if (std.mem.eql(u8, origin, destination)) return false;
+        const resources = &self.analyzer.clojure_resources;
+        return resources.contains(origin) or resources.contains(destination);
     }
 
     pub fn kotlinClosureStatus(
@@ -189,6 +235,7 @@ pub const Index = struct {
         upkeep.shape_before.clearRetainingCapacity();
         upkeep.elixir_shape_before.clearRetainingCapacity();
         frontends.kotlin_scope.freeAspects(self.graph.gpa, &upkeep.kotlin_shape_before);
+        frontends.reader_hints.freeAspects(self.graph.gpa, &upkeep.hint_shape_before);
         _ = try self.analyzer.indexUnit(&self.graph, unit);
         try upkeep.recordAnalysis(unit);
     }
@@ -297,21 +344,83 @@ pub const Index = struct {
         defer upkeep.deinit();
 
         const kt_count = self.analyzer.kotlin_scope.rootCount();
-        const prev_kt_scan_blocked = if (kt_count > 0)
-            try gpa.dupe(bool, self.analyzer.kotlin_scope.scan_blocked)
-        else
-            &.{};
-        defer if (kt_count > 0) gpa.free(prev_kt_scan_blocked);
+        // A Kotlin closed root is closed only over every file its compilation
+        // reads (ADR 023), so a scan diagnostic or a directory the exclusion
+        // policy skipped inside it keeps it open; its readers owe a pass when
+        // either comes, goes, or names another directory.
         if (kt_count > 0) {
-            self.analyzer.kotlin_scope.resetScanBlockers();
+            const kotlin_scope = &self.analyzer.kotlin_scope;
+            const prev_kt_scan_blocked = try gpa.dupe(bool, kotlin_scope.scan_blocked);
+            defer gpa.free(prev_kt_scan_blocked);
+            const kt_gap_changed = try gpa.alloc(bool, kt_count);
+            defer gpa.free(kt_gap_changed);
+            @memset(kt_gap_changed, false);
+            kotlin_scope.resetScanBlockers();
             for (found.diagnostics) |diagnostic| {
-                self.analyzer.kotlin_scope.noteScanDiagnostic(diagnostic.path, diagnostic.message);
+                try kotlin_scope.noteScanDiagnostic(diagnostic.path, diagnostic.message);
             }
-            for (prev_kt_scan_blocked, self.analyzer.kotlin_scope.scan_blocked, 0..) |was, now, sid| {
-                if (was != now) {
+            try kotlin_scope.noteOmittedDirectories(found.omitted_directories, kt_gap_changed);
+            for (prev_kt_scan_blocked, kotlin_scope.scan_blocked, kt_gap_changed, 0..) |was, now, gap_changed, sid| {
+                if (was != now or gap_changed) {
                     upkeep.step += 1;
                     try upkeep.noteChangedKotlinScope(@intCast(sid));
                 }
+            }
+        }
+
+        // A diagnostic or a directory the exclusion policy skipped where a
+        // `require` can reach inside the Clojure closed root, or a spent unit
+        // budget, means the scan did not establish which resources the root
+        // holds (ADR 028); when that changes, every reader that looked a
+        // resource up owes a pass.
+        if (self.analyzer.clojure_resources.root() != null) {
+            const resources = &self.analyzer.clojure_resources;
+            const Open = frontends.closed_roots.Open;
+            // The reason `semidx_health` reports: the budget first, then a
+            // diagnostic, then a skipped directory, each by byte-least path.
+            var block: ?Open = if (found.units_exhausted) .{ .reason = .unit_budget } else null;
+            if (block == null) {
+                for (found.diagnostics) |diagnostic| {
+                    if (!resources.mayHideResource(diagnostic.path)) continue;
+                    if (block == null or std.mem.lessThan(u8, diagnostic.path, block.?.path.?)) {
+                        block = .{ .reason = .scan_diagnostic, .path = diagnostic.path };
+                    }
+                }
+            }
+            if (block == null) {
+                for (found.omitted_directories) |omitted| {
+                    if (!resources.mayHideResource(omitted)) continue;
+                    if (block == null or std.mem.lessThan(u8, omitted, block.?.path.?)) {
+                        block = .{ .reason = .omitted_directory, .path = omitted };
+                    }
+                }
+            }
+            if (try resources.setScanBlock(block)) {
+                upkeep.step += 1;
+                var keys = resources.hints.readers.keyIterator();
+                while (keys.next()) |key| try upkeep.noteChangedHintKey(key.*);
+            }
+        }
+
+        // A Swift target scope is closed only over every file SwiftPM may
+        // compile into it (ADR 022 section 1), so a path the scan did not
+        // ingest below or above a scope keeps it open; its readers owe a pass
+        // when such a path comes or goes.
+        {
+            var gaps: std.ArrayList([]const u8) = .empty;
+            defer gaps.deinit(gpa);
+            try gaps.appendSlice(gpa, found.omitted_directories);
+            for (found.diagnostics) |diagnostic| try gaps.append(gpa, diagnostic.path);
+            const modules = &self.analyzer.swift_modules;
+            var changed: std.ArrayList([]u8) = .empty;
+            defer {
+                for (changed.items) |key| modules.gpa.free(key);
+                changed.deinit(modules.gpa);
+            }
+            try modules.updateCoverage(gaps.items, found.units_exhausted, &changed);
+            if (changed.items.len > 0) {
+                upkeep.step += 1;
+                for (changed.items) |key| try upkeep.noteChangedHintKey(key);
             }
         }
 
@@ -340,6 +449,11 @@ pub const Index = struct {
         }
         var moved_kt_scopes: std.ArrayList(frontends.kotlin_scope.ScopeId) = .empty;
         defer moved_kt_scopes.deinit(gpa);
+        var moved_old_hint_keys: std.ArrayList([]u8) = .empty;
+        defer {
+            for (moved_old_hint_keys.items) |key| gpa.free(key);
+            moved_old_hint_keys.deinit(gpa);
+        }
         for (correspondence.decisions) |decision| {
             switch (decision) {
                 .renamed => |match| {
@@ -358,6 +472,10 @@ pub const Index = struct {
                         }
                     }
 
+                    // A Swift unit leaves its target scope and, as a manifest,
+                    // its package; their readers are told at the old place too.
+                    if (lang == .swift) try frontends.swift_modules.keysOf(&self.graph, match.id, gpa, &moved_old_hint_keys);
+                    if (lang == .clojure) try self.analyzer.clojure_resources.keysOf(&self.graph, match.id, gpa, &moved_old_hint_keys);
                     try self.analyzer.kotlin_scope.moveUnit(match.id, lang, destination);
                     const new_kt_scope = self.analyzer.kotlin_scope.scopeOfUnit(match.id);
                     if (old_kt_scope != new_kt_scope) {
@@ -367,6 +485,8 @@ pub const Index = struct {
 
                     const relocated = relocatedPath(origin, destination) or
                         (is_python and !std.mem.eql(u8, origin, destination)) or
+                        (lang == .swift and swiftManifestMoved(origin, destination)) or
+                        (lang == .clojure and self.clojureResourceMoved(origin, destination)) or
                         old_kt_scope != new_kt_scope;
                     _ = try self.graph.setSourceUnitPath(match.id, destination);
                     outcome.renamed += 1;
@@ -419,9 +539,9 @@ pub const Index = struct {
                 _ = try self.analyzer.indexUnit(&self.graph, unit);
                 outcome.analyzed += 1;
             }
-            try upkeep.recordRenames(moved.items, moved_old_py_mods.items, moved_kt_scopes.items);
+            try upkeep.recordRenames(moved.items, moved_old_py_mods.items, moved_kt_scopes.items, moved_old_hint_keys.items);
         } else if (moved_kt_scopes.items.len != 0) {
-            try upkeep.recordRenames(&.{}, &.{}, moved_kt_scopes.items);
+            try upkeep.recordRenames(&.{}, &.{}, moved_kt_scopes.items, &.{});
         }
 
         try upkeep.finish(&outcome);
@@ -489,6 +609,14 @@ pub const Index = struct {
             null;
         defer if (old_py_mod) |m| self.graph.gpa.free(m);
 
+        var old_hint_keys: std.ArrayList([]u8) = .empty;
+        defer {
+            for (old_hint_keys.items) |key| self.graph.gpa.free(key);
+            old_hint_keys.deinit(self.graph.gpa);
+        }
+        if (lang == .swift) try frontends.swift_modules.keysOf(&self.graph, unit, self.graph.gpa, &old_hint_keys);
+        if (lang == .clojure) try self.analyzer.clojure_resources.keysOf(&self.graph, unit, self.graph.gpa, &old_hint_keys);
+
         const old_kt_scope = self.analyzer.kotlin_scope.scopeOfUnit(unit);
         try self.analyzer.kotlin_scope.moveUnit(unit, lang, path);
         const new_kt_scope = self.analyzer.kotlin_scope.scopeOfUnit(unit);
@@ -508,6 +636,8 @@ pub const Index = struct {
 
         const relocated = relocatedPath(origin, path) or
             (is_python and !std.mem.eql(u8, origin, path)) or
+            (lang == .swift and swiftManifestMoved(origin, path)) or
+            (lang == .clojure and self.clojureResourceMoved(origin, path)) or
             old_kt_scope != new_kt_scope;
         var upkeep = try Upkeep.begin(self, &.{unit});
         defer upkeep.deinit();
@@ -515,7 +645,7 @@ pub const Index = struct {
         if (relocated) {
             _ = try self.analyzer.indexUnit(&self.graph, unit);
             const old_slice: []const []const u8 = if (old_py_mod) |m| &.{m} else &.{};
-            try upkeep.recordRenames(&.{unit}, old_slice, kt_scopes_buf[0..kt_scopes_len]);
+            try upkeep.recordRenames(&.{unit}, old_slice, kt_scopes_buf[0..kt_scopes_len], old_hint_keys.items);
         }
         try upkeep.finish(null);
     }
@@ -552,6 +682,13 @@ fn directoryOf(path: []const u8) []const u8 {
 /// Whether moving `origin` to `destination` can change visibility or cross-unit
 /// provider eligibility (different directory, or a different file extension such
 /// as `.ex` vs `.exs`).
+/// Whether a Swift move in one directory still changes what a frontend reads:
+/// the unit becomes, or stops being, a manifest SwiftPM may read.
+fn swiftManifestMoved(origin: []const u8, destination: []const u8) bool {
+    if (std.mem.eql(u8, origin, destination)) return false;
+    return frontends.swift_modules.isManifestPath(origin) or frontends.swift_modules.isManifestPath(destination);
+}
+
 fn relocatedPath(origin: []const u8, destination: []const u8) bool {
     return !std.mem.eql(u8, directoryOf(origin), directoryOf(destination)) or
         !std.mem.eql(u8, std.fs.path.extension(origin), std.fs.path.extension(destination));
@@ -642,6 +779,12 @@ const Upkeep = struct {
     changed_kotlin_scopes: std.AutoHashMapUnmanaged(frontends.kotlin_scope.ScopeId, u64),
     changed_kotlin_names: std.StringHashMapUnmanaged(u64),
     changed_kotlin_members: std.StringHashMapUnmanaged(u64),
+    /// The Swift target-scope aspects the same unit exposed, before and after
+    /// (ADR 022 section 5), and the reader hint keys whose answer may have
+    /// changed, with when. Keys are owned.
+    hint_shape_before: std.ArrayList(frontends.reader_hints.Aspect),
+    hint_shape_after: std.ArrayList(frontends.reader_hints.Aspect),
+    changed_hint_keys: std.StringHashMapUnmanaged(u64),
     /// Units owed reanalysis because a unit they read is changing.
     dependents: []const model.SourceUnitId,
     exhausted: bool,
@@ -678,6 +821,9 @@ const Upkeep = struct {
             .changed_kotlin_scopes = .empty,
             .changed_kotlin_names = .empty,
             .changed_kotlin_members = .empty,
+            .hint_shape_before = .empty,
+            .hint_shape_after = .empty,
+            .changed_hint_keys = .empty,
             .dependents = dependents,
             .exhausted = exhausted,
         };
@@ -712,6 +858,13 @@ const Upkeep = struct {
         var kt_mem_it = self.changed_kotlin_members.keyIterator();
         while (kt_mem_it.next()) |key| self.gpa.free(key.*);
         self.changed_kotlin_members.deinit(self.gpa);
+        frontends.reader_hints.freeAspects(self.gpa, &self.hint_shape_before);
+        self.hint_shape_before.deinit(self.gpa);
+        frontends.reader_hints.freeAspects(self.gpa, &self.hint_shape_after);
+        self.hint_shape_after.deinit(self.gpa);
+        var hint_key_it = self.changed_hint_keys.keyIterator();
+        while (hint_key_it.next()) |key| self.gpa.free(key.*);
+        self.changed_hint_keys.deinit(self.gpa);
         self.gpa.free(self.dependents);
         self.* = undefined;
     }
@@ -729,6 +882,9 @@ const Upkeep = struct {
         try frontends.python_modules.aspectsOf(&self.index.graph, &self.index.analyzer.python_modules, unit, self.gpa, &self.python_shape_before);
         frontends.kotlin_scope.freeAspects(self.gpa, &self.kotlin_shape_before);
         try frontends.kotlin_scope.aspectsOf(&self.index.graph, &self.index.analyzer.kotlin_scope, unit, self.gpa, &self.kotlin_shape_before);
+        frontends.reader_hints.freeAspects(self.gpa, &self.hint_shape_before);
+        try frontends.swift_modules.aspectsOf(&self.index.graph, unit, self.gpa, &self.hint_shape_before);
+        try self.index.analyzer.clojure_resources.aspectsOf(&self.index.graph, unit, self.gpa, &self.hint_shape_before);
     }
 
     /// The captured unit left the index and exports nothing now.
@@ -739,6 +895,7 @@ const Upkeep = struct {
         self.elixir_shape_after.clearRetainingCapacity();
         frontends.python_modules.freeAspects(self.gpa, &self.python_shape_after);
         frontends.kotlin_scope.freeAspects(self.gpa, &self.kotlin_shape_after);
+        frontends.reader_hints.freeAspects(self.gpa, &self.hint_shape_after);
         try self.markChanges();
     }
 
@@ -757,6 +914,9 @@ const Upkeep = struct {
         try frontends.python_modules.aspectsOf(&self.index.graph, &self.index.analyzer.python_modules, unit, self.gpa, &self.python_shape_after);
         frontends.kotlin_scope.freeAspects(self.gpa, &self.kotlin_shape_after);
         try frontends.kotlin_scope.aspectsOf(&self.index.graph, &self.index.analyzer.kotlin_scope, unit, self.gpa, &self.kotlin_shape_after);
+        frontends.reader_hints.freeAspects(self.gpa, &self.hint_shape_after);
+        try frontends.swift_modules.aspectsOf(&self.index.graph, unit, self.gpa, &self.hint_shape_after);
+        try self.index.analyzer.clojure_resources.aspectsOf(&self.index.graph, unit, self.gpa, &self.hint_shape_after);
         try self.markChanges();
     }
 
@@ -781,8 +941,10 @@ const Upkeep = struct {
         units: []const model.SourceUnitId,
         old_py_mods: []const []const u8,
         moved_kt_scopes: []const frontends.kotlin_scope.ScopeId,
+        old_hint_keys: []const []const u8,
     ) !void {
         self.step += 1;
+        for (old_hint_keys) |key| try self.noteChangedHintKey(key);
         for (old_py_mods) |old_mod| {
             try self.noteMovedPythonModule(old_mod);
         }
@@ -821,6 +983,15 @@ const Upkeep = struct {
             if (self.index.analyzer.kotlin_scope.scopeOfUnit(unit)) |sid| {
                 try self.noteChangedKotlinScope(sid);
             }
+
+            var swift_keys: std.ArrayList([]u8) = .empty;
+            defer {
+                for (swift_keys.items) |key| self.gpa.free(key);
+                swift_keys.deinit(self.gpa);
+            }
+            try frontends.swift_modules.keysOf(&self.index.graph, unit, self.gpa, &swift_keys);
+            try self.index.analyzer.clojure_resources.keysOf(&self.index.graph, unit, self.gpa, &swift_keys);
+            for (swift_keys.items) |key| try self.noteChangedHintKey(key);
         }
     }
 
@@ -931,6 +1102,8 @@ const Upkeep = struct {
         try self.markPythonShapeMissing(self.python_shape_after.items, self.python_shape_before.items);
         try self.markKotlinShapeMissing(self.kotlin_shape_before.items, self.kotlin_shape_after.items);
         try self.markKotlinShapeMissing(self.kotlin_shape_after.items, self.kotlin_shape_before.items);
+        try self.markHintShapeMissing(self.hint_shape_before.items, self.hint_shape_after.items);
+        try self.markHintShapeMissing(self.hint_shape_after.items, self.hint_shape_before.items);
     }
 
     /// Every aspect present on one side and not answered identically on the
@@ -988,6 +1161,50 @@ const Upkeep = struct {
             .callable = callable_name,
             .step = self.step,
         });
+    }
+
+    fn markHintShapeMissing(
+        self: *Upkeep,
+        from: []const frontends.reader_hints.Aspect,
+        against: []const frontends.reader_hints.Aspect,
+    ) !void {
+        outer: for (from) |candidate| {
+            for (against) |other| {
+                if (candidate.eql(other)) continue :outer;
+            }
+            try self.noteChangedHintKey(candidate.key);
+        }
+    }
+
+    fn noteChangedHintKey(self: *Upkeep, key: []const u8) !void {
+        const gop = try self.changed_hint_keys.getOrPut(self.gpa, key);
+        if (!gop.found_existing) {
+            errdefer _ = self.changed_hint_keys.remove(key);
+            gop.key_ptr.* = try self.gpa.dupe(u8, key);
+        }
+        gop.value_ptr.* = self.step;
+    }
+
+    /// Readers of a Swift hint key that changed after `round_start` and after
+    /// they were last analyzed.
+    fn collectHintOwed(
+        self: *Upkeep,
+        round_start: u64,
+        owed: *std.ArrayList(model.SourceUnitId),
+        graph: *Graph,
+    ) !void {
+        var it = self.changed_hint_keys.iterator();
+        while (it.next()) |entry| {
+            if (entry.value_ptr.* <= round_start) continue;
+            for (self.index.analyzer.swift_modules.readersOf(entry.key_ptr.*)) |unit| {
+                if ((self.analyzed_at.get(unit) orelse 0) >= entry.value_ptr.*) continue;
+                try appendOwed(self.gpa, owed, graph, unit);
+            }
+            for (self.index.analyzer.clojure_resources.readersOf(entry.key_ptr.*)) |unit| {
+                if ((self.analyzed_at.get(unit) orelse 0) >= entry.value_ptr.*) continue;
+                try appendOwed(self.gpa, owed, graph, unit);
+            }
+        }
     }
 
     fn markMissing(
@@ -1094,6 +1311,7 @@ const Upkeep = struct {
             }
         }
         try self.collectKotlinOwed(0, &owed, graph);
+        try self.collectHintOwed(0, &owed, graph);
 
         // Reanalysis used to settle a batch in one round, because the only
         // thing it could change was a claim, and a claim reaches its readers
@@ -1167,6 +1385,7 @@ const Upkeep = struct {
                 }
             }
             try self.collectKotlinOwed(round_start, &owed, graph);
+            try self.collectHintOwed(round_start, &owed, graph);
         }
 
         if (self.exhausted) {

@@ -41,9 +41,12 @@ The status column repeats each record's frontmatter `status`;
 | [019](019_elixir_cross_unit_calls_and_module_narrowings.md) | accepted | Allow Elixir Cross-Unit Calls, `defdelegate`, OTP/ExUnit `use`, And Module Narrowings |
 | [020](020_elixir_exunit_open_imports_captures_and_protocols.md) | accepted | Allow Elixir ExUnit Test Entities, Closed Open-Imports, Captures, Structs, Guards, And Protocols |
 | [021](021_elixir_behaviours_kernel_except_and_multi_target_defimpl.md) | accepted | Allow Elixir `@behaviour` References, `import Kernel, except:`, And Multi-Target `defimpl` |
-| [022](022_swift_member_calls_within_swiftpm_targets.md) | proposed | Resolve Swift Member Calls Within One SwiftPM Target |
+| [022](022_swift_member_calls_within_swiftpm_targets.md) | accepted | Resolve Swift Member Calls Within One SwiftPM Target |
 | [023](023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md) | accepted | Resolve Kotlin Cross-File Symbols Within Explicit JVM Roots |
 | [024](024_python_cross_unit_imports_closed_classes_and_module_calls.md) | accepted | Python Cross-Unit Imports, Closed-Class Calls, and Module-Level Calls |
 | [025](025_python_mro_super_typed_receivers_and_reexports.md) | accepted | Python C3 MRO, `super()`, Typed Receivers, Re-exports, and Stdlib Decorators |
 | [026](026_python_type_checking_generics_stubs_and_coverage.md) | accepted | Python Level 4 Type Checking, Generics, Stubs, and Coverage |
 | [027](027_explain_impact_with_bounded_call_paths.md) | accepted | Explain Impact With Bounded Call Paths |
+| [028](028_clojure_aliased_calls_within_a_closed_source_root.md) | accepted | Resolve Clojure Calls Through Explicit Aliases Within A Closed Source Root |
+| [029](029_clojure_tools_with_optional_local_packages.md) | proposed | Expose Local Clojure Tools Through MCP With Optional Packages |
+| [030](030_on_demand_language_packages.md) | proposed | Discover And Activate Language Analyzer Packages On Demand |

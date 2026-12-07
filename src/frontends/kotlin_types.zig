@@ -100,6 +100,18 @@ pub const Resolver = struct {
         };
     }
 
+    /// Why the root's closure leaves every lookup of the reader unresolved.
+    fn closureUnresolved(self: *Resolver) Allocator.Error![]const u8 {
+        if (self.closure == .omitted_directory) {
+            return std.fmt.allocPrint(
+                self.allocator,
+                "the scan did not ingest `{s}` inside the explicit Kotlin closed root, and the compilation may include what it holds",
+                .{self.scope.omittedGap(self.scope_id).?},
+            );
+        }
+        return closureReason(self.closure);
+    }
+
     fn depend(self: *Resolver, provider: model.SourceUnitId, reason: []const u8) !void {
         if (provider == self.reader) return;
         for (self.dependencies.items) |existing| {
@@ -132,7 +144,7 @@ pub const Resolver = struct {
     };
 
     fn select(self: *Resolver, owner: []const u8, name: []const u8) !Selected {
-        if (self.closure != .closed) return .{ .unresolved = closureReason(self.closure) };
+        if (self.closure != .closed) return .{ .unresolved = try self.closureUnresolved() };
 
         if (owner.len > 0) {
             if (try self.inheritedShadow(owner, name)) |reason| return .{ .unresolved = reason };
@@ -200,7 +212,7 @@ pub const Resolver = struct {
     /// the package's declaration of the name. Lower levels (wildcard imports,
     /// the Kotlin/JVM library and the JDK) are never selected.
     pub fn resolveCall(self: *Resolver, name: []const u8) !kotlin.CallAnswer {
-        if (self.closure != .closed) return .{ .unresolved = closureReason(self.closure) };
+        if (self.closure != .closed) return .{ .unresolved = try self.closureUnresolved() };
 
         const bound = self.imports.binding(name) catch
             return .{ .unresolved = "more than one explicit Kotlin import introduces this name" };
@@ -409,6 +421,7 @@ fn closureReason(blocker: kotlin_scope.ClosureBlocker) []const u8 {
         .unconfigured => "the Kotlin unit is outside an explicit closed JVM root",
         .root_unavailable => "the explicit Kotlin closed root is unavailable, so a declaration may be concealed",
         .scan_incomplete => "the scan of the explicit Kotlin closed root is incomplete, so a declaration may be concealed",
+        .omitted_directory => unreachable, // `Resolver.closureUnresolved` names the directory.
         .java_input => "Java source inside the explicit Kotlin closed root may declare this name",
         .pending_or_stale_unit => "a unit of the explicit Kotlin closed root is pending or stale and may conceal a declaration",
         .unclosed_unit => "a unit of the explicit Kotlin closed root has an incomplete declaration inventory",

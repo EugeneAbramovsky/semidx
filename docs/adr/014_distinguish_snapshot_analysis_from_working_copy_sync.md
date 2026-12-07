@@ -4,7 +4,7 @@ doc_type: "adr"
 lifecycle: "accepted"
 status: "accepted"
 agent_action: "reference_for_context"
-updated: "2026-09-27"
+updated: "2026-12-06"
 ---
 
 # 014: Distinguish Snapshot Analysis From Working-Copy Synchronization
@@ -59,6 +59,8 @@ Each successful `SourceScan` receives a deterministic SHA-256 identity over the
 semidx-visible source state. The encoding is versioned and includes:
 
 - the discovery budgets and excluded-directory policy that bound the scan;
+- since `semidx-source-state-v2`, every directory that policy kept the walk out
+  of, in byte order, as a length-prefixed root-relative path;
 - every scanned unit, in normalized path order, as a length-prefixed path,
   language tag, and existing 32-byte content digest; and
 - every scan diagnostic, in deterministic order, as kind plus length-prefixed
@@ -72,8 +74,22 @@ order.
 The absolute root path, allocation ids, graph ids, graph revision, timestamps,
 frontend results, and host directory iteration order are excluded. Two processes
 using the same scan policy over the same visible source state therefore produce
-the same identity. A path, language, byte, diagnostic, or scan-policy change
-changes it.
+the same identity. A path, language, byte, diagnostic, skipped-directory, or
+scan-policy change changes it.
+
+**Amendment, 2026-12-06 (Plan 034 closure review).** The `semidx-source-state-v1`
+encoding left out the directories the exclusion policy skipped, since skipping
+one is policy, not degradation, and reports no diagnostic. Two frontend rules
+need to know them: a SwiftPM target scope is closed only over every file the
+build compiles, and SwiftPM compiles a `build` or `node_modules` directory in
+a target like any other
+([ADR 022](022_swift_member_calls_within_swiftpm_targets.md) section 1); and a
+Clojure closed root must establish which resources it holds
+([ADR 028](028_clojure_aliased_calls_within_a_closed_source_root.md)). Under v1,
+creating such a directory left the identity, and so the published snapshot,
+unchanged. `semidx-source-state-v2` adds the skipped paths. It is still an
+identity of discovery input, not of graph semantics; every v1 identity differs
+from its v2 counterpart, so a retained v1 identity resynchronizes once.
 
 The identity is rendered as 64 lowercase hexadecimal characters. It identifies
 source discovery input, not graph semantics: the same identity under another

@@ -140,6 +140,8 @@ publishes a contract, and none admits a shared-core `module` or `IMPORTS`.
 | Minimal Kotlin frontend | [017](docs/adr/017_add_minimal_kotlin_frontend.md) | [020](docs/plans/020_minimal_kotlin_frontend.md) | [020](docs/reports/020_minimal_kotlin_frontend_progress.md) |
 | Kotlin cross-file symbols within explicit closed JVM roots (opt-in) | [023](docs/adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md) | [026](docs/plans/026_kotlin_cross_file_symbols_within_explicit_jvm_roots.md) | [026](docs/reports/026_kotlin_cross_file_symbols_within_explicit_jvm_roots_progress.md) |
 | Minimal Swift frontend | [018](docs/adr/018_add_minimal_swift_frontend.md) | [021](docs/plans/021_minimal_swift_frontend.md) | [021](docs/reports/021_minimal_swift_frontend_progress.md) |
+| Swift member calls within SwiftPM targets | [022](docs/adr/022_swift_member_calls_within_swiftpm_targets.md) | [025](docs/plans/025_swift_member_calls_within_swiftpm_targets.md) | [025](docs/reports/025_swift_member_calls_within_swiftpm_targets_progress.md) |
+| Clojure alias calls within a closed source root (opt-in) | [028](docs/adr/028_clojure_aliased_calls_within_a_closed_source_root.md) | [034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md) | [034](docs/reports/034_cross_file_call_paths_for_all_preview_languages_progress.md) |
 
 A new slice adds one row here and states its coverage in the capability matrix.
 
@@ -147,6 +149,32 @@ A new slice adds one row here and states its coverage in the capability matrix.
 ([reference](docs/mcp/local_preview.md)). Its tool schemas are not a public
 contract, its results report `semantic_contract_version: null`, and source text
 is excluded unless the server is started with an explicit evidence-text opt-in.
+
+## MCP Capability Discovery
+
+Every user-facing MCP capability, setting, and analysis rule must be
+discoverable by a person or an agent using the interface. Describe what each
+does, where it applies, and its prerequisites and limits. For a setting,
+also state its default and how to change it. For an analysis rule, state the
+constructs it covers and what the result or refusal means.
+
+- For people, list supported launch options in `--help` and explain their use
+  in the [MCP reference](docs/mcp/local_preview.md). Document analysis rules and
+  coverage boundaries in the [capability matrix](docs/spec/capability_matrix.md).
+- For agents, publish callable tools and argument schemas through `tools/list`.
+  Expose the effective state and applicable scope of features and settings
+  that change availability, results, or limits in structured MCP discovery or
+  status results. Expose applicable analysis rules, supported constructs, and
+  known coverage boundaries there so a client can inspect them through MCP
+  before querying any source symbol. When a capability is unavailable, state
+  the reason and how to enable it when a remedy is known. When a result
+  depends on a resolution rule, identify that rule in its evidence.
+- Preserve explicit opt-in and consent. Expose safe configuration values and
+  redact credentials and other sensitive values.
+
+When adding or changing a capability, verify the documented discovery path
+in the default configuration and in the relevant enabled or unavailable
+configurations. The discovery response and actual availability must agree.
 
 ## Requirements Still To Specify
 

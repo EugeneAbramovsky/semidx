@@ -9,7 +9,7 @@ updated: "2026-12-06"
 
 # Preview Capability Matrix
 
-What the `0.1.0-preview.4` implementation records, per producer, and what it
+What the `0.1.0-preview.5` implementation records, per producer, and what it
 does not. Owned by [SPEC.md](../../SPEC.md#coverage-and-conformance).
 
 This is an **unversioned preview matrix**. It describes current implementation
@@ -36,6 +36,56 @@ distinct on every surface:
 
 "Not recorded" in the tables below means no claim and no diagnostic is
 produced for that construct: absence of a claim there says nothing.
+
+## Cross-File Call Paths
+
+Each preview language has one replayed `semidx_call_path` with an exact
+`CALLS` step across two source files, under the scope its row states:
+[Plan 034 Stage 3](../reports/034_cross_file_call_paths_for_all_preview_languages_progress.md#stage-3-qualify-all-seven-2026-12-06).
+It demonstrates one call family per language, not breadth; the sections below
+state each language's coverage.
+
+## Call Coverage Scores
+
+The score adds five criteria worth up to two points each. Score the current
+preview in the stated configuration. **0** means the criterion has no
+demonstrated coverage, **1** means a narrow scenario is established, and **2**
+means the cases described in the last column are established. The score is an
+ordinal summary of capabilities. The replay above and the evidence links below
+give the tested inputs and outcomes.
+
+| Criterion | 1 point | 2 points |
+| --- | --- | --- |
+| Definitions | Find a supported callable declaration | Find a callable and its language-specific owner or namespace |
+| Same-file calls | Resolve one narrow call family | Resolve two lookup families or kinds of callable target within a file |
+| Cross-file calls | Resolve a call with a known boundary between files | Resolve two cross-file lookup families, including one that handles ordinary calls with value arguments |
+| Target selection | Use a limited arity, typed-receiver, or member-context check | Use call applicability to select among same-name declarations, such as by arity and default parameters or by argument types |
+| Project context | Apply a source-root, package, application, or target visibility model | Apply declared build and dependency information to resolve calls across module boundaries |
+
+| Language and mode | Definitions | Same-file | Cross-file | Target selection | Project context | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Java](#java) | 2 | 2 | 2 | 1 | 1 | **8/10** |
+| [Kotlin](#kotlin), default | 2 | 1 | 0 | 1 | 0 | **4/10** |
+| Kotlin, `--kotlin-closed-root` | 2 | 2 | 1 | 1 | 1 | **7/10** |
+| [Swift](#swift) | 2 | 1 | 1 | 1 | 1 | **6/10** |
+| [Python](#python) | 2 | 2 | 2 | 0 | 1 | **7/10** |
+| [Zig](#zig) | 2 | 1 | 1 | 0 | 0 | **4/10** |
+| [Clojure](#clojure), default | 2 | 1 | 0 | 0 | 0 | **3/10** |
+| Clojure, `--clojure-closed-root` | 2 | 1 | 1 | 1 | 1 | **6/10** |
+| [Elixir](#elixir) | 2 | 2 | 2 | 2 | 1 | **9/10** |
+
+The second cross-file point comes from Java class-qualified and typed-receiver
+calls, Python directly imported and module-qualified calls, and Elixir
+closed imports and qualified remote calls. Kotlin's cross-file rules cover
+zero-argument calls. Swift's cross-file rule covers members of the enclosing
+type. Zig and Clojure each have one cross-file alias rule. Elixir earns the
+second target-selection point by matching a call's arity against declarations
+and their default-argument ranges. Python's type analysis contributes to
+`REFERENCES`, while its calls still leave method targets unresolved.
+
+Use the language sections and linked reports for compiler or runtime
+oracles, negative cases, and comparisons after edits. Update the score after
+the corresponding capability and its evidence are recorded.
 
 ## Source Ingestion
 
@@ -70,17 +120,18 @@ Producer `frontend.java`. Fixture-scoped coverage, not a Java support claim.
 
 ## Clojure
 
-Producer `frontend.clojure`. Fixture-scoped coverage, not a Clojure support claim.
+Producer `frontend.clojure`. Fixture-scoped coverage, not a Clojure support claim. The closed-root alias rule is [ADR 028](../adr/028_clojure_aliased_calls_within_a_closed_source_root.md)'s, verified in the [Plan 034 progress log](../reports/034_cross_file_call_paths_for_all_preview_languages_progress.md).
 
 | Aspect | Current behavior |
 | --- | --- |
-| Definitions (facts) | The unit's first `ns` form (role `namespace`), and top-level `def`, `defn`, and `defn-` forms (roles `def`, `defn`). Vocabulary in labels `clojure.form`, `clojure.namespace`, `clojure.var`. |
-| Relationships (facts) | `file DEFINES namespace`, `namespace DEFINES def` (or `file DEFINES def` without `ns`). A symbol in a definition body is a `REFERENCES` fact, or a `CALLS` fact in head position, only when it names the unit's one top-level `def`-like declaration of that name, is not a parameter of the enclosing definition, sits in a definition with a single parameter vector, and every enclosing form is known to bind nothing: the body itself, `do`, `if`, collection literals, calls of the unit's own definitions, and applications whose head is not a symbol. |
-| Unresolved | Every symbol under any other form — `let`, `fn`, `loop`, `for`, threading macros, `clojure.core` functions such as `str`, and macros from other namespaces — because such a form may bind the name locally. Parameters, names declared more than once (including by `defmacro`), symbols in multi-arity definitions, namespaced symbols, and names nothing in the unit defines. **Clojure calls are narrow: most real references are unresolved** ([follow-up 008](../followups/008_clojure_lexical_scope_coverage.md)). |
-| Unsupported | Top-level forms other than `ns`, `def`, `defn`, `defn-` (for example `defmacro`, `defonce`, `require`); top-level forms that are not lists or whose head is not a symbol; unnamed definitions; top-level forms with 4,096 or more values; forms nested deeper than 64 levels. |
+| Definitions (facts) | The unit's first `ns` form (role `namespace`), and top-level `def`, `defn`, and `defn-` forms (roles `def`, `defn`). Vocabulary in labels `clojure.form`, `clojure.namespace`, `clojure.var`; the `ns` entity also carries `clojure.surface` (`admitted` or `unsupported`), and a `defn` with a single vector of plain-symbol parameters carries `clojure.arity`. |
+| Relationships (facts) | `file DEFINES namespace`, `namespace DEFINES def` (or `file DEFINES def` without `ns`). A symbol in a definition body is a `REFERENCES` fact, or a `CALLS` fact in head position, only when it names the unit's one top-level `def`-like declaration of that name, is not a parameter of the enclosing definition, sits in a definition with a single parameter vector, and every enclosing form is known to bind nothing: the body itself, `do`, `if`, collection literals, calls of the unit's own definitions, and applications whose head is not a symbol. With `--clojure-closed-root`, a call `(alias/name ...)` in an ordinary single-arity `defn` with plain-symbol parameters of a unit inside the root is a `CALLS` fact to another unit when the unit's surface is admitted (one plain `ns` whose clauses are `(:require [namespace :as alias] ...)`, then ordinary `defn` and `defn-` forms, no metadata, no definition named `ns`, `defn`, or `defn-`), the alias is bound once, the call sits where the lexical rule above knows nothing binds, and the namespace's canonical `.clj` resource in the root (`.` to `/`, `-` to `_`) is current, declares that namespace with an admitted surface, and holds exactly one public `defn` of the name whose fixed arity equals the call's argument count. The target is an external target with a provider dependency. Full `semidx_health` reports whether the root is closed, or open with the reason and path. |
+| Unresolved | Every symbol under any other form — `let`, `fn`, `loop`, `for`, threading macros, `clojure.core` functions such as `str`, and macros from other namespaces — because such a form may bind the name locally. Parameters, names declared more than once (including by `defmacro`), symbols in multi-arity definitions, namespaced symbols, and names nothing in the unit defines. Namespaced symbols keep their qualifier; with the closed root, an alias call names its own reason: an incomplete scan of the root (a spent unit budget, or a diagnostic or skipped directory where a `require` can reach), an unadmitted surface, an unbound or doubly bound alias, an unqualified caller, a missing, `.cljc`-twinned, not-current, other-namespace, or unadmitted resource, a namespace another unit of the root also declares, and a missing, duplicate, private, variadic, or wrong-arity target. **Clojure calls are narrow: most real references are unresolved** ([follow-up 008](../followups/008_clojure_lexical_scope_coverage.md)). |
+| Unsupported | Top-level forms other than `ns`, `def`, `defn`, `defn-` (for example `defmacro`, `defonce`, `require`); top-level forms that are not lists or whose head is not a symbol; unnamed definitions; top-level forms with 4,096 or more values; forms nested deeper than 64 levels (with the closed root, such a form also withholds the unit's surface). |
 | Confirmed absence | A unit with no `ns` form, or with no `def`/`defn`. |
-| Not recorded | Namespace aliases and `require`, cross-unit resolution, anonymous functions (`#(...)`), quoted and syntax-quoted forms, reader conditionals. A second `ns` form in a unit is ignored without a diagnostic. |
+| Not recorded | `require` and aliases outside the closed-root rule, cross-unit resolution beyond it, anonymous functions (`#(...)`), quoted and syntax-quoted forms, reader conditionals. A second `ns` form in a unit is ignored without a diagnostic. |
 | Identity | A `defn` signature includes its arity: changing the arity or renaming is identity loss. |
+| Invalidation | A unit inside the closed root hints the resource path of every namespace its `ns` form requires before reading it. `Upkeep` compares what each unit inside the root exposes under the resource path it occupies (a `.cljc` under its `.clj` twin) before and after every change and move, and reanalyzes the hinted readers; a provider a fact names is a dependency. A change in whether the scan of the root was complete reaches every reader. |
 
 ## Zig
 
@@ -158,7 +209,7 @@ progress logs.
 | --- | --- |
 | Definitions (facts) | Top-level classes, interfaces, objects and non-extension functions, plus direct non-extension methods of covered types. The `kotlin` extension carries `construct`, `package`, `visibility`, `supertypes`, and `suspend` labels where applicable. |
 | Relationships (facts) | The `DEFINES` edges connect the file to covered top-level declarations and covered types to their direct methods. A bare or unlabelled `this.m()` call in a covered method body can resolve to an applicable zero-parameter method of that same type and source unit only when the receiver `this` stays proven unrefined along every execution path from the start of the method body to the call site. [ADR 017](../adr/017_add_minimal_kotlin_frontend.md#calls) specifies the full applicability, receiver-refinement, and shadowing rule. |
-| Closed JVM roots (opt-in facts) | Each `--kotlin-closed-root <dir>` of `semidx-mcp` declares one independent source-only Kotlin/JVM compilation; the caller asserts that it has no other inputs than the Kotlin stdlib and the JDK. Inside a root whose units are all current, [ADR 023](../adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md#fact-admission) adds three fact families, each selected by an explicit import (an alias included) or the caller's package: (1) `REFERENCES` from a covered callable to the top-level class, interface or object a simple written parameter or return type `T` or `T?` names; (2) `CALLS` for a bare zero-argument `f()` in a covered top-level function to the one eligible top-level function `f`; (3) `CALLS` for `r.m()` in such a function, when `r` is a parameter with a non-null simple written type and no read of a parameter and no other call precedes the call on any path, to the one eligible zero-parameter member `m` of the ordinary final class the type names. A target in another file records a dependency on its unit. Facts never cross from one root to another. Files outside every root, and every unit without the option, keep ADR 017 behavior. |
+| Closed JVM roots (opt-in facts) | Each `--kotlin-closed-root <dir>` of `semidx-mcp` declares one independent source-only Kotlin/JVM compilation; the caller asserts that it has no other inputs than the Kotlin stdlib and the JDK. Inside a root whose units are all current, [ADR 023](../adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md#fact-admission) adds three fact families, each selected by an explicit import (an alias included) or the caller's package: (1) `REFERENCES` from a covered callable to the top-level class, interface or object a simple written parameter or return type `T` or `T?` names; (2) `CALLS` for a bare zero-argument `f()` in a covered top-level function to the one eligible top-level function `f`; (3) `CALLS` for `r.m()` in such a function, when `r` is a parameter with a non-null simple written type and no read of a parameter and no other call precedes the call on any path, to the one eligible zero-parameter member `m` of the ordinary final class the type names. A target in another file records a dependency on its unit. A scan diagnostic, a spent unit budget, or a directory the scan's exclusion policy skipped inside a root (`build`, `.git` and the like, which the compiler still reads) keeps that root open, and the unresolved explanation names a skipped directory ([ADR 023 amendment](../adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md#skipped-directories-amendment-2026-12-06)). Full `semidx_health` reports each root as closed or open, with the reason and path. Facts never cross from one root to another. Files outside every root, and every unit without the option, keep ADR 017 behavior. |
 | Unresolved | Every other parsed call in covered bodies, including calls with arguments, calls where receiver `this` may have been refined beforehand (casts, `is`/`==` checks, external/property/operator contracts, `object_literal` initialization, preceding unresolved calls, non-local property reads, or loops), top-level and cross-file calls outside a closed root, navigation and safe calls, and calls inside lambdas or local functions. A navigation or safe call carries its final name without a qualifier. A computed callee can carry an empty name. In a closed root, an eligible signature type or call that the rules above do not admit stays unresolved with its own reason: a name only a wildcard import could supply, a competing or hidden declaration, a type parameter or nested classifier of the name, a superclass outside the root, a pending or stale unit anywhere in the root, a receiver class that is open, has supertypes, a companion or a nested classifier, a member with parameters or a competing member, and a parameter that may be refined or read before the call. |
 | Unsupported | Enum and annotation classes, companion objects, nested types, extension declarations, properties, constructors, `init` blocks, type aliases, and other uncovered declarations. Object literals and local type bodies are skipped for calls. Duplicate normalized callable signatures in one scope and covered types with colliding names are withheld with a diagnostic. |
 | Analysis failed | Parser errors, including context clauses and valid one-line type bodies such as `class A { fun m() = 0 }` rejected by the pinned parser. A legacy file-scope `context(Receiver)` shape also fails analysis when parsed as a separate expression. See [Follow-up 024](../followups/024_kotlin_package_and_receiver_coverage.md) for grammar coverage. |
@@ -170,19 +221,23 @@ progress logs.
 ## Swift
 
 Producer `frontend.swift`. Coverage is scoped by
-[ADR 018](../adr/018_add_minimal_swift_frontend.md) and verified in the
-[Plan 021 progress log](../reports/021_minimal_swift_frontend_progress.md).
+[ADR 018](../adr/018_add_minimal_swift_frontend.md) and
+[ADR 022](../adr/022_swift_member_calls_within_swiftpm_targets.md), and
+verified in the [Plan 021](../reports/021_minimal_swift_frontend_progress.md)
+and [Plan 025](../reports/025_swift_member_calls_within_swiftpm_targets_progress.md)
+progress logs.
 
 | Aspect | Current behavior |
 | --- | --- |
-| Definitions (facts) | Top-level `class`, `struct`, `enum`, `actor`, `protocol`, and `func` declarations, plus direct methods of covered types and protocol requirements. The `swift` extension carries `construct`, `access`, `supertypes`, `static`, `async`, and `throws` labels where applicable. |
-| Relationships (facts) | The `DEFINES` edges connect the file to covered top-level declarations and covered types to their direct methods. A bare, `self.`, or `Self.` call in a covered method of a `private` or `fileprivate` `class` or `struct` resolves to that type's one covered method of that name only under [ADR 018](../adr/018_add_minimal_swift_frontend.md#calls)'s six conditions. The type must be closed: no inheritance, attributes, or body macro, and no member carrying an attribute other than `@available`, `@discardableResult`, `@inlinable`, or `@usableFromInline`, since any other may be an attached macro that adds members. The unit must have no `#if`, no `extension` naming it, no `typealias` with an `extension`, and no top-level macro. Neither method may carry an attribute, and the static and instance context must match. The call must not be shadowed by a local binding and must not sit inside a closure or macro argument. |
-| Unresolved | Every other call in covered bodies, each with its own reason: calls in `enum`, `actor`, and non-private types, in top-level functions, in closures, and in macro arguments, plus overloaded or shadowed names and attribute or context mismatches. Receiver calls (`obj.m()`) and implicit members (`.m()`) carry their final name without a qualifier. Computed callees and freestanding macro expansions carry an empty name. The pinned grammar parses `a + m()` as a call of `a + m`, so such a call has an empty name. |
-| Unsupported | `extension`, `import`, properties, `init`, `deinit`, `subscript`, `typealias`, `associatedtype`, operators and operator functions, enum cases, nested types (in a type body or a function body), freestanding macros at file scope, and `#if` conditional compilation. Declarations between `#if` and `#endif` are not recorded. Duplicate signatures in one type and covered types with colliding names are withheld with a diagnostic. |
-| Analysis failed | Parser errors, including a freestanding macro expansion in a type body, which the pinned grammar does not parse. |
-| Confirmed absence | A parsed unit with no covered definition, such as a `Package.swift` manifest. |
-| Identity | A callable key is `[static ]name(label:Type,...)[ async][->Return]`. Body and internal parameter-name edits preserve identity. Label, parameter-type, return-type, `async`, `static`, and type-name changes break correspondence. |
-| Known false negatives | [Follow-up 026](../followups/026_swift_module_and_extension_resolution.md) covers module-scoped extensions, cross-file and `internal` calls, `enum` and `actor` member lookup, and macros. Static resolution names a declaration; subclass overriding and dynamic dispatch are not recorded. |
+| Definitions (facts) | Top-level `class`, `struct`, `enum`, `actor`, `protocol`, and `func` declarations, plus direct methods of covered types and protocol requirements. File-scope `extension` declarations are one entity per normalized header in a unit, signed by that header, and their direct `func` members are `method` definitions under the container `extension <header>`. File-scope and direct-member `typealias` declarations, and a `Package.swift` unit's `let package = Package(name: "<literal>")` as a `package` entity. The `swift` extension carries `construct`, `access` (effective for an extension member), `supertypes`, `static`, `attributed`, `async`, and `throws` labels where applicable, plus the module-surface labels `members`, `member_scope`, `file_scope`, `extended`, `aliased`, and `target_layout`. |
+| Relationships (facts) | The `DEFINES` edges connect the file to covered top-level declarations and covered types and extensions to their direct members. A bare, `self.`, or `Self.` call in a covered method is a fact under either of two rules, and the fact's method text names its rule. [ADR 018](../adr/018_add_minimal_swift_frontend.md#calls)'s single-unit rule covers a closed `private` or `fileprivate` `class` or `struct`. [ADR 022](../adr/022_swift_member_calls_within_swiftpm_targets.md)'s target-scope rule covers a method of a top-level `class` or `struct` `T`, or of an `extension T`. The unit must sit under `Sources/<X>/` or `Tests/<X>/` of its nearest `Package.swift`, whose layout reads `conventional`. Every unit of that target scope must be current with a closed file scope. `T` must be declared once, without conformances or member macros, and every extension that may extend it, through aliases too, must be closed. Exactly one member must carry the name, and it must be visible from the caller's file. The target may sit in another unit of the target, as an external target with a provider dependency. |
+| Unresolved | Every other call in covered bodies, each with its own reason: calls in `enum` and `actor` types, in top-level functions, in closures, in macro arguments, and between `#if` and `#endif`; calls without a target scope (hidden files and directories belong to none), with a custom manifest (`path:`, `sources:`, `exclude:`, `resources:`, `plugins:`, or `unsafeFlags` anywhere, a dependency's plain literal `path:` excepted) or a version-specific one, with a manifest nested in the target directory, with a directory the scan skipped or a scan diagnostic below the target directory (hidden paths aside) or a spent unit budget, or with an open or not-current unit in the scope; and duplicate types, open or conforming extensions, overloaded, conditional, private, constrained-extension, or shadowed names, and attribute or context mismatches. Receiver calls (`obj.m()`) and implicit members (`.m()`) carry their final name without a qualifier. Computed callees and freestanding macro expansions carry an empty name. The pinned grammar parses `a + m()` as a call of `a + m`, so such a call has an empty name. |
+| Unsupported | `import`, properties, `init`, `deinit`, `subscript`, `associatedtype`, operators and operator functions, enum cases, nested types (in a type body or a function body), and freestanding macros at file scope. Declarations between `#if` and `#endif` are not recorded. Duplicate signatures in one type or merged extension and covered types with colliding names are withheld with a diagnostic. A file scope with a declaration in `#if`, a freestanding macro, a declaration with an attribute outside the built-in allowlist (including `@testable import`), an unrecorded `typealias`, or a type-name collision reads `open` and closes no target scope. |
+| Analysis failed | Parser errors, including a freestanding macro expansion in a type body, which the pinned grammar does not parse, and `;` between members of a type body. |
+| Confirmed absence | A parsed unit with no covered definition and a closed file scope. A unit with no entity and an open file scope reports no confirmed absence and counts as unknown. |
+| Identity | A callable key is `[static ]name(label:Type,...)[ async][->Return]`. Body and internal parameter-name edits preserve identity. Label, parameter-type, return-type, `async`, `static`, and type-name changes break correspondence. An extension's identity is its unit and normalized header, so a body edit or a reordering of merged blocks preserves it and a header edit is identity loss for the extension and its members. |
+| Invalidation | A Swift unit hints the manifest directories above it, its target scope, and the type, extension, and alias names it reads. `Upkeep` compares what each unit exposes under those keys before and after every change and move, and reanalyzes the hinted readers; providers they read are dependencies. A skipped directory or scan diagnostic that comes or goes below or above a scope, or a change in the unit budget's state, reaches that scope's readers; skipped directories are part of the source-state identity, so creating one is a source change. |
+| Known false negatives | [Follow-up 026](../followups/026_swift_module_and_extension_resolution.md) covers `enum` and `actor` member lookup, top-level functions, receiver calls, `init` and properties, protocol members, extensions of imported types, cross-target calls, custom manifests and other source roots, and `#if` and macro evaluation. Static resolution names a declaration; subclass overriding and dynamic dispatch are not recorded. |
 
 ## MCP Output (`semidx-mcp`)
 
@@ -200,7 +255,7 @@ Producer `frontend.swift`. Coverage is scoped by
 | Unresolved mentions | `semidx_references` also returns `unresolved_mentions`: recorded claims whose producer could not resolve them and whose designator name equals the target definition's name byte for byte, in that definition's language. Each keeps its own resolution, reason, producer, freshness and evidence and names no target, so a mention is a name match over unresolved claims and never a relationship to the definition ([ADR 003](../adr/003_reject_name_match_assertions.md)). Bounded by its own `mention_limit` (50, max 500), never paged by cursor, never merged into `relationships`, and present and empty when nothing named the definition. |
 | Source text | Off by default for unit contents: no file is ever read back. `--allow-evidence-text` adds each claim's recorded evidence text, at most 400 bytes. A producer records there what the source wrote around the claim — the invocation for a Java call, the callee for a Zig call, the symbol for a Clojure one — which is where expression text lives and the only place it appears ([ADR 010](../adr/010_designator_is_a_structured_name.md)). |
 | Source-derived values | Always returned: root and unit paths, entity names, designators, ranges, ids, and diagnostic messages. They are derived from the indexed source and go to the client process that launched the server. A designator is a name and, where the producer knows the prefix names a scope, that scope — `print` qualified by `std.debug`, never `config.load(secret, 42)`. Text the source wrote around a name is evidence text and stays behind the opt-in ([ADR 010](../adr/010_designator_is_a_structured_name.md)). |
-| Versions | Product version `0.1.0-preview.4` in `--version`, `serverInfo.version`, and `semidx_health`; `semantic_contract_version` is always `null`. |
+| Versions | Product version `0.1.0-preview.5` in `--version`, `serverInfo.version`, and `semidx_health`; `semantic_contract_version` is always `null`. |
 | Refresh | Publishes a new snapshot only on success. A failure after reconciliation started never publishes a partly updated graph: the index is rebuilt from the same scan and published by the next refresh, which then reports `entity_ids_preserved: false`; ids from earlier snapshots name nothing in the rebuilt index. |
 
 The full tool and field reference is [docs/mcp/local_preview.md](../mcp/local_preview.md).

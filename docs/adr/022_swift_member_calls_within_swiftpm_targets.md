@@ -1,10 +1,10 @@
 ---
 title: "Resolve Swift member calls within one SwiftPM target"
 doc_type: "adr"
-lifecycle: "active"
-status: "proposed"
+lifecycle: "accepted"
+status: "accepted"
 agent_action: "reference_for_context"
-updated: "2026-12-02"
+updated: "2026-12-06"
 ---
 
 # 022: Resolve Swift Member Calls Within One SwiftPM Target
@@ -43,7 +43,32 @@ A Swift source unit `U` has a **target scope** only when all of these hold:
   (`P`, `Sources/<X>` or `Tests/<X>`), and every unit under it is in it,
   subdirectories included;
 - the manifest at `P` records a `package` entity whose `swift.target_layout`
-  is `conventional` (below).
+  is `conventional` (below);
+- no segment of `U`'s path from `<X>` on starts with `.`: SwiftPM compiles no
+  hidden file and nothing in a hidden directory (Probe H), so such a unit is
+  in no scope and is not a unit of one.
+
+A `Package.swift` or `Package@swift-*.swift` unit below `P/Sources/<X>` or
+`P/Tests/<X>` leaves that scope open: SwiftPM compiles it and the files of its
+directory as sources of target `<X>` (Probe P). The files below it still have
+that nested manifest as their nearest one.
+
+**Scan coverage.** A scope is closed only over every file SwiftPM may compile
+into it, and the scan can leave such a file out. The last complete scan leaves
+a scope open when:
+- it reached its unit budget;
+- below `P/Sources/<X>` or `P/Tests/<X>`, with no segment starting with `.`,
+  it skipped a directory by the exclusion policy (such as `build`, `target`,
+  or `node_modules`, which SwiftPM compiles like any other) or reported a
+  diagnostic (a file over the size budget, a symbolic link, an unreadable or
+  too-deep directory) (Probe E);
+- it reported a diagnostic on a manifest-named file in `P/Sources/<X>` or a
+  directory above it, which may be the nearest or a version-specific manifest.
+
+The skipped directories are part of the source-state identity
+([ADR 014](014_distinguish_snapshot_analysis_from_working_copy_sync.md) D2), so
+creating, renaming, or removing one is a source change, and the readers of the
+scopes it affects are reanalyzed.
 
 Any other unit has no target scope, and only ADR 018 applies to it. That
 covers:
@@ -60,13 +85,25 @@ covers:
   - parses;
   - has exactly one top-level `let package = Package(...)`;
   - contains no `#if`;
-  - outside `.package(...)` dependency calls, has no argument labelled `path`,
-    `sources`, or `exclude`;
+  - has no `path`, `sources`, `exclude`, `resources`, `plugins`, or
+    `unsafeFlags` name anywhere, except a `path:` argument of a
+    `.package(...)` dependency call whose value is a plain string literal;
 - `custom` otherwise.
 
 `path:` can point a target anywhere, `sources:` can split a directory, and
-`exclude:` can remove a file. Each one breaks "directory equals module", so
-any of them turns the whole package off. A manifest with no such `package`
+`exclude:` can remove a file. `resources:` with `.copy` or `.process` takes
+the Swift files of the named directory out of compilation (Probe S).
+`plugins:` attaches a build tool plugin, whose generated files SwiftPM compiles
+into the target (Probe B), and `unsafeFlags` can hand the compiler more source
+files (Probe U); semidx reads neither. Each one breaks "directory equals
+module", so any of them turns the whole package off. Declaring a plugin target
+without attaching it changes no target's sources.
+The frontend reads these names anywhere, so a
+later assignment such as `package.targets[0].path = ...` counts too. A
+dependency's literal `path:` names another package's directory and executes
+nothing. Every other argument of a `.package(...)` call is an expression that
+can run code. A closure there that assigns `core.exclude` removes a file from
+target `Core` (Probe D), so it is read like the rest of the manifest. A manifest with no such `package`
 binding records no entity, and its package has no target scope.
 
 The scope is read from paths and the manifest entity alone. Neither `swift
@@ -335,7 +372,10 @@ The cost is coverage, which follows Follow-up 026's acceptance direction:
 - Some ADR 018 facts become unresolved under amended condition 2.
 - Swift units read other units through the projection for the first time, so a
   Swift edit can reanalyze other Swift units of its target.
-- The scan policy and identity vectors do not change. There is no shared-core
+- The scan policy does not change. Since the Plan 034 closure review, the
+  scan records the directories that policy skips, and the source-state
+  identity hashes them (ADR 014 D2, `semidx-source-state-v2`), so a scope's
+  coverage is part of the observed source state. There is no shared-core
   kind, persistence, or semantic contract version.
 
 ## Verification Evidence And Planned Checks
@@ -385,6 +425,65 @@ SwiftPM, offline.
   arbitrary names at global scope`. On a struct member it raised only the
   missing-plugin error. So a member macro may add arbitrary member names.
 
+### Evidence from the Plan 025 review
+
+Amended on 2026-12-06 during the Plan 025 closure review, which found three
+ways a directory of a conventional package is not exactly one target's
+sources. Each amendment closes fewer scopes; none admits a new fact. All
+probes ran with the same `Apple Swift version 6.4.2` toolchain, offline, on a
+package with one executable target `Core` whose `main.swift` holds
+`struct Box { func run() -> Int { return pick() } }`; only another file
+declares `extension Box { func pick() -> Int { return 41 } }`.
+
+- **Probe H:** With the extension in `Sources/Core/.Hidden.swift`, and again in
+  `Sources/Core/.hid/Ext.swift`, the build failed with `cannot find 'pick' in
+  scope`. As `Sources/Core/Ext.swift` it built and printed `41`. SwiftPM
+  compiles no hidden file or directory.
+- **Probe S:** With the extension in `Sources/Core/Res/Ext.swift` and the
+  target declared with `resources: [.copy("Res")]`, and again with
+  `.process("Res")`, the build failed with `cannot find 'pick' in scope`.
+- **Probe P:** With the extension in `Sources/Core/Nested/Ext.swift` beside a
+  `Sources/Core/Nested/Package.swift`, the build compiled that manifest as a
+  source of `Core` and failed with `unable to resolve module dependency:
+  'PackageDescription'`. A nested manifest does not take its directory out of
+  the enclosing target.
+
+### Evidence from the Plan 034 closure review
+
+Amended on 2026-12-06 after the independent Plan 034 closure review found
+two false facts. As before, each amendment closes fewer scopes and admits no
+new fact. Same toolchain, offline, `swift run --disable-sandbox Core`.
+
+- **Probe E:** `Box.run()` calls `pick(7)`; `Sources/Core/More.swift` declares
+  `extension Box { func pick() -> Int { 41 } }` and
+  `Sources/Core/build/Overload.swift` declares
+  `extension Box { func pick(_ value: Int) -> Int { value + 100 } }`. The build
+  compiled the file under `build` and printed `107`. The scan skips `build` by
+  policy, so the graph had recorded a fact naming the zero-argument `pick`.
+- **Probe D:** The manifest binds `let core = Target.executableTarget(name:
+  "Core")`, lists `targets: [core]`, and declares the dependency
+  `.package(path: { core.exclude = ["More.swift"]; return "Dependency" }())`
+  on a local package. `Box.run()` calls `pick()`, `More.swift` declares
+  `Box.pick()` returning 41, and `Globals.swift` declares a global `pick()`
+  returning 99. The build excluded `More.swift` and printed `99`. With
+  `.package(path: "Dependency")` and no closure, the same sources printed `41`.
+
+The independent recheck of the first fix cycle found one more way, and the
+fix cycle found a neighbor (`swift-tools-version:6.0`):
+
+- **Probe B:** `.executableTarget(name: "Core", plugins: [.plugin(name:
+  "Generate")])` with a local `.plugin(name: "Generate", capability:
+  .buildTool())` whose build command writes `extension Box { func pick() ->
+  Int { 107 } }` to `Generated.swift` in its work directory and declares it as
+  an output. `More.swift` declares `extension Box { func pick(_ value: Int = 0)
+  -> Int { 41 } }`, and `Box.run()` calls `pick()`. `swift run` printed `107`;
+  with the plugin declared but not attached it printed `41`.
+- **Probe U:** With no plugin and `swiftSettings: [.unsafeFlags(["<abs>/Extra/Gen.swift"])]`,
+  where `Extra/Gen.swift` lies outside `Sources` and declares
+  `extension Box { func pick() -> Int { 107 } }`, the type checker selected
+  that declaration: the link failed on the undefined symbol
+  `Core.Box.pick() -> Swift.Int` referenced from `Core.Box.run()`.
+
 ### Not probed
 
 - Whether a file-scope freestanding or `peer` macro can expand to an
@@ -399,12 +498,16 @@ SwiftPM, offline.
 
 Plan 025 must add tests proving:
 - manifest reading:
-  - `conventional` and `custom` (`path:`, `sources:`, `exclude:`, `#if`, two
-    bindings, no literal name);
-  - `.package(path:)` stays conventional;
+  - `conventional` and `custom` (`path:`, `sources:`, `exclude:`,
+    `resources:`, `plugins:`, `unsafeFlags`, `#if`, two bindings, no literal
+    name), and `conventional` with an unattached plugin target;
+  - `.package(path: "<literal>")` stays conventional, and any other
+    `.package(...)` argument is read like the rest of the manifest;
   - the nearest manifest decides;
 - target scopes: `Sources/<X>` and `Tests/<X>` with subdirectories; no scope
-  for other roots, Xcode-shaped trees, and custom manifests;
+  for other roots, Xcode-shaped trees, custom manifests, and hidden files and
+  directories; an open scope for a manifest nested in the target directory,
+  and for a directory the scan skipped or a scan diagnostic below the scope;
 - `extension`, `typealias`, and `package` entities, labels, and identities:
   - merged same-header blocks;
   - a header edit as identity loss, and a body edit or block reorder as

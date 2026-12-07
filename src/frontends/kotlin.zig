@@ -1626,7 +1626,9 @@ fn recordSignatureTypes(
             .external => |target| relationship.target = .{ .external = target },
             .unresolved => |reason| {
                 relationship.target = .{ .designator = .{ .name = try builder.dupe(simple.name) } };
-                relationship.resolution = .{ .unresolved = .{ .missing = .target_entity, .explanation = reason } };
+                // A closure reason that names a skipped directory lives in
+                // the analysis context, which does not outlive the batch.
+                relationship.resolution = .{ .unresolved = .{ .missing = .target_entity, .explanation = try builder.dupe(reason) } };
             },
         }
         try builder.addRelationship(relationship);
@@ -2326,7 +2328,7 @@ fn emitCall(
         .receiver_query => unreachable,
         .unresolved => |reason| {
             relationship.target = .{ .designator = .{ .name = try builder.dupe(callee.name) } };
-            relationship.resolution = .{ .unresolved = .{ .missing = .target_entity, .explanation = reason } };
+            relationship.resolution = .{ .unresolved = .{ .missing = .target_entity, .explanation = try builder.dupe(reason) } };
         },
     }
     try builder.addRelationship(relationship);

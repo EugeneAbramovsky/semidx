@@ -76,6 +76,13 @@ separated from an earlier run are *split or conflicting*, and calls to them are
 not facts ([ADR 016](docs/adr/016_add_minimal_elixir_frontend.md),
 [ADR 020](docs/adr/020_elixir_exunit_open_imports_captures_and_protocols.md)).
 
+**closed source root** — For Clojure, the one directory below the scan root that
+the operator asserts, with `--clojure-closed-root`, is the only project source
+entry on the classpath. It is analysis context: inside it a namespace names
+its canonical `.clj` resource, and an alias call can resolve to that
+resource's declaration. It is not a node and does not change the source-state
+identity. [ADR 028](docs/adr/028_clojure_aliased_calls_within_a_closed_source_root.md)
+
 **code position** — A place in Elixir source whose meaning as evaluated code
 the frontend has established. A macro receives syntax and may return it as data,
 so calls are recorded only in code positions and nothing else is walked
@@ -360,9 +367,9 @@ source-organization facts such as repository/file entities and containment. It
 does not by itself establish program relationships.
 
 **source-state identity** — A deterministic value over one complete source
-discovery scan's visible input: its scan policy, every scanned unit's path,
-language, and content identity, and every scan diagnostic, in a fixed
-normalized order. It identifies what discovery observed, not graph semantics:
+discovery scan's visible input: its scan policy, every directory that policy
+kept the walk out of, every scanned unit's path, language, and content
+identity, and every scan diagnostic, in a fixed normalized order. It identifies what discovery observed, not graph semantics:
 two processes scanning the same visible source state under the same policy
 produce the same identity, and the same identity under another producer
 version may still yield different assertions. It is not a semantic identity
@@ -410,6 +417,14 @@ operation exposed by `semidx_sync` and its compatibility alias `semidx_refresh`.
 A matching scan with no pending recovery keeps the published snapshot. A failed
 sync leaves the previous snapshot and its source-state identity paired.
 [ADR 014](docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
+
+**target scope** — For a Swift unit, the pair of its nearest `Package.swift`
+directory and the `Sources/<X>` or `Tests/<X>` directory below it, when that
+manifest's layout reads `conventional`: the files one SwiftPM target compiles.
+It is analysis context read from paths and the manifest entity, not a node.
+It stays open while the last scan skipped a directory or reported a
+diagnostic below it, since SwiftPM may compile what the scan did not read.
+[ADR 022](docs/adr/022_swift_member_calls_within_swiftpm_targets.md)
 
 **tool schema** — A consumer-interface schema that advertises the accepted
 arguments for an experimental tool surface such as MCP. Tool schemas describe

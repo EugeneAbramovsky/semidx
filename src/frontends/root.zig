@@ -16,6 +16,9 @@ pub const java_packages = @import("java_packages.zig");
 pub const java_members = @import("java_members.zig");
 pub const java_hierarchy = @import("java_hierarchy.zig");
 pub const clojure = @import("clojure.zig");
+pub const clojure_resources = @import("clojure_resources.zig");
+pub const closed_roots = @import("closed_roots.zig");
+pub const reader_hints = @import("reader_hints.zig");
 pub const zig = @import("zig.zig");
 pub const python = @import("python.zig");
 pub const python_modules = @import("python_modules.zig");
@@ -27,6 +30,7 @@ pub const kotlin = @import("kotlin.zig");
 pub const kotlin_scope = @import("kotlin_scope.zig");
 pub const kotlin_types = @import("kotlin_types.zig");
 pub const swift = @import("swift.zig");
+pub const swift_modules = @import("swift_modules.zig");
 
 const model = core.model;
 const contract = core.contract;
@@ -85,6 +89,12 @@ pub const Analyzer = struct {
     /// Explicit Kotlin/JVM compilation roots, declaration & blocker
     /// inventories, closure state, and reader invalidation hints (ADR 023).
     kotlin_scope: kotlin_scope.Scope,
+    /// Superset hints of which units read which part of a Swift target
+    /// scope (ADR 022 section 5), re-read from the graph on every lookup.
+    swift_modules: swift_modules.Modules,
+    /// The optional Clojure closed source root, its scan completeness, and
+    /// reader hints by resource path (ADR 028).
+    clojure_resources: clojure_resources.Resources,
 
     pub const default_budget: ts.Budget = .{ .max_bytes = 8 << 20 };
 
@@ -99,6 +109,8 @@ pub const Analyzer = struct {
             .elixir_modules = elixir_modules.Modules.init(gpa),
             .python_modules = python_modules.Modules.init(gpa),
             .kotlin_scope = kotlin_scope.Scope.init(gpa),
+            .swift_modules = swift_modules.Modules.init(gpa),
+            .clojure_resources = clojure_resources.Resources.init(gpa),
         };
     }
 
@@ -108,8 +120,20 @@ pub const Analyzer = struct {
         kotlin_closed_roots: []const []const u8,
         excluded_directories: []const []const u8,
     ) kotlin_scope.ConfigError!Analyzer {
+        return initWithClosedRoots(gpa, budget, kotlin_closed_roots, null, excluded_directories);
+    }
+
+    pub fn initWithClosedRoots(
+        gpa: Allocator,
+        budget: ?ts.Budget,
+        kotlin_closed_roots: []const []const u8,
+        clojure_closed_root: ?[]const u8,
+        excluded_directories: []const []const u8,
+    ) kotlin_scope.ConfigError!Analyzer {
         var scope = try kotlin_scope.Scope.initWithRoots(gpa, kotlin_closed_roots, excluded_directories);
         errdefer scope.deinit();
+        var resources = try clojure_resources.Resources.initWithRoot(gpa, clojure_closed_root, excluded_directories);
+        errdefer resources.deinit();
         return .{
             .gpa = gpa,
             .parsers = @splat(null),
@@ -120,6 +144,8 @@ pub const Analyzer = struct {
             .elixir_modules = elixir_modules.Modules.init(gpa),
             .python_modules = python_modules.Modules.init(gpa),
             .kotlin_scope = scope,
+            .swift_modules = swift_modules.Modules.init(gpa),
+            .clojure_resources = resources,
         };
     }
 
@@ -133,6 +159,8 @@ pub const Analyzer = struct {
         self.elixir_modules.deinit();
         self.python_modules.deinit();
         self.kotlin_scope.deinit();
+        self.swift_modules.deinit();
+        self.clojure_resources.deinit();
         self.* = undefined;
     }
 
@@ -200,7 +228,16 @@ pub const Analyzer = struct {
                     java.Context.empty;
                 try java.analyze(builder, input, tree, context);
             },
-            .clojure => try clojure.analyze(builder, input, tree),
+            .clojure => {
+                var scratch = std.heap.ArenaAllocator.init(self.gpa);
+                defer scratch.deinit();
+                var context = clojure.Context.empty;
+                if (graph) |repository| {
+                    const namespaces = try clojure.requiredNamespaces(scratch.allocator(), tree.root(), input.unit.bytes);
+                    context = try self.clojure_resources.contextFor(repository, input.unit.id, input.unit.path, namespaces, scratch.allocator());
+                }
+                try clojure.analyze(builder, input, tree, context);
+            },
             .zig => {
                 var scratch = std.heap.ArenaAllocator.init(self.gpa);
                 defer scratch.deinit();
@@ -253,7 +290,17 @@ pub const Analyzer = struct {
                 }
                 try kotlin.analyze(builder, input, tree, context);
             },
-            .swift => try swift.analyze(builder, input, tree),
+            .swift => {
+                var scratch = std.heap.ArenaAllocator.init(self.gpa);
+                defer scratch.deinit();
+                var context = swift.Context.empty;
+                if (graph) |repository| {
+                    context = try swift_modules.contextFor(repository, input.unit.id, input.unit.path, self.swift_modules.coverage(), scratch.allocator());
+                    const names = try swift.readerNames(scratch.allocator(), tree.root(), input.unit.bytes);
+                    try self.swift_modules.noteReads(repository, input.unit.id, input.unit.path, context, names, scratch.allocator());
+                }
+                try swift.analyze(builder, input, tree, context);
+            },
         }
     }
 
@@ -6060,4 +6107,65 @@ test "Kotlin closed-root bookkeeping that fails at any allocation leaks nothing"
 test {
     _ = kotlin_scope;
     _ = kotlin;
+    _ = swift_modules;
+    _ = clojure_resources;
+}
+
+test "Swift extension identity survives body edits and block reordering, and a header edit is identity loss (ADR 022 section 2)" {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var graph = try core.Graph.init(testing.allocator, "fixtures");
+    defer graph.deinit();
+    const path = "Sources/Demo/Box.swift";
+    const unit = try graph.addSourceUnit(path, .swift,
+        \\struct Box {}
+        \\extension Box {
+        \\    func a() {}
+        \\}
+        \\extension Box: Equatable {
+        \\    func b() {}
+        \\}
+        \\extension Box {
+        \\    func c() {}
+        \\}
+        \\
+    );
+    const created = try analyzer.indexUnit(&graph, unit);
+    // The struct, two extensions (the two `extension Box` blocks merge), and
+    // three methods.
+    try testing.expectEqual(@as(usize, 6), created.created);
+    var first = try graph.publish();
+    defer first.deinit();
+    const a = first.findDefinition(path, "a").?.id;
+    const b = first.findDefinition(path, "b").?.id;
+    const c = first.findDefinition(path, "c").?.id;
+
+    // A body edit and a reordering of merged blocks keep every identity.
+    const edits = [_][]const u8{
+        "struct Box {}\nextension Box {\n    func a() { _ = 1 }\n}\nextension Box: Equatable {\n    func b() {}\n}\nextension Box {\n    func c() {}\n}\n",
+        "struct Box {}\nextension Box {\n    func c() {}\n}\nextension Box: Equatable {\n    func b() {}\n}\nextension Box {\n    func a() { _ = 1 }\n}\n",
+    };
+    for (edits) |source| {
+        _ = try graph.setSourceUnitBytes(unit, source);
+        const outcome = try analyzer.indexUnit(&graph, unit);
+        try testing.expectEqual(@as(usize, 6), outcome.preserved);
+        try testing.expectEqual(@as(usize, 0), outcome.created + outcome.lost + outcome.removed);
+        var snapshot = try graph.publish();
+        defer snapshot.deinit();
+        try testing.expectEqual(a, snapshot.findDefinition(path, "a").?.id);
+        try testing.expectEqual(b, snapshot.findDefinition(path, "b").?.id);
+        try testing.expectEqual(c, snapshot.findDefinition(path, "c").?.id);
+    }
+
+    // A header edit changes the extension's identity and its members': both
+    // are reported as identity loss with a replacement.
+    _ = try graph.setSourceUnitBytes(unit, "struct Box {}\nextension Box {\n    func c() {}\n}\nextension Box: Hashable {\n    func b() {}\n}\nextension Box {\n    func a() { _ = 1 }\n}\n");
+    const header = try analyzer.indexUnit(&graph, unit);
+    try testing.expectEqual(@as(usize, 4), header.preserved);
+    try testing.expectEqual(@as(usize, 2), header.lost);
+    try testing.expectEqual(@as(usize, 0), header.removed);
+    var last = try graph.publish();
+    defer last.deinit();
+    try testing.expect(last.findDefinition(path, "b").?.id != b);
+    try testing.expectEqual(a, last.findDefinition(path, "a").?.id);
 }
