@@ -281,3 +281,77 @@ frontend runs, so no rule can produce a fact (code reading, not a test).
 | ID | Finding | Evidence | Disposition |
 | --- | --- | --- | --- |
 | F1 | Pre-existing, outside this plan: after a parse cancelled by the analyzer's byte budget, the next unit parsed with the same parser is read as a continuation of the cancelled document. A unit `pub fn b() void {}` analyzed after a cancelled one was recorded as current with `confirmed_absence: the source unit parsed and declares no top-level function or container`, a false claim. tree-sitter documents that a cancelled parse resumes unless `ts_parser_reset` is called; `Parser.parse` in `src/frontend/tree_sitter.zig` does not call it. With the default 8 MiB budget it needs a unit above 8 MiB in the same process. | A temporary test indexing `small_first.zig`, a padded `big.zig` over a 4096-byte budget, then `small_after.zig`; removed after the observation | **open**: raised to the operator; not fixed here |
+
+## Stage 3: Replay And Close
+
+Status: **replay completed; the final review and closure are pending**. The
+plan reviews the result before the closure updates (capability matrix, MCP
+reference, README score and example, `MEMORY.md`, Follow-up 006), so those wait
+for the review.
+
+Binary: `zig build install -Doptimize=ReleaseSafe -p <scratch>` at `1bad47f`,
+`semidx-mcp 0.1.0-preview.5`, default configuration. Root: the same
+`git archive f8b63fd` copy as Stage 0, so the frozen cards read the same
+source.
+
+### Frozen Cards
+
+The Stage 0 driver, unchanged. Every lookup returned one definition and one
+shared token; the process exited 0 with only its startup and shutdown lines on
+stderr.
+
+| Card | Baseline | Now | Path |
+| --- | --- | --- | --- |
+| C1 | `no_path`, 30 candidates | `found`, 1 hop, 24 candidates | `init` (`root.zig:123`) > `capture` (`sync.zig:36`), call at `root.zig:174`, `fact`, `current`, method "container-qualified rule (ADR 031 rule 2)" |
+| C2 | `no_path`, 44 | `found`, 2 hops, 16 | `handleLine` > `respond` > `dispatchModern`, calls at `root.zig:254` and `root.zig:285`, `fact`, `current` |
+| C3 | `no_path`, 8 | `found`, 1 hop, 2 | `refreshOnce` > `handleLine`, call at `root.zig:2983`, `fact`, `current` |
+| C4 | `no_path`, 10 | `no_path`, 10 | Unchanged, as frozen. `handler.handleLine` at `stdio.zig:42` stays unresolved: "the qualifier is a parameter whose written type is not a struct ..." (`handler: anytype`). The cited first unresolved call is `in.takeDelimiter` at `stdio.zig:21`, whose type `Reader` is an alias of `std.Io.Reader`, not a covered struct |
+
+Each path matches the expectation frozen before the baseline. `handleLine`
+also gains its caller `callServerTool` (`root.zig:3348`) as a fact; the
+remaining mentions stay unresolved with their reasons.
+
+### Edit History Against Fresh Processes
+
+A second disposable driver, procedure: copy the root; start one long-lived
+`semidx-mcp` process; at each step send `semidx_sync`, then for every card look
+up both endpoints and send `semidx_call_path` as in the replay driver, and
+render each result as one line (for `found`, every definition's path, start
+line and name, and every step's call site, resolution, freshness and
+producer; otherwise the outcome and the cited unresolved call's site,
+designator, resolution and explanation). Then start a fresh process on the same
+root, run the same cards, and compare the lines byte for byte. Ids and tokens
+are looked up separately in each process.
+
+| Step | Edit | `changed`/`analyzed`/`invalidated` | Long-lived vs fresh | Cards |
+| --- | --- | --- | --- | --- |
+| r0 | none | no change | identical | C1-C3 found, C4 `no_path` |
+| r1 | `pub fn capture` in `sync.zig` made `fn capture` | 1 / 2 / 1 | identical | C1 `no_path`; others unchanged |
+| r2 | restored | 1 / 2 / 1 | identical | C1 found again |
+| r3 | `respond` gains a parameter `extra: u8` in `root.zig` | 1 / 1 / 0 | identical | C2 `no_path`; others unchanged |
+| r4 | restored | 1 / 1 / 0 | identical | C2 found again |
+
+The long-lived process exited 0. No step reanalyzed a unit beyond the edited
+unit and, for the provider edit, its one importer.
+
+### Measurements
+
+Same driver and blocks as Stage 0, on the same copy.
+
+| Measurement | Baseline (`f8b63fd`) | Now (`1bad47f`) |
+| --- | --- | --- |
+| Initial index, 15 runs (s) | 0.318-0.335, median 0.323 | 0.330-0.348, median 0.334 |
+| Reanalysis counts, steps A, B, C | as in Stage 0 | identical in all three blocks |
+| Current assertions on the copy (full `semidx_health`) | 8,801 fact, 11,597 unresolved | 9,464 fact, 10,934 unresolved |
+| Diagnostics on the copy | 3 failed, 279 unsupported, 2 confirmed absence | identical |
+
+The 663 assertions that moved from unresolved to fact are the whole change in
+assertion counts.
+
+### Next Step
+
+The final review of `1bad47f` and this log, with the
+[review rubric](../agent-policy/testing.md#review-quality-rubric). After it:
+the closure updates the plan lists, `./scripts/check-plan-status.sh`,
+`./scripts/check-register-status.sh`, and the decision on F1.
+
