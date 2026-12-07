@@ -311,8 +311,8 @@ documents that own history, rationale, and evidence.
   and keep dogfood-only coverage such as [006](docs/followups/006_zig_cross_unit_and_member_calls.md) behind application needs.
 - [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
   closed after independent verification of the Swift fixes and seven paths.
-- Active: [Plan 037](docs/plans/037_first_installable_mcp_preview.md) Stage 4,
-  the README quick start, after the verified Stage 3 publication.
+- Active: [Plan 037](docs/plans/037_first_installable_mcp_preview.md) closure,
+  after the published preview and the README quick start.
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.

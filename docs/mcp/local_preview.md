@@ -700,6 +700,15 @@ A found two-hop path, abridged:
      "call_site": {"path": "middle.zig", "range": {"start_line": 4, "end_line": 4}}}]}}
 ```
 
+A real three-hop path on [apache/dubbo](https://github.com/apache/dubbo) at
+`df9c5e1`, from `SingleRouterChain.route` to
+`RouterSnapshotSwitcher.setSnapshot` in `dubbo-cluster`, inspected 73
+candidates. Its calls are at `SingleRouterChain.java` lines 150
+(`routeAndPrint`), 158 (`logRouterSnapshot`) and 289 (`setSnapshot`, through a
+field whose type comes from a single-type import). Each step is a current
+`frontend.java` fact.
+[Evidence](../reports/034_cross_file_call_paths_for_all_preview_languages_progress.md#stage-0-freeze-and-replay-the-existing-cases-2026-12-06)
+
 **Unresolved example.** A `no_path` result may cite the first current,
 unresolved call the search read from a definition it reached, as
 `unresolved_example`: `prefix`, the proven route from the start to the

@@ -1,16 +1,49 @@
 # semidx
 
-**Local semantic code graph for coding agents: exact when it knows, honest when
-it does not.**
+**Follow the call path before you change the code.**
 
-semidx builds an incrementally maintained semantic graph of a local codebase. It
-records source entities, program relationships, resolution, freshness,
-provenance, identity, and diagnostics so search tools, MCP clients, IDEs, and AI
-coding agents can ask better questions before reading piles of files.
+semidx keeps a local semantic graph of your repository's definitions and calls,
+and tells your coding agent which calls it established as facts and which it
+could not resolve.
+
+## Quick Start
+
+On macOS 15 or later with Apple silicon, run these two commands from the root
+of the repository you want to index:
+
+```sh
+brew install eugeneabramovsky/tap/semidx
+claude mcp add --transport stdio --scope local semidx -- "$(command -v semidx-mcp)" --root "$PWD"
+```
+
+Then start Claude Code in that repository and ask:
+
+> Use semidx to trace the calls from `handleInvoice` to `parseCurrency`, and
+> show the file and line of each step.
+
+A real result: `semidx_call_path` between two methods of
+[apache/dubbo](https://github.com/apache/dubbo) at `df9c5e1` returns three
+steps.
+
+| Step | Call | Call site |
+| --- | --- | --- |
+| 1 | `SingleRouterChain.route` → `routeAndPrint` | `SingleRouterChain.java:150` |
+| 2 | `routeAndPrint` → `logRouterSnapshot` | `SingleRouterChain.java:158` |
+| 3 | `logRouterSnapshot` → `RouterSnapshotSwitcher.setSnapshot` | `SingleRouterChain.java:289` |
+
+Each step is a call semidx established from the source, not a name match. When
+no such chain exists, semidx says so instead of guessing, and may point at an
+unresolved call it reached. See [Call Paths](docs/mcp/local_preview.md#call-paths)
+for how the search works and where this example comes from.
+
+Other ways to install the same binary: `npm install -g semidx@preview`, or the
+archive from the
+[v0.1.0-preview.5 release](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.1.0-preview.5).
+On other platforms, [build from source](#build-from-source).
 
 ## Language Coverage
 
-Preview coverage in the current source tree. The
+Seven bundled languages, each with its own scope. The
 [call coverage score](docs/spec/capability_matrix.md#call-coverage-scores)
 summarizes five capabilities for navigating calls. Language links give the
 exact scope, limitations, and evidence.
@@ -52,17 +85,17 @@ honest semantic context that is local, queryable, and explicit about its limits.
 
 ## Current Preview
 
-semidx is available as a source-built local MCP stdio preview called
-`semidx-mcp`.
+semidx is a local MCP stdio preview called `semidx-mcp`, prebuilt for macOS 15
+or later on Apple silicon and buildable from source elsewhere.
 
 This preview does not publish a stable semantic contract, broad language-support
-promise, packaged binary release, remote service, persistence, file watching, or
-source-text output by default.
+promise, remote service, persistence, file watching, or source-text output by
+default.
 
-See the [v0.1.0-preview.4 release notes](docs/releases/v0.1.0-preview.4.md) for
-what changed in the tagged preview.
+See the [v0.1.0-preview.5 release notes](docs/releases/v0.1.0-preview.5.md) for
+what changed, the published digests, and the known limits.
 
-## Quick Start
+## Build From Source
 
 semidx targets the exact [Zig](https://ziglang.org) version in
 [`.zigversion`](.zigversion).
@@ -90,7 +123,8 @@ locations, including `-Dgrammars-dir=` and `-Dtree-sitter-prefix=`.
 
 ## Use It From An MCP Client
 
-Build the preview server:
+Any stdio MCP client can start the installed `semidx-mcp` with
+`--root <repository>`. From a source build, build the preview server:
 
 ```sh
 ./scripts/setup-tree-sitter-grammars.sh
@@ -99,7 +133,8 @@ zig build
 zig-out/bin/semidx-mcp --version
 ```
 
-Register the stable launcher with your MCP client using absolute paths:
+Register the installed `semidx-mcp`, or the stable launcher of a source build,
+with your MCP client using absolute paths:
 
 ```json
 {

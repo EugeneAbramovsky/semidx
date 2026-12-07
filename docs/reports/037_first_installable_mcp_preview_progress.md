@@ -448,3 +448,33 @@ originals.
 
 Cost USD 0.54, no permission denials. The registration was removed
 afterwards.
+
+## Stage 4 — Put The Verified Quick Start At The Top Of README, 2026-12-06
+
+Status: complete.
+
+README now opens with **Follow the call path before you change the code.**, a
+one-sentence description of the local graph, and the two commands Stage 3
+verified from the public tap: `brew install eugeneabramovsky/tap/semidx` and
+the `claude mcp add` registration, run from the repository root. A short
+prompt asks the agent to trace the calls between two definitions with the
+file and line of each step. npm and the release archive follow as other
+install routes, and other platforms point at the build from source.
+
+The Dubbo example could not be linked as the plan's links do:
+`scripts/check-readme-stewardship.sh` refuses `docs/reports/` and `Plan NNN`
+in README. README shows the three steps of the Plan 034 Stage 0 Java replay
+(`SingleRouterChain.java` lines 150, 158 and 289) and links to the
+[Call Paths](../mcp/local_preview.md#call-paths) section of the MCP
+reference, which now names that path and links to its evidence. README says
+the result came from `semidx_call_path`, not from a client session.
+
+Rest of README: the seven-language table stays after the quick start with
+its scores and links to the capability matrix. "Current Preview" names the
+prebuilt platform and the preview.5 release notes. The former source "Quick
+Start" is now "Build From Source", and the MCP client section starts from the
+installed `semidx-mcp`. The README makes no performance claim.
+
+Checks: `./scripts/check-readme-stewardship.sh --text README README.md`
+passed; every relative README link resolves to a file, and the
+`#build-from-source` anchor matches its heading.
