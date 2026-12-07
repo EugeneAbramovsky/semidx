@@ -316,8 +316,11 @@ const TopLevelName = struct {
 /// A top-level `[pub] const <alias> = @import("<literal>");`.
 const ImportDeclaration = struct {
     node: ts.Node,
+    /// As written.
     alias: []const u8,
     literal: []const u8,
+    /// The alias as Zig reads it; set once an allocator is at hand.
+    key: []const u8 = "",
 };
 
 /// Whether a top-level import declaration established a local import alias,
@@ -339,7 +342,10 @@ const Alias = struct {
 /// top-level declaration has been.
 const CoveredContainer = struct {
     index: u32,
+    /// As written, for identity.
     name: []const u8,
+    /// As Zig reads it, for lookup (`@"S"` is `S`).
+    key: []const u8,
     value: ts.Node,
     /// Bound to a `struct` expression, so it may own call targets (ADR 031).
     is_struct: bool,
@@ -451,7 +457,8 @@ pub fn analyze(
     // declaration of its name.
     var declared: std.ArrayList([]const u8) = .empty;
     defer declared.deinit(gpa);
-    const declares_using_namespace = try collectDeclaredNames(gpa, root, source, &declared);
+    const arena = builder.allocator();
+    const declares_using_namespace = try collectDeclaredNames(gpa, arena, root, source, &declared);
 
     var members = root.namedChildren();
     while (members.next()) |member| {
@@ -464,7 +471,8 @@ pub fn analyze(
                 continue;
             };
             const name = try builder.dupe(name_node.text(source));
-            const exported = isPub(member) and !declares_using_namespace and countOf(declared.items, name) == 1;
+            const key = try nameOf(arena, name_node, source);
+            const exported = isPub(member) and !declares_using_namespace and countOf(declared.items, key) == 1;
             const labels = [_]model.ExtensionLabel{ .{ .key = "zig.construct", .value = "function" }, export_label };
             const index = try addDefinition(
                 builder,
@@ -478,7 +486,7 @@ pub fn analyze(
             );
             try addDefines(builder, member, name, index);
             definitions += 1;
-            try names.append(gpa, .{ .name = name, .function = index });
+            try names.append(gpa, .{ .name = key, .function = index });
             if (member.childByFieldName("body")) |body| {
                 try bodies.append(gpa, .{ .index = index, .declaration = member, .body = body, .container = null });
             }
@@ -487,16 +495,21 @@ pub fn analyze(
 
         if (std.mem.eql(u8, kind, "variable_declaration")) {
             if (declaredIdentifier(member)) |identifier| {
-                try names.append(gpa, .{ .name = identifier.text(source), .function = null });
+                try names.append(gpa, .{ .name = try nameOf(arena, identifier, source), .function = null });
             }
-            if (importDeclaration(member, source)) |declaration| try imports.append(gpa, declaration);
+            if (importDeclaration(member, source)) |found| {
+                var declaration = found;
+                declaration.key = try identifierKey(arena, declaration.alias);
+                try imports.append(gpa, declaration);
+            }
             const declaration = containerDeclaration(member) orelse {
                 uncovered.note(kind, .top_level);
                 continue;
             };
             const name = try builder.dupe(declaration.name.text(source));
+            const key = try nameOf(arena, declaration.name, source);
             const is_struct = std.mem.eql(u8, declaration.label, "struct");
-            const exported = is_struct and isPub(member) and !declares_using_namespace and countOf(declared.items, name) == 1;
+            const exported = is_struct and isPub(member) and !declares_using_namespace and countOf(declared.items, key) == 1;
             const labels = [_]model.ExtensionLabel{
                 .{ .key = "zig.construct", .value = "container" },
                 .{ .key = "zig.container", .value = declaration.label },
@@ -517,6 +530,7 @@ pub fn analyze(
             try containers.append(gpa, .{
                 .index = index,
                 .name = name,
+                .key = key,
                 .value = declaration.value,
                 .is_struct = is_struct,
                 .exported = exported,
@@ -563,7 +577,8 @@ pub fn analyze(
                 continue;
             };
             const name = try builder.dupe(name_node.text(source));
-            const summary = try memberSummary(builder, source, container, container_scope, inner_member, name);
+            const key = try nameOf(arena, name_node, source);
+            const summary = try memberSummary(builder, source, container, container_scope, inner_member, key);
             var labels: [5]model.ExtensionLabel = undefined;
             labels[0] = .{ .key = "zig.construct", .value = "function" };
             labels[1] = .{ .key = "zig.placement", .value = "container_member" };
@@ -591,8 +606,8 @@ pub fn analyze(
                 "named `fn` declared directly inside a covered top-level container in the analyzed source unit",
             );
             try local_members.append(gpa, .{
-                .container = container.name,
-                .name = name,
+                .container = container.key,
+                .name = key,
                 .index = index,
                 .callable = summary.callable,
                 .parameters = summary.parameters,
@@ -632,8 +647,8 @@ pub fn analyze(
         function.parameters = (try signatureOf(builder.allocator(), source, function.declaration)).parameters;
         var locals: std.ArrayList([]const u8) = .empty;
         defer locals.deinit(gpa);
-        try collectParameters(gpa, source, function.declaration, &locals);
-        try collectBindings(gpa, source, function.body, &locals, 0);
+        try collectParameters(gpa, arena, source, function.declaration, &locals);
+        try collectBindings(gpa, arena, source, function.body, &locals, 0);
         try walkCalls(builder, unit_scope, function, locals.items, function.body, &uncovered, &too_deep, 0);
     }
 
@@ -657,6 +672,7 @@ pub fn analyze(
 /// returns whether the top level has a `usingnamespace` declaration.
 fn collectDeclaredNames(
     gpa: Allocator,
+    arena: Allocator,
     root: ts.Node,
     source: []const u8,
     out: *std.ArrayList([]const u8),
@@ -666,9 +682,9 @@ fn collectDeclaredNames(
     while (members.next()) |member| {
         const kind = member.kind();
         if (std.mem.eql(u8, kind, "function_declaration")) {
-            if (member.childByFieldName("name")) |name| try out.append(gpa, name.text(source));
+            if (member.childByFieldName("name")) |name| try out.append(gpa, try nameOf(arena, name, source));
         } else if (std.mem.eql(u8, kind, "variable_declaration")) {
-            if (declaredIdentifier(member)) |identifier| try out.append(gpa, identifier.text(source));
+            if (declaredIdentifier(member)) |identifier| try out.append(gpa, try nameOf(arena, identifier, source));
         } else if (std.mem.eql(u8, kind, "using_namespace_declaration")) {
             using_namespace = true;
         }
@@ -688,16 +704,18 @@ fn containerScope(builder: *contract.BatchBuilder, source: []const u8, value: ts
     while (members.next()) |member| {
         const kind = member.kind();
         if (std.mem.eql(u8, kind, "container_field")) {
-            if (member.childByFieldName("name")) |name| try names.append(allocator, name.text(source));
+            if (member.childByFieldName("name")) |name| try names.append(allocator, try nameOf(allocator, name, source));
         } else if (std.mem.eql(u8, kind, "function_declaration")) {
             if (member.childByFieldName("name")) |name| {
-                try names.append(allocator, name.text(source));
-                try declarations.append(allocator, name.text(source));
+                const key = try nameOf(allocator, name, source);
+                try names.append(allocator, key);
+                try declarations.append(allocator, key);
             }
         } else if (std.mem.eql(u8, kind, "variable_declaration")) {
             if (declaredIdentifier(member)) |identifier| {
-                try names.append(allocator, identifier.text(source));
-                try declarations.append(allocator, identifier.text(source));
+                const key = try nameOf(allocator, identifier, source);
+                try names.append(allocator, key);
+                try declarations.append(allocator, key);
             }
         } else if (std.mem.eql(u8, kind, "using_namespace_declaration")) {
             using_namespace = true;
@@ -713,10 +731,10 @@ const MemberSummary = struct {
     receiver: ?Receiver,
 };
 
-/// Reads a member `fn` of `container`: whether it is the container's only
-/// declaration or field of its name and has a body, how many parameters it
-/// takes, and whether its first parameter is a receiver slot written with the
-/// container's own name.
+/// Reads a member `fn` of `container`, whose name as Zig reads it is `name`:
+/// whether it is the container's only declaration or field of that name and
+/// has a body, how many parameters it takes, and whether its first parameter
+/// is a receiver slot written with the container's own name.
 fn memberSummary(
     builder: *contract.BatchBuilder,
     source: []const u8,
@@ -730,12 +748,12 @@ fn memberSummary(
     var receiver: ?Receiver = null;
     // A declaration of the container's own name inside it would make the
     // slot's type ambiguous (Probe p07).
-    if (signature.parameters.len > 0 and countOf(container_scope.declarations, container.name) == 0) {
+    if (signature.parameters.len > 0 and countOf(container_scope.declarations, container.key) == 0) {
         const first = signature.parameters[0];
         if (first.plain) {
             if (first.type) |written| {
-                if (typeShape(source, written)) |shape| {
-                    if (shape.qualifier == null and std.mem.eql(u8, shape.name, container.name)) receiver = shape.kind;
+                if (try typeShape(builder.allocator(), source, written)) |shape| {
+                    if (shape.qualifier == null and sameName(shape.name, container.key)) receiver = shape.kind;
                 }
             }
         }
@@ -763,7 +781,7 @@ fn signatureOf(allocator: Allocator, source: []const u8, declaration: ts.Node) !
                 continue;
             };
             try parameters.append(allocator, .{
-                .name = name.text(source),
+                .name = try nameOf(allocator, name, source),
                 .plain = isPlainParameter(parameter),
                 .type = parameter.childByFieldName("type"),
             });
@@ -791,7 +809,8 @@ fn isPlainParameter(parameter: ts.Node) bool {
     return named == 2;
 }
 
-/// A written type that names a struct directly or through one pointer.
+/// A written type that names a struct directly or through one pointer. Names
+/// are as Zig reads them.
 const TypeShape = struct {
     kind: Receiver,
     /// The import alias in `alias.S`, `*alias.S`, or `*const alias.S`.
@@ -802,15 +821,15 @@ const TypeShape = struct {
 /// Reads the six written type shapes ADR 031 rule 3 admits, as the pinned
 /// grammar parses them. `*alias.S` parses as `(*alias).S`; Zig reads it as a
 /// pointer to `alias.S`, and so does this. Anything else is null.
-fn typeShape(source: []const u8, node: ts.Node) ?TypeShape {
+fn typeShape(allocator: Allocator, source: []const u8, node: ts.Node) Allocator.Error!?TypeShape {
     const kind = node.kind();
     if (std.mem.eql(u8, kind, "identifier")) {
-        return .{ .kind = .value, .qualifier = null, .name = node.text(source) };
+        return .{ .kind = .value, .qualifier = null, .name = try nameOf(allocator, node, source) };
     }
     if (std.mem.eql(u8, kind, "pointer_type")) {
         const pointer = pointerShape(node) orelse return null;
         if (!std.mem.eql(u8, pointer.target.kind(), "identifier")) return null;
-        return .{ .kind = pointer.kind, .qualifier = null, .name = pointer.target.text(source) };
+        return .{ .kind = pointer.kind, .qualifier = null, .name = try nameOf(allocator, pointer.target, source) };
     }
     if (std.mem.eql(u8, kind, "field_expression")) {
         const object = node.childByFieldName("object") orelse return null;
@@ -818,12 +837,12 @@ fn typeShape(source: []const u8, node: ts.Node) ?TypeShape {
         if (!std.mem.eql(u8, member.kind(), "identifier")) return null;
         const object_kind = object.kind();
         if (std.mem.eql(u8, object_kind, "identifier")) {
-            return .{ .kind = .value, .qualifier = object.text(source), .name = member.text(source) };
+            return .{ .kind = .value, .qualifier = try nameOf(allocator, object, source), .name = try nameOf(allocator, member, source) };
         }
         if (std.mem.eql(u8, object_kind, "pointer_type")) {
             const pointer = pointerShape(object) orelse return null;
             if (!std.mem.eql(u8, pointer.target.kind(), "identifier")) return null;
-            return .{ .kind = pointer.kind, .qualifier = pointer.target.text(source), .name = member.text(source) };
+            return .{ .kind = pointer.kind, .qualifier = try nameOf(allocator, pointer.target, source), .name = try nameOf(allocator, member, source) };
         }
     }
     return null;
@@ -870,12 +889,54 @@ fn argumentCount(call: ts.Node) u32 {
     return count;
 }
 
+/// How many of `names` may mean `name`, every name as Zig reads it. A name
+/// this frontend could not decode may mean any name, so it counts against
+/// every other; an undecodable `name` collides with everything. Either way a
+/// check for uniqueness or absence fails rather than proves.
 fn countOf(names: []const []const u8, name: []const u8) usize {
+    if (isUnknown(name)) return names.len + 1;
     var count: usize = 0;
     for (names) |entry| {
-        if (std.mem.eql(u8, entry, name)) count += 1;
+        if (isUnknown(entry) or sameName(entry, name)) count += 1;
     }
     return count;
+}
+
+/// Stands for a quoted identifier `@"..."` whose string literal does not
+/// decode. Recognized by address, so no decoded name can equal it.
+const unknown_name: []const u8 = "@\"?\"";
+
+fn isUnknown(name: []const u8) bool {
+    return name.ptr == unknown_name.ptr and name.len == unknown_name.len;
+}
+
+/// Whether two names, as Zig reads them, are provably the same.
+fn sameName(a: []const u8, b: []const u8) bool {
+    return !isUnknown(a) and !isUnknown(b) and std.mem.eql(u8, a, b);
+}
+
+/// The name an identifier written `text` declares or refers to: `@"f"` and `f`
+/// are the same name to Zig. Null when a quoted identifier's string literal
+/// does not decode, or decodes to nothing.
+pub fn identifierName(allocator: Allocator, text: []const u8) Allocator.Error!?[]const u8 {
+    if (!std.mem.startsWith(u8, text, "@\"")) return text;
+    if (text.len < 3 or text[text.len - 1] != '"') return null;
+    const decoded = std.zig.string_literal.parseAlloc(allocator, text[1..]) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidLiteral => return null,
+    };
+    if (decoded.len == 0) return null;
+    return decoded;
+}
+
+/// `identifierName` of a written name, with `unknown_name` for one that does
+/// not decode.
+fn identifierKey(allocator: Allocator, text: []const u8) Allocator.Error![]const u8 {
+    return (try identifierName(allocator, text)) orelse unknown_name;
+}
+
+fn nameOf(allocator: Allocator, node: ts.Node, source: []const u8) Allocator.Error![]const u8 {
+    return identifierKey(allocator, node.text(source));
 }
 
 /// Whether a declaration is written with `pub`.
@@ -914,9 +975,12 @@ fn aliasState(
     ) };
     if (provider.unit == unit.id) return .{ .declined = "the path names the analyzed unit itself" };
 
+    if (isUnknown(declaration.key)) {
+        return .{ .declined = "the alias is a quoted identifier whose string literal does not decode" };
+    }
     var declared: usize = 0;
     for (names) |entry| {
-        if (std.mem.eql(u8, entry.name, declaration.alias)) declared += 1;
+        if (isUnknown(entry.name) or sameName(entry.name, declaration.key)) declared += 1;
     }
     if (declared != 1) return .{ .declined = "the unit's top level declares this name more than once" };
     if (using_namespace) {
@@ -1023,6 +1087,7 @@ fn importDeclaration(node: ts.Node, source: []const u8) ?ImportDeclaration {
 /// The names a function's own parameters bind.
 fn collectParameters(
     gpa: std.mem.Allocator,
+    arena: std.mem.Allocator,
     source: []const u8,
     declaration: ts.Node,
     locals: *std.ArrayList([]const u8),
@@ -1033,7 +1098,7 @@ fn collectParameters(
         var parameters = child.namedChildren();
         while (parameters.next()) |parameter| {
             const name = parameter.childByFieldName("name") orelse continue;
-            try locals.append(gpa, name.text(source));
+            try locals.append(gpa, try nameOf(arena, name, source));
         }
     }
 }
@@ -1045,6 +1110,7 @@ fn collectParameters(
 /// one wrongly.
 fn collectBindings(
     gpa: std.mem.Allocator,
+    arena: std.mem.Allocator,
     source: []const u8,
     node: ts.Node,
     locals: *std.ArrayList([]const u8),
@@ -1058,12 +1124,12 @@ fn collectBindings(
     if (std.mem.eql(u8, kind, "payload")) {
         var captures = node.namedChildren();
         while (captures.next()) |capture| {
-            if (std.mem.eql(u8, capture.kind(), "identifier")) try locals.append(gpa, capture.text(source));
+            if (std.mem.eql(u8, capture.kind(), "identifier")) try locals.append(gpa, try nameOf(arena, capture, source));
         }
         return;
     }
     if (std.mem.eql(u8, kind, "parameter")) {
-        if (node.childByFieldName("name")) |name| try locals.append(gpa, name.text(source));
+        if (node.childByFieldName("name")) |name| try locals.append(gpa, try nameOf(arena, name, source));
     }
 
     // A `const` or `var` keyword binds the identifier that follows it.
@@ -1079,9 +1145,9 @@ fn collectBindings(
             continue;
         }
         if (binds_next and std.mem.eql(u8, child_kind, "identifier")) {
-            try locals.append(gpa, child.text(source));
+            try locals.append(gpa, try nameOf(arena, child, source));
         } else {
-            try collectBindings(gpa, source, child, locals, depth + 1);
+            try collectBindings(gpa, arena, source, child, locals, depth + 1);
         }
         binds_next = false;
     }
@@ -1189,7 +1255,7 @@ fn calleeDesignator(
             if (std.mem.eql(u8, member.kind(), "identifier")) {
                 const name = try builder.dupe(member.text(scope.source));
                 const prefix = callee.childByFieldName("object") orelse return .{ .name = name };
-                if (!namesAnImportedScope(scope, function, locals, prefix)) return .{ .name = name };
+                if (!try namesAnImportedScope(builder.allocator(), scope, function, locals, prefix)) return .{ .name = name };
                 return .{ .name = name, .qualifier = try builder.dupe(prefix.text(scope.source)) };
             }
         }
@@ -1205,12 +1271,14 @@ fn calleeDesignator(
 /// `usingnamespace` can make the root name mean something that is not the
 /// import.
 fn namesAnImportedScope(
+    allocator: Allocator,
     scope: CallScope,
     function: FunctionBody,
     locals: []const []const u8,
     prefix: ts.Node,
-) bool {
-    const root = pathRoot(scope.source, prefix) orelse return false;
+) Allocator.Error!bool {
+    const written = pathRoot(scope.source, prefix) orelse return false;
+    const root = (try identifierName(allocator, written)) orelse return false;
     if (countOf(locals, root) != 0) return false;
     if (function.container) |container| {
         if (container.using_namespace) return false;
@@ -1218,7 +1286,7 @@ fn namesAnImportedScope(
     }
     if (scope.using_namespace) return false;
     for (scope.aliases) |alias| {
-        if (std.mem.eql(u8, alias.declaration.alias, root)) return true;
+        if (sameName(alias.declaration.key, root)) return true;
     }
     return false;
 }
@@ -1248,6 +1316,8 @@ const CallDecision = union(enum) {
     unresolved: []const u8,
 };
 
+const undecodable_callee = "a name in the callee is a quoted identifier `@\"...\"` whose string literal does not decode, so what it names cannot be established";
+
 fn decideCallee(
     builder: *contract.BatchBuilder,
     scope: CallScope,
@@ -1256,18 +1326,23 @@ fn decideCallee(
     callee: ts.Node,
     arguments: u32,
 ) !CallDecision {
+    const arena = builder.allocator();
     const kind = callee.kind();
     if (std.mem.eql(u8, kind, "identifier")) {
-        return decideName(scope, function, locals, callee.text(scope.source));
+        const name = try nameOf(arena, callee, scope.source);
+        if (isUnknown(name)) return .{ .unresolved = undecodable_callee };
+        return decideName(scope, function, locals, name);
     }
     if (std.mem.eql(u8, kind, "field_expression")) {
         const object = callee.childByFieldName("object");
         const member = callee.childByFieldName("member");
         if (object != null and member != null and std.mem.eql(u8, member.?.kind(), "identifier")) {
-            const name = member.?.text(scope.source);
+            const name = try nameOf(arena, member.?, scope.source);
+            if (isUnknown(name)) return .{ .unresolved = undecodable_callee };
             const object_kind = object.?.kind();
             if (std.mem.eql(u8, object_kind, "identifier")) {
-                const qualifier = object.?.text(scope.source);
+                const qualifier = try nameOf(arena, object.?, scope.source);
+                if (isUnknown(qualifier)) return .{ .unresolved = undecodable_callee };
                 if (countOf(locals, qualifier) != 0) {
                     if (parameterNamed(function, qualifier)) |parameter| {
                         return decideReceiver(builder, scope, function, locals, parameter, name, arguments);
@@ -1279,7 +1354,8 @@ fn decideCallee(
                 }
                 return decideQualified(builder, scope, function, locals, qualifier, name);
             }
-            if (importedOwner(scope.source, object.?)) |owner| {
+            if (try importedOwner(arena, scope.source, object.?)) |owner| {
+                if (isUnknown(owner.alias) or isUnknown(owner.container)) return .{ .unresolved = undecodable_callee };
                 if (countOf(locals, owner.alias) != 0) {
                     return .{ .unresolved = "the callee is reached through a member of a parameter or local binding, and calls through values and field chains are not resolved" };
                 }
@@ -1309,7 +1385,7 @@ fn decideName(scope: CallScope, function: FunctionBody, locals: []const []const 
     var matches: u32 = 0;
     var target: ?u32 = null;
     for (scope.names) |entry| {
-        if (!std.mem.eql(u8, entry.name, name)) continue;
+        if (!isUnknown(entry.name) and !sameName(entry.name, name)) continue;
         matches += 1;
         target = entry.function;
     }
@@ -1344,7 +1420,7 @@ fn decideQualified(
     var matches: u32 = 0;
     var target: ?model.EntityId = null;
     for (provider.exports) |candidate| {
-        if (!std.mem.eql(u8, candidate.name, member)) continue;
+        if (!sameName(candidate.name, member)) continue;
         matches += 1;
         target = candidate.entity;
     }
@@ -1385,7 +1461,7 @@ fn lookUpAlias(
     }
 
     const alias = for (scope.aliases) |alias| {
-        if (std.mem.eql(u8, alias.declaration.alias, qualifier)) break alias;
+        if (sameName(alias.declaration.key, qualifier)) break alias;
     } else return .{ .unresolved = "the qualifier is not a top-level `@import` alias of a Zig file" };
 
     return switch (alias.state) {
@@ -1427,10 +1503,12 @@ fn denotesTopLevel(scope: CallScope, function: FunctionBody, locals: []const []c
     };
 }
 
+/// How many top-level declarations may mean `name`, as `countOf` counts.
 fn topLevelCount(scope: CallScope, name: []const u8) usize {
+    if (isUnknown(name)) return scope.names.len + 1;
     var count: usize = 0;
     for (scope.names) |entry| {
-        if (std.mem.eql(u8, entry.name, name)) count += 1;
+        if (isUnknown(entry.name) or sameName(entry.name, name)) count += 1;
     }
     return count;
 }
@@ -1438,7 +1516,7 @@ fn topLevelCount(scope: CallScope, name: []const u8) usize {
 /// Whether a covered top-level container of the unit named `name` is a struct.
 fn coveredStruct(scope: CallScope, name: []const u8) bool {
     for (scope.containers) |container| {
-        if (container.is_struct and std.mem.eql(u8, container.name, name)) return true;
+        if (container.is_struct and sameName(container.key, name)) return true;
     }
     return false;
 }
@@ -1453,25 +1531,25 @@ fn nestedOnly(scope: CallScope, function: FunctionBody, name: []const u8) bool {
 /// The direct `fn` member `name` of the unit's container `container`.
 fn localMember(scope: CallScope, container: []const u8, name: []const u8) ?LocalMember {
     for (scope.members) |member| {
-        if (std.mem.eql(u8, member.container, container) and std.mem.eql(u8, member.name, name)) return member;
+        if (sameName(member.container, container) and sameName(member.name, name)) return member;
     }
     return null;
 }
 
 fn parameterNamed(function: FunctionBody, name: []const u8) ?Parameter {
     for (function.parameters) |parameter| {
-        if (std.mem.eql(u8, parameter.name, name)) return parameter;
+        if (sameName(parameter.name, name)) return parameter;
     }
     return null;
 }
 
 /// `alias.S` as the qualifier of a callee `alias.S.f`.
-fn importedOwner(source: []const u8, node: ts.Node) ?struct { alias: []const u8, container: []const u8 } {
+fn importedOwner(allocator: Allocator, source: []const u8, node: ts.Node) Allocator.Error!?struct { alias: []const u8, container: []const u8 } {
     if (!std.mem.eql(u8, node.kind(), "field_expression")) return null;
     const object = node.childByFieldName("object") orelse return null;
     const member = node.childByFieldName("member") orelse return null;
     if (!std.mem.eql(u8, object.kind(), "identifier") or !std.mem.eql(u8, member.kind(), "identifier")) return null;
-    return .{ .alias = object.text(source), .container = member.text(source) };
+    return .{ .alias = try nameOf(allocator, object, source), .container = try nameOf(allocator, member, source) };
 }
 
 /// Decides `S.f(...)` under ADR 031 rule 1.
@@ -1528,7 +1606,7 @@ const MemberLookup = union(enum) {
 fn importedMember(provider: Provider, container: []const u8, name: []const u8) !MemberLookup {
     var containers: usize = 0;
     for (provider.containers) |candidate| {
-        if (std.mem.eql(u8, candidate.name, container)) containers += 1;
+        if (sameName(candidate.name, container)) containers += 1;
     }
     if (containers != 1) {
         return .{ .unresolved = "the imported source unit has no current struct of this name written `pub const` and declared once at its top level" };
@@ -1536,7 +1614,7 @@ fn importedMember(provider: Provider, container: []const u8, name: []const u8) !
     var matches: usize = 0;
     var found: ?ExportedMember = null;
     for (provider.members) |candidate| {
-        if (!std.mem.eql(u8, candidate.container, container) or !std.mem.eql(u8, candidate.name, name)) continue;
+        if (!sameName(candidate.container, container) or !sameName(candidate.name, name)) continue;
         matches += 1;
         found = candidate;
     }
@@ -1574,9 +1652,12 @@ fn decideReceiver(
     const written = parameter.type orelse {
         return .{ .unresolved = "the receiver parameter has no written type" };
     };
-    const shape = typeShape(scope.source, written) orelse {
+    const shape = (try typeShape(builder.allocator(), scope.source, written)) orelse {
         return .{ .unresolved = "the qualifier is a parameter whose written type is not a struct `S`, `*S`, or `*const S`, directly or through an import alias, so calls through it are not resolved" };
     };
+    if (isUnknown(shape.name) or (shape.qualifier != null and isUnknown(shape.qualifier.?))) {
+        return .{ .unresolved = "the receiver's written type has a quoted identifier `@\"...\"` whose string literal does not decode" };
+    }
 
     if (shape.qualifier) |alias| {
         const provider = switch (try lookUpAlias(builder, scope, function, locals, alias)) {

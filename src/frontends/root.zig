@@ -374,7 +374,11 @@ pub const Analyzer = struct {
         for (definitions.items) |id| {
             const entity = graph.entity(id).?;
             if (entity.identity.language != .zig) continue;
-            const name = entity.identity.name orelse continue;
+            // Identity keeps names as written; lookup compares them as Zig
+            // reads them, so `@"f"` is `f`. A name that does not decode
+            // cannot be looked up, so it is not offered.
+            const written = entity.identity.name orelse continue;
+            const name = (try zig.identifierName(allocator, written)) orelse continue;
             if (!std.mem.eql(u8, entity.extension.namespace, "zig")) continue;
             const label = entity.extension.get(zig.export_label.key) orelse continue;
             const fact = graph.currentDefinitionFact(id) orelse continue;
@@ -390,7 +394,7 @@ pub const Analyzer = struct {
             switch (container_path.len) {
                 0 => try exports.append(allocator, .{ .name = name, .entity = id }),
                 1 => try members.append(allocator, .{
-                    .container = container_path[0],
+                    .container = (try zig.identifierName(allocator, container_path[0])) orelse continue,
                     .name = name,
                     .entity = id,
                     // Only the Zig frontend writes this label, as a decimal

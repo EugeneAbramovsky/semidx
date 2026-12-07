@@ -4425,6 +4425,161 @@ test "zig member call rules offer no target while a provider's analysis is not c
     try testing.expect(containsKey(keys, "app/main.zig:.importedValue -> lib/provider.zig:S.byValue [current]"));
 }
 
+test "zig names compare as Zig reads them, so a quoted duplicate leaves the call unresolved under every rule" {
+    // Review finding F2: `f` and `@"f"` are one name to Zig 0.17.1, which
+    // rejects the pair as a duplicate. Each rule must refuse rather than pick
+    // one, while a unique name written either way still resolves.
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const provider_unique =
+        \\pub const S = struct {
+        \\    v: u32,
+        \\    pub fn f(self: S) u32 {
+        \\        return self.v;
+        \\    }
+        \\    pub fn g(self: S) u32 {
+        \\        return self.v + 2;
+        \\    }
+        \\    pub fn @"h"(self: S) u32 {
+        \\        return self.v + 3;
+        \\    }
+        \\};
+        \\
+    ;
+    const provider_duplicate = try std.mem.replaceOwned(u8, arena, provider_unique, "    pub fn g(self: S) u32 {", "    pub fn @\"f\"(self: S) u32 {\n        return self.v + 1;\n    }\n    pub fn g(self: S) u32 {");
+    const importer =
+        \\const lib = @import("../lib/quoted.zig");
+        \\const Local = struct {
+        \\    v: u32,
+        \\    fn f() u32 {
+        \\        return 1;
+        \\    }
+        \\    fn @"f"() u32 {
+        \\        return 2;
+        \\    }
+        \\    fn g() u32 {
+        \\        return 3;
+        \\    }
+        \\};
+        \\const R = struct {
+        \\    v: u32,
+        \\    fn get(self: R) u32 {
+        \\        return self.v;
+        \\    }
+        \\};
+        \\fn sameFile() u32 {
+        \\    return Local.f() + Local.g();
+        \\}
+        \\fn imported(p: lib.S) u32 {
+        \\    return lib.S.f(p) + lib.S.g(p) + lib.S.h(p);
+        \\}
+        \\fn receiver(p: lib.S) u32 {
+        \\    return p.f() + p.g() + p.@"g"();
+        \\}
+        \\fn quotedType(p: @"R") u32 {
+        \\    return p.get();
+        \\}
+        \\const U = struct {
+        \\    const @"R" = struct {
+        \\        v: u32,
+        \\    };
+        \\    fn typed(p: R) u32 {
+        \\        return p.get();
+        \\    }
+        \\};
+        \\
+    ;
+    const importer_path = "app/quoted.zig";
+    const provider_path = "lib/quoted.zig";
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+    try tree.write(importer_path, importer);
+    try tree.write(provider_path, provider_unique);
+    _ = try tree.rescan();
+
+    const imported_f = "app/quoted.zig:.imported -> lib/quoted.zig:S.f [current]";
+    const receiver_f = "app/quoted.zig:.receiver -> lib/quoted.zig:S.f [current]";
+    // The provider declares `f` once: both imported rules resolve it.
+    {
+        const keys = try expectFreshZigCalls(&tree, arena, &.{ .{ importer_path, importer }, .{ provider_path, provider_unique } });
+        try testing.expect(containsKey(keys, imported_f));
+        try testing.expect(containsKey(keys, receiver_f));
+    }
+
+    // `pub fn @"f"` joins `pub fn f`: one scan of the provider withdraws both
+    // facts, and a fresh index agrees.
+    try tree.write(provider_path, provider_duplicate);
+    const duplicated = try tree.rescan();
+    try testing.expectEqual(@as(usize, 1), duplicated.invalidated);
+    const keys = try expectFreshZigCalls(&tree, arena, &.{ .{ importer_path, importer }, .{ provider_path, provider_duplicate } });
+    try testing.expect(!containsKey(keys, imported_f));
+    try testing.expect(!containsKey(keys, receiver_f));
+    // Unique names, however written, still resolve: `@"h"` called as `h`,
+    // `g` called as `@"g"`, and a receiver typed `@"R"`.
+    for ([_][]const u8{
+        "app/quoted.zig:.sameFile -> app/quoted.zig:Local.g [current]",
+        "app/quoted.zig:.imported -> lib/quoted.zig:S.g [current]",
+        "app/quoted.zig:.imported -> lib/quoted.zig:S.@\"h\" [current]",
+        "app/quoted.zig:.receiver -> lib/quoted.zig:S.g [current]",
+        "app/quoted.zig:.quotedType -> app/quoted.zig:R.get [current]",
+    }) |key| {
+        if (!containsKey(keys, key)) {
+            std.debug.print("missing call fact {s}\n", .{key});
+            return error.TestExpectedCall;
+        }
+    }
+    try testing.expectEqual(@as(usize, 6), keys.len);
+
+    var snapshot = try tree.index.publish();
+    defer snapshot.deinit();
+    const from = struct {
+        fn at(shot: *const semidx.Snapshot, container: ?[]const u8, name: []const u8) model.Entity {
+            return definitionIn(shot, "app/quoted.zig", container, name).?;
+        }
+    }.at;
+    try expectUnresolvedCall(&snapshot, from(&snapshot, null, "sameFile"), .{ .name = "f" }, "not its only declaration or field"); // rule 1
+    try expectUnresolvedCall(&snapshot, from(&snapshot, null, "imported"), .{ .name = "f", .qualifier = "lib.S" }, "no current `pub fn` member"); // rule 2
+    try expectUnresolvedCall(&snapshot, from(&snapshot, null, "receiver"), .{ .name = "f" }, "no current `pub fn` member"); // rule 3
+    // A nested `@"R"` collides with the top-level `R` (Zig: ambiguous reference).
+    try expectUnresolvedCall(&snapshot, from(&snapshot, "U", "typed"), .{ .name = "get" }, "ambiguous reference");
+    // Neither duplicate is labelled exported.
+    var fs = snapshot.entitiesMatching(.{ .kind = .definition, .path = provider_path });
+    while (fs.next()) |entity| {
+        const name = entity.identity.name orelse continue;
+        if (std.mem.eql(u8, name, "f") or std.mem.eql(u8, name, "@\"f\"")) {
+            try testing.expect(entity.extension.get("zig.export") == null);
+        }
+    }
+}
+
+test "a quoted identifier whose string literal does not decode collides with every name" {
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+    try tree.write("app/bad.zig",
+        \\const S = struct {
+        \\    v: u32,
+        \\    fn f() u32 {
+        \\        return 1;
+        \\    }
+        \\    fn @"\q"() u32 {
+        \\        return 2;
+        \\    }
+        \\};
+        \\fn call() u32 {
+        \\    return S.f() + S.@"\q"();
+        \\}
+        \\
+    );
+    _ = try tree.rescan();
+    var snapshot = try tree.index.publish();
+    defer snapshot.deinit();
+    const call = definitionIn(&snapshot, "app/bad.zig", null, "call").?;
+    try testing.expectEqual(@as(usize, 0), snapshot.countRelationships(.{ .kind = .calls, .source = call.id, .resolution = .fact }));
+    try expectUnresolvedCall(&snapshot, call, .{ .name = "f" }, "not its only declaration or field");
+    try expectUnresolvedCall(&snapshot, call, .{ .name = "@\"\\q\"" }, "does not decode");
+}
+
 const session_path = imports_dir ++ "session.zig";
 const wire_path = imports_dir ++ "wire.zig";
 const util_path = imports_dir ++ "support/util.zig";

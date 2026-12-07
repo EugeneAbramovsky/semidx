@@ -63,26 +63,49 @@ pub const Imports = struct {
 
     /// Replaces what `unit` reads with `paths`, the root-relative Zig paths its
     /// imports name and no live Zig unit has.
+    ///
+    /// Each path is recorded in both directions or in neither: everything a
+    /// path needs is allocated before either list changes, so an allocation
+    /// failure leaves the reads recorded so far consistent, and `forget` and a
+    /// later `replace` find exactly them.
     pub fn replace(self: *Imports, unit: model.SourceUnitId, paths: []const []const u8) Allocator.Error!void {
         self.forget(unit);
         if (paths.len == 0) return;
         const slot = try self.reads.getOrPut(self.gpa, unit);
         if (!slot.found_existing) slot.value_ptr.* = .empty;
-        for (paths) |path| {
-            const key = try pathKey(self.gpa, path);
-            const entry = self.readers.getOrPut(self.gpa, key) catch |err| {
-                self.gpa.free(key);
-                return err;
-            };
-            if (entry.found_existing) {
-                self.gpa.free(key);
-            } else {
-                entry.value_ptr.* = .empty;
-            }
-            if (std.mem.indexOfScalar(model.SourceUnitId, entry.value_ptr.items, unit) != null) continue;
-            try entry.value_ptr.append(self.gpa, unit);
-            try slot.value_ptr.append(self.gpa, entry.key_ptr.*);
+        const keys = slot.value_ptr;
+        // An empty list left by a failure below is harmless: `forget` removes
+        // it, and nothing reads it.
+        try keys.ensureUnusedCapacity(self.gpa, paths.len);
+        for (paths) |path| try self.note(unit, keys, path);
+    }
+
+    /// Records one read in both directions, or changes nothing on failure.
+    fn note(self: *Imports, unit: model.SourceUnitId, keys: *std.ArrayList([]const u8), path: []const u8) Allocator.Error!void {
+        const key = try pathKey(self.gpa, path);
+        const entry = self.readers.getOrPut(self.gpa, key) catch |err| {
+            self.gpa.free(key);
+            return err;
+        };
+        if (entry.found_existing) {
+            self.gpa.free(key);
+        } else {
+            entry.value_ptr.* = .empty;
         }
+        if (std.mem.indexOfScalar(model.SourceUnitId, entry.value_ptr.items, unit) != null) return;
+        entry.value_ptr.ensureUnusedCapacity(self.gpa, 1) catch |err| {
+            // A key this call created has no reader yet; take it back.
+            if (entry.value_ptr.items.len == 0) {
+                entry.value_ptr.deinit(self.gpa);
+                const owned = entry.key_ptr.*;
+                _ = self.readers.remove(owned);
+                self.gpa.free(owned);
+            }
+            return err;
+        };
+        // Both appends now fit: `replace` reserved a slot in `keys` per path.
+        entry.value_ptr.appendAssumeCapacity(unit);
+        keys.appendAssumeCapacity(entry.key_ptr.*);
     }
 
     /// Drops every read of `unit`, freeing a key no importer reads any more.
@@ -136,4 +159,71 @@ test "an importer's reads are replaced on reanalysis and dropped on removal" {
     try testing.expectEqual(@as(usize, 0), imports.readersOf(two).len);
     try testing.expectEqual(@as(u32, 0), imports.readers.count());
     try testing.expectEqual(@as(u32, 0), imports.reads.count());
+}
+
+/// Every reader recorded under a key has that key among its reads, every read
+/// names a key that records the reader, and no key is left without readers.
+fn expectConsistent(imports: *const Imports) !void {
+    var lists = imports.readers.iterator();
+    while (lists.next()) |entry| {
+        try testing.expect(entry.value_ptr.items.len != 0);
+        for (entry.value_ptr.items) |unit| {
+            const keys = imports.reads.getPtr(unit) orelse return error.TestReaderWithoutReads;
+            for (keys.items) |key| {
+                if (key.ptr == entry.key_ptr.ptr) break;
+            } else return error.TestReaderWithoutReverseRead;
+        }
+    }
+    var reads = imports.reads.iterator();
+    while (reads.next()) |entry| {
+        for (entry.value_ptr.items) |key| {
+            const readers = imports.readers.getPtr(key) orelse return error.TestReadWithoutKey;
+            if (std.mem.indexOfScalar(model.SourceUnitId, readers.items, entry.key_ptr.*) == null) return error.TestReadWithoutReader;
+        }
+    }
+}
+
+test "a replace interrupted by an allocation failure stays consistent, and a retry and forget leave nothing behind" {
+    const a: model.SourceUnitId = @fromBackingInt(1);
+    const b: model.SourceUnitId = @fromBackingInt(2);
+    const paths = [_][]const u8{ "x/one.zig", "x/two.zig", "x/three.zig" };
+    var induced: usize = 0;
+    for ([_]bool{ false, true }) |on_resize| {
+        var index: usize = 0;
+        while (true) : (index += 1) {
+            var failing = std.testing.FailingAllocator.init(
+                testing.allocator,
+                if (on_resize) .{ .resize_fail_index = index } else .{ .fail_index = index },
+            );
+            var imports = Imports.init(failing.allocator());
+            defer imports.deinit();
+
+            // `b` shares a key with `a`, so a failure can land on a new key or
+            // on one another importer already reads.
+            const outcome = if (imports.replace(b, paths[0..1])) |_| imports.replace(a, &paths) else |err| err;
+            if (!failing.has_induced_failure) {
+                try outcome;
+                break;
+            }
+            induced += 1;
+            try testing.expectError(error.OutOfMemory, outcome);
+            try expectConsistent(&imports);
+
+            // With failures switched off the retry records every read;
+            // forgetting both importers then empties both maps.
+            failing.fail_index = std.math.maxInt(usize);
+            failing.resize_fail_index = std.math.maxInt(usize);
+            try imports.replace(b, paths[0..1]);
+            try imports.replace(a, &paths);
+            try expectConsistent(&imports);
+            const one = try pathKey(testing.allocator, "x/one.zig");
+            defer testing.allocator.free(one);
+            try testing.expectEqual(@as(usize, 2), imports.readersOf(one).len);
+            imports.forget(a);
+            imports.forget(b);
+            try testing.expectEqual(@as(u32, 0), imports.readers.count());
+            try testing.expectEqual(@as(u32, 0), imports.reads.count());
+        }
+    }
+    try testing.expect(induced > 4);
 }

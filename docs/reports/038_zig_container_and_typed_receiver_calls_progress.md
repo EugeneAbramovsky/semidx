@@ -425,3 +425,96 @@ Completed review fix cycles: **0**. The plan remains in progress.
 Fix quality is not applicable to the initial review. Rerun the focused F2 and
 F3 probes and the affected regression lanes after fixes. The closure updates
 remain pending acceptance.
+
+### Review Fix Cycle 1, 2026-12-06
+
+Fixes for F2 and F3 on top of `9604500`. F1 stays open outside the plan and
+was not touched.
+
+#### F2: Names Compare As Zig Reads Them
+
+Root cause: every name the frontend collected or compared was the source
+spelling, so `f` and `@"f"` counted as two names although Zig 0.17.1 reads
+them as one. Uniqueness, absence, and lookup checks in all three rules could
+therefore prove a uniqueness the compiler denies.
+
+Fix, in [`src/frontends/zig.zig`](../../src/frontends/zig.zig):
+
+- `identifierName` reads an identifier as Zig does: `@"..."` is decoded with
+  the standard library's string-literal parser, any other spelling is itself.
+  A quoted identifier that does not decode, or decodes to nothing, has no
+  known name.
+- Every name collected for a check (top-level names and declared names,
+  container names and declarations, members, parameters, body bindings,
+  import aliases, written receiver types) and every name read from a callee is
+  compared in that form. Identity still uses the written spelling, so no
+  entity's identity changes.
+- A name with no known name collides with every other in uniqueness and
+  absence checks, so such a scope proves nothing; a callee or receiver type
+  written with one is refused with its own explanation.
+- The provider side ([`src/frontends/root.zig`](../../src/frontends/root.zig))
+  decodes exported container and member names the same way when it reads
+  them from the graph, and leaves out a name that does not decode.
+
+The ADR 006 bare and relative-import rules share the collected names, so the
+same correction applies to them: a `fn f` beside a `fn @"f"` is no longer a
+unique target or export there either.
+
+Tests in [the vertical slice tests](../../tests/vertical_slice_test.zig):
+
+- "zig names compare as Zig reads them, so a quoted duplicate leaves the call
+  unresolved under every rule": with the provider declaring `f` once, Rule 2
+  and Rule 3 resolve `lib.S.f(p)` and `p.f()`; adding `pub fn @"f"` withdraws
+  both after one importer invalidation, and a fresh index agrees. Rule 1
+  refuses `Local.f()` beside `fn @"f"`; a nested `const @"R"` makes a receiver
+  typed `R` ambiguous; unique names resolve however they are written
+  (`@"h"` called as `h`, `g` called as `@"g"`, a receiver typed `@"R"`), and
+  the importer has exactly the 6 expected facts.
+- "a quoted identifier whose string literal does not decode collides with
+  every name".
+
+#### F3: Path Reads Recorded In Both Directions Or Neither
+
+Root cause: `Imports.replace` appended the importer to a path's reader list
+and then allocated its reverse entry; a failure between the two left a
+reader that `forget` could not find, and a retry skipped the reverse entry
+because the reader was already listed. A failure after creating a key left
+it empty.
+
+Fix, in [`src/frontends/zig_imports.zig`](../../src/frontends/zig_imports.zig):
+`replace` reserves one reverse slot per path before recording any, and each
+read allocates its key and its reader slot before either list changes; a key
+it created is taken back if the reader slot cannot be allocated. Both appends
+then cannot fail.
+
+Test: "a replace interrupted by an allocation failure stays consistent, and a
+retry and forget leave nothing behind" injects a failure at every allocation
+and every resize index of two overlapping `replace` calls with
+`std.testing.FailingAllocator`, checks that both directions agree and that no
+key is empty, retries with failures off, and checks that forgetting both
+importers empties both maps.
+
+#### Before And After
+
+| Finding | Before the fix | After the fix |
+| --- | --- | --- |
+| F2 | With `src/frontends/zig.zig` and `src/frontends/root.zig` from `9604500` and the new tests, both F2 tests fail: the duplicate test at its check that `imported -> S.f` is gone after `pub fn @"f"` is added (the false fact is still current), and the undecodable test at its check that `call` has no fact | Both pass |
+| F3 | With the `9604500` `replace`, the F3 test fails at its consistency check (an empty key after an injected failure) | Passes |
+
+#### Verification
+
+| Command | Result |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Zig 0.17.1 matches the pin |
+| `zig fmt --check build.zig src tests` | clean |
+| `zig build test-core --summary all` | 6/6 steps succeeded |
+| `zig build test-core -Dgrammars-dir=/nonexistent --summary all` | 6/6 steps succeeded |
+| `zig build test --summary all` | 26/26 steps succeeded; 413 of 414 tests passed, 1 skipped (as before) |
+| `zig build test-mcp --summary all` | 15/15 steps succeeded |
+| `zig build preview-gate` | exit 0; 48 `gate: hard pass`, no `gate: FAIL`; recovery profile 32 failure points, 29 rebuilds in each mode |
+| ReleaseSafe build of the fix, Stage 3 replay driver on the `f8b63fd` copy | C1-C3 `found` and C4 `no_path`, unchanged; exit 0 |
+| ReleaseSafe build of the fix, Stage 3 edit-history driver | all five steps identical to fresh processes, and line for line identical to the pre-fix history |
+| Full `semidx_health` on the copy | 9,464 fact and 10,934 unresolved assertions, diagnostics unchanged |
+
+Fix cycle 1 is complete and awaits the follow-up review. F1 remains open
+outside Plan 038.
