@@ -38,8 +38,16 @@ publish a new version only to correct the name.
 
 ## Acceptance Direction
 
-With the next preview, build the npm package and `server.json` with the
-corrected name and publish the npm version before the registry entry. Then
+Use a plain `0.x.y` product version for the next public release, with a `v`
+prefix only in the Git tag. For the existing `0.1.0` line, `v0.1.0` follows
+`v0.1.0-preview.5` in SemVer order. Choose the release number when its changes
+are known. The npm `preview` dist-tag used by the current install instructions
+is independent of the version suffix and can point to a plain `0.x.y` release.
+Keep the published tags and versions as recorded. [SemVer 2.0.0](https://semver.org/)
+
+Build the npm package and `server.json` with the corrected name. Check that
+the package version and both `server.json` version fields match the product
+version. Publish the npm version before the registry entry. Then
 run `mcp-publisher validate` and `mcp-publisher publish`, authenticated as
 `EugeneAbramovsky`, and confirm that the public registry entry names the
 exact npm version. Close this follow-up with that release's evidence.
