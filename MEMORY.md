@@ -217,7 +217,8 @@ documents that own history, rationale, and evidence.
   release; history belongs to the [release notes](docs/releases/v0.1.0-preview.4.md).
 - `0.1.0-preview.5` (macOS 15+ arm64, `3a29aef`) is published as a GitHub
   prerelease, npm `semidx` and Homebrew `eugeneabramovsky/tap/semidx`, built by
-  `scripts/package-release.sh`; the MCP Registry listing waits for preview.6.
+  `scripts/package-release.sh`; the MCP Registry listing waits for the next
+  preview ([Follow-up 031](docs/followups/031_mcp_registry_listing_namespace_case.md)).
 
 ## What Does Not Exist
 
@@ -311,8 +312,8 @@ documents that own history, rationale, and evidence.
   and keep dogfood-only coverage such as [006](docs/followups/006_zig_cross_unit_and_member_calls.md) behind application needs.
 - [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
   closed after independent verification of the Swift fixes and seven paths.
-- Active: [Plan 037](docs/plans/037_first_installable_mcp_preview.md) closure,
-  after the published preview and the README quick start.
+- [Plan 037](docs/plans/037_first_installable_mcp_preview.md) closed after the
+  verified public installs and the README quick start.
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.

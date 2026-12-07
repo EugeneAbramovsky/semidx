@@ -9,7 +9,8 @@ updated: "2026-12-06"
 
 # Local MCP Preview
 
-How to build, start, and use `semidx-mcp`, and exactly what its tools return.
+How to install or build, start, and use `semidx-mcp`, and exactly what its
+tools return.
 
 **Status: experimental and local-only.** `semidx-mcp` is a consumer of the
 semantic graph ([ADR 005](../adr/005_add_zig_frontend_and_local_mcp_preview.md)).
@@ -62,9 +63,29 @@ You must not infer:
   returned. A narrowing hint is usage guidance, not a claim about the graph;
 - that result fields are a stable interface.
 
+## Install
+
+`0.1.0-preview.5` is prebuilt for macOS 15 or later on Apple silicon. Every
+channel installs the same `semidx-mcp` binary, which links only system
+libraries and needs no Zig, tree-sitter or Node at run time:
+
+| Channel | Command |
+| --- | --- |
+| Homebrew | `brew install eugeneabramovsky/tap/semidx` |
+| npm | `npm install -g semidx@preview` |
+| GitHub Release | `semidx-0.1.0-preview.5-macos-arm64.tar.gz` and its `.sha256` from the [`v0.1.0-preview.5` release](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.1.0-preview.5) |
+
+`semidx-mcp --version` prints `semidx-mcp 0.1.0-preview.5`. npm refuses the
+package on other platforms with `EBADPLATFORM`. The binary is ad hoc signed
+and not notarized: an archive downloaded with a web browser can be refused
+by Gatekeeper until its quarantine attribute is removed. The
+[release notes](../releases/v0.1.0-preview.5.md) give the digests and the
+remedy. On any other platform, build from source; this release verifies
+only the macOS arm64 binary.
+
 ## Build
 
-The preview is built from source. Prerequisites:
+The preview also builds from source. Prerequisites:
 
 - The exact Zig version in [`.zigversion`](../../.zigversion).
   Run `./scripts/check-zig-version.sh` before building.
@@ -150,8 +171,15 @@ Streams and exit status:
 ## Configure A Local Client
 
 Any MCP client that launches stdio servers from a command and arguments can
-start it. For clients that read an `mcpServers` map, such as a project
-`.mcp.json`:
+start it. For Claude Code with an installed `semidx-mcp`, from the root of the
+repository to index:
+
+```sh
+claude mcp add --transport stdio --scope local semidx -- "$(command -v semidx-mcp)" --root "$PWD"
+```
+
+For clients that read an `mcpServers` map, such as a project `.mcp.json`, use
+the installed `semidx-mcp` or, from a source build, the stable launcher:
 
 ```json
 {
