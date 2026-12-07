@@ -361,8 +361,7 @@ the SSH session, and `spctl --assess --type exec` reported it `rejected`.
 ### macOS 15.0 Guest, Build 24A335
 
 The operator chose to create a guest from Apple's
-`UniversalMac_15.0_24A335_Restore.ipsw`, which Apple no longer signs. Its
-SHA-1 `24fb273caae55fe9f878f8b3edc32e1be119379a` matched the published one,
+`UniversalMac_15.0_24A335_Restore.ipsw`. Its SHA-1 `24fb273caae55fe9f878f8b3edc32e1be119379a` matched the published one,
 and `tart create --from-ipsw` installed it. The operator completed Setup
 Assistant by hand and enabled Remote Login; passwordless `sudo` was then
 added for the Homebrew installer, as the cirruslabs images have it. The guest
