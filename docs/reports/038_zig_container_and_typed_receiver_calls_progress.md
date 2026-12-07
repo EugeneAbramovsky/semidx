@@ -122,7 +122,7 @@ The initial sync reports the startup scan because nothing changed since it.
 
 ### Compiler Probes And Grammar Shapes
 
-Twenty-five probes on Zig 0.17.1 and the pinned grammar's parameter-type
+Twenty-eight probes on Zig 0.17.1 and the pinned grammar's parameter-type
 shapes are in the
 [evidence file](038_zig_container_and_typed_receiver_calls_evidence/README.md).
 All positive probes select the intended declaration over a same-name decoy.
@@ -139,7 +139,10 @@ The findings that shaped the decision:
 - Non-`pub` members and containers are invisible across files (n01, n02, n13).
 - Zig rejects locals, parameters and captures that shadow a declaration or the
   receiver parameter (n03, n04, n15, n16), and an inner container declaration
-  that collides with an outer one in use (p07).
+  that collides with an outer one in use (p07). A declaration only the
+  enclosing container makes is what the name means there (p09). Fields are
+  not in lexical scope: a field named like a top-level container or like a
+  parameter changes neither (p08, p10).
 - Zig analyzes only referenced bodies (n17); `usingnamespace` no longer parses
   (n18).
 - The pinned grammar parses `*alias.T` as `(*alias).T` and cannot parse
@@ -166,6 +169,29 @@ plan text stands:
 
 The frozen cards contain a useful in-scope cross-file path (C1) and two
 typed-receiver paths (C2, C3), so no scope decision is needed.
+
+### ADR 031 Revision Before Acceptance, 2026-12-06
+
+Operator review asked whether leaving the p07 case unresolved is right. It
+is: Zig rejects the name as ambiguous, so no target exists and any fact would
+be false. Probes p08-p10 then showed that the first draft over-refused. Its
+shared check and its receiver-name check counted every member of the enclosing
+container, fields included, although fields are not in lexical scope. A
+receiver parameter named like a field of its container, a common Zig style
+(`Server.init` takes `options` and `Server` has a field `options`), would have
+stayed unresolved although Zig resolves it exactly. The operator approved the
+revision:
+
+- both checks count only the enclosing container's `fn`, `const`, and `var`
+  declarations, not its fields (p08, p10);
+- a refusal for a container declaration names its case: ambiguous with the top
+  level (p07) or a nested declaration outside the rules (p09);
+- p08-p10 join the evidence file and the ADR's rule-to-probe table.
+
+The existing ADR 006 bare-call rule counts fields the same way. That is
+implemented behavior outside this plan's scope, recorded in
+[Follow-up 006](../followups/006_zig_cross_unit_and_member_calls.md) rather
+than changed here.
 
 ### Verification
 

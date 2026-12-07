@@ -35,6 +35,9 @@ an unreferenced body is not checked.
 | `p05_callable_field.zig` | `x.f()` on a function-valued field, with a top-level `f` decoy | `compiles; All 1 tests passed.` |
 | `p06_self_alias_and_anytype.zig` | Receiver slots written `*const Self` (`@This()` alias) and `anytype` | `compiles; All 1 tests passed.` |
 | `p07_inner_decl_same_name.zig` | A container declaration with the name of a top-level container, used inside it | `error: ambiguous reference` |
+| `p08_field_same_name.zig` | A field with the name of a top-level container, and `S.f()` inside that field's struct | `compiles; All 1 tests passed.` (the top-level `S.f`) |
+| `p09_inner_only.zig` | `S.f()` where only the enclosing container declares `S` | `compiles; All 1 tests passed.` (the nested `T.S.f`) |
+| `p10_parameter_named_like_field.zig` | A receiver parameter named like a field of the enclosing container | `compiles; All 1 tests passed.` |
 | `n01_imported_private_member.zig` | `alias.S.hidden()` to a non-`pub` member | `error: 'hidden' is not marked 'pub'` |
 | `n02_imported_private_container.zig` | `alias.Hidden.f()` through a non-`pub` container | `error: 'Hidden' is not marked 'pub'` |
 | `n03_local_shadows_container.zig` | A local constant with a top-level container's name | `error: local constant shadows declaration of 'S'` |
@@ -286,6 +289,66 @@ const T = struct {
 test "a container declaration with an outer declaration's name" {
     try std.testing.expectEqual(@as(u32, 2), T.g());
     _ = S;
+}
+```
+
+### `p08_field_same_name.zig`
+
+```zig
+const std = @import("std");
+const S = struct {
+    fn f() u32 {
+        return 1;
+    }
+};
+const T = struct {
+    S: u32,
+    fn g() u32 {
+        return S.f();
+    }
+};
+test "a field with a top-level container's name does not hide it" {
+    try std.testing.expectEqual(@as(u32, 1), T.g());
+}
+```
+
+### `p09_inner_only.zig`
+
+```zig
+const std = @import("std");
+const T = struct {
+    const S = struct {
+        fn f() u32 {
+            return 2;
+        }
+    };
+    fn g() u32 {
+        return S.f();
+    }
+};
+test "an inner declaration alone is what the name means" {
+    try std.testing.expectEqual(@as(u32, 2), T.g());
+}
+```
+
+### `p10_parameter_named_like_field.zig`
+
+```zig
+const std = @import("std");
+const S = struct {
+    v: u32,
+    fn get(self: S) u32 {
+        return self.v;
+    }
+};
+const T = struct {
+    s: S,
+    fn g(s: S) u32 {
+        return s.get();
+    }
+};
+test "a parameter named like a field of the enclosing container" {
+    try std.testing.expectEqual(@as(u32, 3), T.g(.{ .v = 3 }));
 }
 ```
 

@@ -47,8 +47,13 @@ as today. A name `N` written in that body or in that function's parameter list
 
 - no parameter or body binding of the function is named `N` (the existing
   binding collection, scope ignored);
-- for a member function, the enclosing container declares no member named `N`
-  and has no `usingnamespace` (Probe p07);
+- for a member function, the enclosing container has no `usingnamespace` and
+  declares no `fn`, `const`, or `var` named `N`. Its fields do not count: a
+  field is reached only through a value, so it neither hides nor collides with
+  a name (Probe p08). When the container does declare `N`, the unresolved
+  explanation says which case applies: the top level declares `N` too, which
+  Zig rejects as an ambiguous reference (Probe p07), or only the container
+  does, so `N` names a nested declaration outside these rules (Probe p09);
 - the unit has no `usingnamespace`; and
 - the unit's top level declares `N` exactly once.
 
@@ -107,8 +112,9 @@ The receiver:
 - `p` is a parameter of the enclosing covered function, written `p: <type>`
   with no `comptime` or other modifier, and `p` is bound exactly once in that
   function, by the parameter itself (Probes n15, n16);
-- the enclosing container, if any, and the unit's top level declare no
-  member or declaration named `p`; and
+- neither the unit's top level nor the enclosing container, if any, declares
+  a `fn`, `const`, or `var` named `p`; a field named `p` does not count
+  (Probe p10); and
 - `<type>` has one of the shapes below. A pointer shape is a `pointer_type`
   whose anonymous tokens are exactly `*` or `*` `const`. Every other shape,
   including `[*]T`, `[]T`, `?*T`, `*volatile T`, `*align(n) T`, `*allowzero T`,
@@ -214,9 +220,10 @@ or comptime-dependent target selection.
 The rules follow Zig's own lookup. A container name in a function body
 denotes one declaration, because Zig rejects locals and parameters that shadow
 a declaration (Probes n03, n04) and rejects a container declaration that
-collides with an outer one in use (Probe p07). A struct cannot hold a field and
-a declaration of one name (Probe n05), so a name declared once as a `fn` is the
-member `x.f` selects. A non-`pub` declaration is invisible from another file
+collides with an outer one in use (Probe p07). Fields are not in lexical scope,
+so a field named like a type or a parameter changes neither (Probes p08, p10).
+A struct cannot hold a field and a declaration of one name (Probe n05), so a
+name declared once as a `fn` is the member `x.f` selects. A non-`pub` declaration is invisible from another file
 (Probes n01, n02, n13). A receiver call passes the receiver as the first
 argument and adjusts only between a value and a single pointer level, refusing
 to drop `const` (Probes p03, n06, n07, n11, n12). The frontend refuses wherever
@@ -272,11 +279,11 @@ each mapped to a rule above, and the baseline replay in the progress log.
 
 | Rule | Positive probe | Neighboring negative probes |
 | --- | --- | --- |
-| Shared checks | p01, p03 | p07, n03, n04, n15, n16 |
+| Shared checks | p01, p03, p08, p10 | p07, p09, n03, n04, n15, n16 |
 | Direct callable member | p01, p02 | p05, n05, n14 |
-| 1 Same-file container | p01 | p07, n03, n05, n14 |
+| 1 Same-file container | p01, p08 | p07, p09, n03, n05, n14 |
 | 2 Imported container | p02 | n01, n02 |
-| 3 Typed receiver | p03, p04 | p06, n06, n07, n08, n10, n11, n12, n13 |
+| 3 Typed receiver | p03, p04, p10 | p06, n06, n07, n08, n10, n11, n12, n13 |
 
 Plan 038 must add fixtures in the
 [vertical slice tests](../../tests/vertical_slice_test.zig) for each row,
