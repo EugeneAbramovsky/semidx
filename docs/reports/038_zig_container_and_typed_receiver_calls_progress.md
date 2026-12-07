@@ -284,10 +284,8 @@ frontend runs, so no rule can produce a fact (code reading, not a test).
 
 ## Stage 3: Replay And Close
 
-Status: **replay completed; the final review and closure are pending**. The
-plan reviews the result before the closure updates (capability matrix, MCP
-reference, README score and example, `MEMORY.md`, Follow-up 006), so those wait
-for the review.
+Status: **replay completed; final review blocked closure**. See the review
+below for the required fixes and verification.
 
 Binary: `zig build install -Doptimize=ReleaseSafe -p <scratch>` at `1bad47f`,
 `semidx-mcp 0.1.0-preview.5`, default configuration. Root: the same
@@ -348,10 +346,82 @@ Same driver and blocks as Stage 0, on the same copy.
 The 663 assertions that moved from unresolved to fact are the whole change in
 assertion counts.
 
-### Next Step
+### Final Review
 
-The final review of `1bad47f` and this log, with the
-[review rubric](../agent-policy/testing.md#review-quality-rubric). After it:
-the closure updates the plan lists, `./scripts/check-plan-status.sh`,
-`./scripts/check-register-status.sh`, and the decision on F1.
+Reviewed `1bad47f` (Stages 1–2), `8d71cc6` (Stage 3 evidence), and ADR 031
+against the frozen `f8b63fd` cases. Acceptance is **blocked** on F2 and F3.
+Completed review fix cycles: **0**. The plan remains in progress.
 
+#### Confirmed Findings
+
+- **F2 (P1, open).** The new call rules count source spellings as Zig names.
+  A struct containing both `pub fn f(_: S) void {}` and
+  `pub fn @"f"(_: S) void {}` still appears to declare one `f` under
+  [container scope collection](../../src/frontends/zig.zig#L682) and the
+  [callability check](../../src/frontends/zig.zig#L728). Zig 0.17.1 rejects
+  the duplicate. The ReleaseSafe server emits a current Rule 1 fact for a
+  same-file `S.f()` with equivalent duplicate declarations. It also emits
+  current Rule 2 and Rule 3 facts for `lib.S.f(p)` and `p.f()` with
+  `p: lib.S` after the equivalent duplicate is added to the imported provider.
+  The scan invalidates the importer once and the fresh process returns the
+  same false facts. A nested `const @"S"` colliding with a top-level `S`
+  likewise yields a Rule 3 fact where Zig reports an ambiguous receiver type.
+  Compare Zig identifier meanings for lexical checks and duplicate counts,
+  or conservatively decline a proof when a quoted spelling could collide.
+  Cover the three rules and preserve a neighboring unique-name positive case.
+- **F3 (P2, open).** [Registration of missing-path reads](../../src/frontends/zig_imports.zig#L66)
+  appends a reader to the forward list before allocating its reverse entry.
+  A standalone `zig test` with `std.testing.FailingAllocator` at allocation
+  index 4 returns `OutOfMemory` from the reverse append. `forget` leaves one
+  reader registered for `x.zig`, and a successful retry skips the reverse
+  append because the forward reader is already there. The next `forget`
+  still leaves one reader. Failure at index 3 leaves an empty owned key.
+  A retained live reader can be reanalyzed when an old path appears even
+  after it has stopped importing that path. The MCP recovery lane rebuilds
+  after a failed reconcile. Make replacement preserve both directions on
+  failure and prove cleanup after a retry with an allocation-injection test.
+- **F1 (P2, open, pre-existing).** The default-budget `semidx-dev` file-argument
+  path independently confirmed the cross-unit effect. A valid `b.zig` is
+  current when indexed alone. After a cancelled Zig parse of an 8,454,350-byte
+  file, `b.zig` loses its definition and is left pending with `analysis_failed`.
+  This is a second manifestation of the original false `confirmed_absence`
+  probe. The missing reset in [the parser adapter](../../src/frontend/tree_sitter.zig#L107)
+  predates this plan. The default MCP repository scan omits files at or above
+  [4 MiB](../../src/source/scan.zig#L46), so the direct file-argument path was
+  used to reach the 8 MiB parse budget. The disposition remains open outside
+  Plan 038.
+
+#### Independent Checks
+
+- `./scripts/check-zig-version.sh` matched Zig 0.17.1. The ReleaseSafe install,
+  `zig build test --summary all`, `zig build test-mcp --summary all`,
+  `zig build preview-gate`, and `zig fmt --check build.zig src tests` exited 0.
+  The repository-copy recovery profile exercised 32 allocation failure points
+  and 29 rebuilds in each failure mode. Plan and register checks found no drift.
+- Replayed C1–C4 through the ReleaseSafe binary on `git archive f8b63fd`.
+  All five states matched fresh processes on source locations, targets,
+  resolution, and provenance after discarding process-specific ids and
+  snapshot fields. Invalidations were 1 for each provider edit and 0 for each
+  same-file signature edit. A separate absent-import retarget probe woke no
+  reader when the abandoned path appeared and exactly one when the provider
+  moved to the new path. The final result agreed with a fresh process.
+- Closed the unavailable-parser verification gap with a disposable
+  ReleaseSafe build. A copied generated Zig grammar advertised ABI 255, so
+  the real tree-sitter runtime rejected it while the other six parsers remained
+  available. A provider and importer exercising all three new call forms
+  were pending with two `analysis_unavailable` diagnostics and no Zig
+  definitions. Each stdio probe exited 0. Stage 3 timing figures were reviewed
+  from the recorded runs.
+
+#### Review Quality Rubric
+
+| Implementation criterion | Score | Evidence |
+| --- | ---: | --- |
+| Semantic correctness | 0 | F2 demonstrates current false facts from all three new rules despite correct positive controls. |
+| Supported coverage | 2 | The vertical-slice rule matrix and independent C1–C4 replay cover same-file, imported, typed-receiver, and `anytype` boundary behavior. The isolated ABI check covers unavailable Zig analysis. |
+| Incremental equivalence | 2 | All five replay states agree with fresh processes, including disappearance and restoration. The exact-path retarget probe agrees with a fresh process after the move. |
+| Failure handling | 1 | The MCP recovery gate passes and a rejected grammar gives honest unavailability. F3 demonstrates inconsistent reader ownership after allocation failure in the frontend. |
+
+Fix quality is not applicable to the initial review. Rerun the focused F2 and
+F3 probes and the affected regression lanes after fixes. The closure updates
+remain pending acceptance.
