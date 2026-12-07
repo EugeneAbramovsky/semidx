@@ -307,9 +307,11 @@ documents that own history, rationale, and evidence.
 - Build the application's first end-to-end workflow for explaining a call path
   using the preview query delivered by
   [Plan 032](docs/plans/032_bounded_call_paths_for_impact_analysis.md).
-  Prioritize indexer improvements by gaps that repeatedly block real work in
-  that workflow. Follow [the adoption strategy](docs/design/002_product_adoption_strategy.md)
-  and keep dogfood-only coverage such as [006](docs/followups/006_zig_cross_unit_and_member_calls.md) behind application needs.
+  Follow [the adoption strategy](docs/design/002_product_adoption_strategy.md)
+  and prioritize further coverage by gaps that repeatedly block real work.
+- [Plan 038](docs/plans/038_zig_container_and_typed_receiver_calls.md) is the
+  next language coverage priority. Its real-source replay on semidx targets
+  direct container and typed receiver calls in the default Zig frontend.
 - [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
   closed after independent verification of the Swift fixes and seven paths.
 - [Plan 037](docs/plans/037_first_installable_mcp_preview.md) closed after the
