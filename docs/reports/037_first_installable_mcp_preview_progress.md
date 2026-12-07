@@ -386,3 +386,65 @@ the release notes already describe this case and its workaround.
 
 Stage 2 for candidate 2 is complete on the advertised minimum OS. Stage 3
 waits for the operator's instruction.
+
+## Stage 3 — Publish And Verify The Public Install Paths, 2026-12-06
+
+Status: complete for GitHub Releases, npm and Homebrew. The MCP Registry
+listing failed and is deferred to the next preview by operator decision.
+
+The operator authorized Stage 3 and chose to push `dev` with the tag, so the
+release text can link to the candidate 2 evidence. `dev` was pushed as
+`79cde25` (`origin/dev` `4fe4834..79cde25`, fast-forward). The annotated tag
+`v0.1.0-preview.5` (`0de0465`) points at `3a29aef`, the commit the candidate
+was built from. The `gh` token belongs to `EugeneAbramovsky` (user id
+74620139); `gh auth status` still shows the account's former login
+`EvgeniyA777`.
+
+Every public check ran on the macOS 27 host from the public addresses.
+
+| Channel | Publication | Public check |
+| --- | --- | --- |
+| GitHub Releases | [`v0.1.0-preview.5`](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.1.0-preview.5), prerelease, not marked latest; author and asset uploader `EugeneAbramovsky`; assets: the archive and its `.sha256`. The body is the release notes with links made absolute on `dev` | Archive downloaded from the release URL without authentication: SHA-256 `cdb01a76…80a7b7`, equal to the `.sha256` asset and to the API `digest`; extracted `bin/semidx-mcp` `ce039061…e4e55a`, `--version` `semidx-mcp 0.1.0-preview.5` |
+| Homebrew | New public repository [`EugeneAbramovsky/homebrew-tap`](https://github.com/EugeneAbramovsky/homebrew-tap), commit `30b72cc` with `Formula/semidx.rb` (the candidate's release formula, unchanged), a README, and the `.pre-commit-config.yaml` the operator's global pre-commit hook adds to every new repository | Homebrew 7.0.19: `brew install eugeneabramovsky/tap/semidx` exit 0 without a trust step, though `brew tap-info` lists the tap as `Untrusted`; installed binary `ce039061…e4e55a`, `--version` `semidx-mcp 0.1.0-preview.5`; `brew test` exit 0; keg holds `LICENSE` and `share/doc/semidx/THIRD_PARTY_NOTICES.md`. Uninstalled and untapped afterwards |
+| npm | `npm publish` of the candidate tarball with `--tag preview --access public`, by `eugene.abramovsky` after browser authentication of the account's second factor | Registry: dist-tags `latest` and `preview` both `0.1.0-preview.5`; `_npmUser` `eugene.abramovsky`; `mcpName`, `os`, `cpu` and `bin` as packed; `dist.shasum` `674ff042…`, the SHA-1 of the candidate tarball. Tarball downloaded from the registry: SHA-256 `4ab3e4fe…a9b3fa`. `npm install -g semidx@preview` into a new prefix with a new cache: binary `ce039061…e4e55a`, `--version` `semidx-mcp 0.1.0-preview.5`, stdio exit 0 with 2 responses, `serverInfo.version` `0.1.0-preview.5`, `semidx_sync` `isError:false`, 0 non-protocol stdout lines |
+| MCP Registry | `mcp-publisher` 1.8.23: `validate` reported `server.json` valid; `login github` succeeded; `publish` returned 403 | Not listed. See below |
+
+npm, observed and not explained: `npm publish` first created a version
+`0.0.0-stage` ("Temporary package placeholder for staged publishing"), with
+`latest` on it, and reported that the package was being processed. About 80
+seconds later `0.1.0-preview.5` appeared and both dist-tags moved to it. The
+placeholder stays in the version list. A first attempt with a one-time code
+failed with `EOTP` and published nothing.
+
+### MCP Registry Failure
+
+The registry refused `io.github.eugeneabramovsky/semidx`: the account may
+publish `io.github.EugeneAbramovsky/*`, and the namespace comparison is
+case-sensitive. The Preconditions check above assumed a case-insensitive
+namespace. The published npm package declares the lowercase name as
+`mcpName`, and npm versions are immutable, so preview.5 cannot be listed
+without a new version.
+
+Operator decision: no registry listing for preview.5. `scripts/package-release.sh`
+now writes `io.github.EugeneAbramovsky/semidx` to `mcpName` and `server.json`,
+and the listing is published with the next preview. The release notes and
+the plan's distribution table state this.
+
+### Claude Code Through The Public Homebrew Install
+
+Claude Code 2.1.332 with model `claude-opus-5-5`, `claude -p` on the host,
+connected to `/opt/homebrew/bin/semidx-mcp` from `brew install
+eugeneabramovsky/tap/semidx`, with the same registration command as Stage 2
+from a copy of `fixtures/call_path/units`. Broken versions of `middle.zig`
+(`fixtures/call_path/edits/middle_without_call.zig`) and of `detour.zig`
+(with `stroll` emptied) were copied in by the client and then replaced by the
+originals.
+
+| Round | Revision | `begin` / `arrive` ids | `semidx_call_path` |
+| --- | --- | --- | --- |
+| Original | 6 | 10 / 7 | `found`, `start.zig:9` → `middle.zig:4`, both `fact` and `current` |
+| Chain broken | 11, 2 units changed, entity ids preserved | 10 / 7 | `no_path` after 3 inspected candidates |
+| Restored | 16, source state id of revision 6 | 10 / 7 | `found`, same steps and call sites |
+
+Cost USD 0.54, no permission denials. The registration was removed
+afterwards.

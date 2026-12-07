@@ -30,7 +30,7 @@ Other platform builds and a stable semantic contract are outside this release.
 | GitHub Releases | `EugeneAbramovsky/semidx` at `v0.1.0-preview.5`. Versioned macOS arm64 archive containing `bin/semidx-mcp`, license notices, and published SHA-256 for the archive. |
 | npm | `semidx` under the `preview` dist-tag. Package the same native binary for macOS arm64 and expose `semidx-mcp` via `bin`. Forward arguments, stdio and exit status. The install places the binary on disk and the launcher uses that artifact on subsequent starts. |
 | Homebrew | `eugeneabramovsky/tap/semidx`. Verify the exact GitHub release archive digest and install `semidx-mcp` into `bin`. |
-| MCP Registry | Proposed identifier `io.github.eugeneabramovsky/semidx` pointing to the exact npm package version, with stdio and the repository root argument documented. |
+| MCP Registry | `io.github.EugeneAbramovsky/semidx` pointing to the exact npm package version, with stdio and the repository root argument documented. The registry namespace is case-sensitive and the npm `mcpName` must match it, so the listing starts with the first preview after `0.1.0-preview.5`, whose immutable npm package carries the lowercase name. |
 
 Check the tag, npm package name, tap and MCP Registry identifier before
 publication. If the short npm name is unavailable, record the conflict and

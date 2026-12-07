@@ -28,7 +28,7 @@
 set -eu
 
 repo_url="https://github.com/EugeneAbramovsky/semidx"
-registry_name="io.github.eugeneabramovsky/semidx"
+registry_name="io.github.EugeneAbramovsky/semidx"
 target_triple="aarch64-macos.15.0"
 min_macos="15.0"
 homebrew_macos="sequoia"

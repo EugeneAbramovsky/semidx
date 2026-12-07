@@ -215,14 +215,15 @@ documents that own history, rationale, and evidence.
   aliases.
 - Product `0.1.0-preview.4` is tagged and pushed at `e095d95`, without a GitHub
   release; history belongs to the [release notes](docs/releases/v0.1.0-preview.4.md).
-- `scripts/package-release.sh` creates the unpublished `0.1.0-preview.5`
-  candidate's macOS arm64 archive and package metadata in the ignored `dist/`.
+- `0.1.0-preview.5` (macOS 15+ arm64, `3a29aef`) is published as a GitHub
+  prerelease, npm `semidx` and Homebrew `eugeneabramovsky/tap/semidx`, built by
+  `scripts/package-release.sh`; the MCP Registry listing waits for preview.6.
 
 ## What Does Not Exist
 
 - No persistence, HTTP, gRPC, stable CLI contract, `contracts/` schemas,
-  resources, prompts, subscriptions, file watching, package-manager
-  distribution, binary release, remote service dependency, vectors, embeddings,
+  resources, prompts, subscriptions, file watching, binaries for platforms
+  other than macOS arm64, remote service dependency, vectors, embeddings,
   RAG, or retrieval pipeline.
 - No published semantic contract version. Current core admissions are
   unversioned implementation guidance only.
@@ -310,11 +311,8 @@ documents that own history, rationale, and evidence.
   and keep dogfood-only coverage such as [006](docs/followups/006_zig_cross_unit_and_member_calls.md) behind application needs.
 - [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
   closed after independent verification of the Swift fixes and seven paths.
-- Active: [Plan 037](docs/plans/037_first_installable_mcp_preview.md) ships
-  `v0.1.0-preview.5` through GitHub Releases, npm, Homebrew and the MCP
-  Registry. The Swift gate passed. Candidate `0a1af6b` predates Follow-up 030.
-  [Stage 2 review](docs/reports/037_first_installable_mcp_preview_progress.md#independent-stage-2-review-2026-12-06)
-  tracks verification on released macOS 15.0 before the tag.
+- Active: [Plan 037](docs/plans/037_first_installable_mcp_preview.md) Stage 4,
+  the README quick start, after the verified Stage 3 publication.
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.
