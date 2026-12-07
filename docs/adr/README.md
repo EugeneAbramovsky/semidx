@@ -50,4 +50,4 @@ The status column repeats each record's frontmatter `status`;
 | [028](028_clojure_aliased_calls_within_a_closed_source_root.md) | accepted | Resolve Clojure Calls Through Explicit Aliases Within A Closed Source Root |
 | [029](029_clojure_tools_with_optional_local_packages.md) | proposed | Expose Local Clojure Tools Through MCP With Optional Packages |
 | [030](030_on_demand_language_packages.md) | proposed | Discover And Activate Language Analyzer Packages On Demand |
-| [031](031_resolve_zig_container_qualified_and_typed_receiver_calls.md) | proposed | Resolve Zig Container-Qualified And Typed Receiver Calls |
+| [031](031_resolve_zig_container_qualified_and_typed_receiver_calls.md) | accepted | Resolve Zig Container-Qualified And Typed Receiver Calls |

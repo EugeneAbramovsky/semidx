@@ -2,7 +2,7 @@
 title: "Resolve Zig container-qualified and typed receiver calls"
 doc_type: "adr"
 lifecycle: "active"
-status: "proposed"
+status: "accepted"
 agent_action: "reference_for_context"
 updated: "2026-12-06"
 ---
@@ -194,6 +194,14 @@ identity.
   `alias.f(...)` calls and to Rules 2 and 3 alike.
 - Units added one at a time outside a repository scan are not covered by this
   rule and keep the documented order dependence.
+
+**Amendment, 2026-12-06 (Plan 038 Stage 1).** The last bullet was too narrow.
+`Index.addUnit`, `Index.removeUnit`, and `Index.renameUnit` run the same upkeep
+as a repository scan, so the rule covers them as well: an importer added
+before its provider is reanalyzed when the provider is added. The test
+"a zig importer added one unit at a time before its provider finds it when
+the provider is added" in the [vertical slice tests](../../tests/vertical_slice_test.zig)
+shows it. A unit analyzed without a graph still reads no path.
 
 ### Discovery And Evidence
 

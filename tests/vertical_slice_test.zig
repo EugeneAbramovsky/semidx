@@ -3576,9 +3576,17 @@ test "same-unit zig calls are current facts and every other callee stays unresol
         .resolution = .fact,
     }));
 
-    // `greeter.greet()` names the container member, not the top-level `greet`,
-    // and nothing here resolves members, so it is not retargeted to either.
-    for ([_][]const u8{ "print", "greet", "report" }) |designator| {
+    // `greeter.greet()` names the container member, not the top-level `greet`:
+    // `greeter: Greeter` is a typed receiver and `greet(self: Greeter)` takes
+    // it (ADR 031 rule 3).
+    const member = zigMember(&snapshot, "Greeter", "greet").?;
+    try testing.expectEqual(@as(usize, 1), snapshot.countRelationships(.{
+        .kind = .calls,
+        .source = announce.id,
+        .target = member.id,
+        .resolution = .fact,
+    }));
+    for ([_][]const u8{ "print", "report" }) |designator| {
         try testing.expectEqual(@as(usize, 1), snapshot.countRelationships(.{
             .kind = .calls,
             .source = announce.id,
@@ -3600,7 +3608,7 @@ test "same-unit zig calls are current facts and every other callee stays unresol
         try testing.expectEqual(fixture.unit, evidence.unit);
         try testing.expect(evidence.range.end_byte > evidence.range.start_byte);
     }
-    try testing.expectEqual(@as(usize, 2), fact_count);
+    try testing.expectEqual(@as(usize, 3), fact_count);
     try testing.expectEqual(@as(usize, 5), snapshot.countRelationships(.{ .kind = .calls }));
 }
 
@@ -3882,45 +3890,539 @@ test "moving or removing a zig provider reanalyzes its importer" {
     try testing.expectEqual(@as(usize, 0), declaredDependencies(&tree.index, "a/importer.zig"));
 }
 
-test "a zig provider added after its importer is not noticed until the importer is reanalyzed" {
-    // The named residual risk of Plan 006: a missing import path is read as
-    // no unit, which declares nothing, so adding the unit later reaches no one.
-    // The importer's calls stay unresolved; nothing false is claimed.
+/// The call from `run` to the provider's `go`, as facts: in the tree's own
+/// incremental graph, and in a fresh index of the same files.
+fn importerCallAgrees(tree: *Tree, files: []const [2][]const u8) !usize {
+    var incremental = try tree.index.publish();
+    defer incremental.deinit();
+    var clean = try Tree.init(testing.allocator);
+    defer clean.deinit();
+    for (files) |file| try clean.write(file[0], file[1]);
+    _ = try clean.rescan();
+    var fresh = try clean.index.publish();
+    defer fresh.deinit();
+
+    const counts = [2]usize{ countGoCalls(&incremental), countGoCalls(&fresh) };
+    try testing.expectEqual(counts[1], counts[0]);
+    try testing.expectEqual(
+        incremental.countRelationships(.{ .kind = .calls, .resolution = .fact }),
+        fresh.countRelationships(.{ .kind = .calls, .resolution = .fact }),
+    );
+    return counts[0];
+}
+
+fn countGoCalls(snapshot: *const semidx.Snapshot) usize {
+    const run = snapshot.findDefinition("a/importer.zig", "run") orelse return 0;
+    const go = snapshot.findDefinition("b/provider.zig", "go") orelse return 0;
+    return callFacts(snapshot, run, go);
+}
+
+test "a zig importer of an absent path is reanalyzed when a unit appears at exactly that path" {
+    // ADR 031 rule 4 closes the residual risk Plan 006 named: an import of a
+    // path no unit has declares no dependency, so it is recorded by its exact
+    // path instead, and the importer is reanalyzed when that path fills.
     var tree = try Tree.init(testing.allocator);
     defer tree.deinit();
     try tree.write("a/importer.zig", importer_zig);
     _ = try tree.rescan();
     try testing.expectEqual(@as(usize, 0), declaredDependencies(&tree.index, "a/importer.zig"));
+    const importer: [2][]const u8 = .{ "a/importer.zig", importer_zig };
+    const provider: [2][]const u8 = .{ "b/provider.zig", provider_zig };
 
+    // A unit at another path wakes nobody.
+    try tree.write("b/unrelated.zig", provider_zig ++ "// elsewhere\n");
+    const unrelated = try tree.rescan();
+    try testing.expectEqual(@as(usize, 1), unrelated.added);
+    try testing.expectEqual(@as(usize, 0), unrelated.invalidated);
+    try tree.remove("b/unrelated.zig");
+    _ = try tree.rescan();
+
+    // Added at the exact path: the importer is reanalyzed without changing.
     try tree.write("b/provider.zig", provider_zig);
     const added = try tree.rescan();
     try testing.expectEqual(@as(usize, 1), added.added);
-    try testing.expectEqual(@as(usize, 0), added.invalidated);
-    try testing.expectEqual(@as(usize, 0), declaredDependencies(&tree.index, "a/importer.zig"));
+    try testing.expectEqual(@as(usize, 1), added.invalidated);
+    try testing.expect(dependsOn(&tree.index, "a/importer.zig", "b/provider.zig"));
+    try testing.expectEqual(@as(usize, 1), try importerCallAgrees(&tree, &.{ importer, provider }));
 
-    // Compare the call itself across the two histories at identical final bytes.
+    // Removed: the dependency reaches the importer, and the call is unresolved.
+    try tree.remove("b/provider.zig");
+    const removed = try tree.rescan();
+    try testing.expectEqual(@as(usize, 1), removed.invalidated);
+    try testing.expectEqual(@as(usize, 0), try importerCallAgrees(&tree, &.{importer}));
     {
-        var incremental = try tree.index.publish();
-        defer incremental.deinit();
-        const run = incremental.findDefinition("a/importer.zig", "run").?;
-        try expectUnresolvedCall(&incremental, run, .{ .qualifier = "provider", .name = "go" }, "no indexed Zig source unit");
-        try testing.expectEqual(@as(usize, 0), incremental.countRelationships(.{ .kind = .calls, .source = run.id, .resolution = .fact }));
-
-        var clean = try Tree.init(testing.allocator);
-        defer clean.deinit();
-        try clean.write("a/importer.zig", importer_zig);
-        try clean.write("b/provider.zig", provider_zig);
-        _ = try clean.rescan();
-        var fresh = try clean.index.publish();
-        defer fresh.deinit();
-        const fresh_run = fresh.findDefinition("a/importer.zig", "run").?;
-        const fresh_go = fresh.findDefinition("b/provider.zig", "go").?;
-        try testing.expectEqual(@as(usize, 1), callFacts(&fresh, fresh_run, fresh_go));
+        var snapshot = try tree.index.publish();
+        defer snapshot.deinit();
+        const run = snapshot.findDefinition("a/importer.zig", "run").?;
+        try expectUnresolvedCall(&snapshot, run, .{ .qualifier = "provider", .name = "go" }, "no indexed Zig source unit");
     }
 
-    try tree.write("a/importer.zig", importer_zig ++ "\n");
+    // Returned: found again, with the importer still unchanged.
+    try tree.write("b/provider.zig", provider_zig);
+    const returned = try tree.rescan();
+    try testing.expectEqual(@as(usize, 1), returned.invalidated);
+    try testing.expectEqual(@as(usize, 1), try importerCallAgrees(&tree, &.{ importer, provider }));
+
+    // Moved away and back into the exact path: both moves reach the importer.
+    try tree.move("b/provider.zig", "b/staging.zig");
+    const away = try tree.rescan();
+    try testing.expectEqual(@as(usize, 1), away.renamed);
+    try testing.expectEqual(@as(usize, 1), away.invalidated);
+    try testing.expectEqual(@as(usize, 0), try importerCallAgrees(&tree, &.{ importer, .{ "b/staging.zig", provider_zig } }));
+    try tree.move("b/staging.zig", "b/provider.zig");
+    const back = try tree.rescan();
+    try testing.expectEqual(@as(usize, 1), back.renamed);
+    try testing.expectEqual(@as(usize, 1), back.invalidated);
+    try testing.expectEqual(@as(usize, 1), try importerCallAgrees(&tree, &.{ importer, provider }));
+
+    // The importer's read of the path is dropped with the importer.
+    try tree.remove("b/provider.zig");
     _ = try tree.rescan();
-    try testing.expect(dependsOn(&tree.index, "a/importer.zig", "b/provider.zig"));
+    try testing.expect(tree.index.analyzer.zig_imports.reads.count() == 1);
+    try tree.remove("a/importer.zig");
+    _ = try tree.rescan();
+    try testing.expectEqual(@as(u32, 0), tree.index.analyzer.zig_imports.reads.count());
+    try testing.expectEqual(@as(u32, 0), tree.index.analyzer.zig_imports.readers.count());
+}
+
+test "a zig importer added one unit at a time before its provider finds it when the provider is added" {
+    var index = try semidx.Index.init(testing.allocator, "tree");
+    defer index.deinit();
+    _ = try index.addUnit("a/importer.zig", .zig, importer_zig);
+    _ = try index.addUnit("b/provider.zig", .zig, provider_zig);
+    var snapshot = try index.publish();
+    defer snapshot.deinit();
+    try testing.expectEqual(@as(usize, 1), countGoCalls(&snapshot));
+}
+
+// -- Plan 038: Zig container-qualified and typed receiver calls (ADR 031) ------
+
+const rule_provider_path = "lib/provider.zig";
+const rule_importer_path = "app/main.zig";
+
+const rule_provider_zig =
+    \\pub const S = struct {
+    \\    v: u32,
+    \\    pub fn f(x: u32) u32 {
+    \\        return x + 100;
+    \\    }
+    \\    fn hidden(x: u32) u32 {
+    \\        return x + 200;
+    \\    }
+    \\    pub fn byValue(self: S) u32 {
+    \\        return self.v + 1000;
+    \\    }
+    \\    pub fn byPtr(self: *S) u32 {
+    \\        return self.v + 2000;
+    \\    }
+    \\    pub fn byConst(self: *const S) u32 {
+    \\        return self.v + 3000;
+    \\    }
+    \\    fn privateMethod(self: S) u32 {
+    \\        return self.v;
+    \\    }
+    \\};
+    \\const Hidden = struct {
+    \\    pub fn f(x: u32) u32 {
+    \\        return x + 300;
+    \\    }
+    \\};
+    \\pub const E = enum {
+    \\    a,
+    \\    pub fn f() void {}
+    \\};
+    \\pub fn f(x: u32) u32 {
+    \\    return x + 400;
+    \\}
+    \\
+;
+
+/// One function per compiler probe of ADR 031, plus the refusals its rules
+/// name. The expectations are in the test below.
+const rule_importer_zig =
+    \\const provider = @import("../lib/provider.zig");
+    \\
+    \\const S = struct {
+    \\    v: u32,
+    \\    callback: *const fn () u32,
+    \\    const aliasDecl = noSlot;
+    \\    fn f(x: u32) u32 {
+    \\        return x + 10;
+    \\    }
+    \\    fn byValue(self: S) u32 {
+    \\        return self.v + 1000;
+    \\    }
+    \\    fn byPtr(self: *S) u32 {
+    \\        return self.v + 2000;
+    \\    }
+    \\    fn byConst(self: *const S) u32 {
+    \\        return self.v + 3000;
+    \\    }
+    \\    fn viaSelf(self: *S) u32 {
+    \\        return self.byConst() + self.byValue();
+    \\    }
+    \\    fn noSlot(a: u32) u32 {
+    \\        return a;
+    \\    }
+    \\    fn twice() void {}
+    \\    fn twice() void {}
+    \\};
+    \\
+    \\fn f(x: u32) u32 {
+    \\    return x + 20;
+    \\}
+    \\fn sameFile() u32 {
+    \\    return S.f(1) + f(1);
+    \\}
+    \\fn value(x: S) u32 {
+    \\    return x.byValue() + x.byConst() + x.byPtr();
+    \\}
+    \\fn pointer(x: *S) u32 {
+    \\    return x.byValue() + x.byPtr() + x.byConst();
+    \\}
+    \\fn constPointer(x: *const S) u32 {
+    \\    return x.byValue() + x.byConst() + x.byPtr();
+    \\}
+    \\fn namespaced(x: S) u32 {
+    \\    return S.byValue(x);
+    \\}
+    \\fn arity(x: S) u32 {
+    \\    return x.byValue(1);
+    \\}
+    \\fn notSlot(x: S) u32 {
+    \\    return x.noSlot();
+    \\}
+    \\fn field(x: S) u32 {
+    \\    return x.callback();
+    \\}
+    \\fn declAlias(x: S) u32 {
+    \\    return x.aliasDecl(1);
+    \\}
+    \\fn duplicate() void {
+    \\    S.twice();
+    \\}
+    \\fn optional(x: ?*S) u32 {
+    \\    return x.byConst();
+    \\}
+    \\fn double(x: *const *const S) u32 {
+    \\    return x.byConst();
+    \\}
+    \\fn generic(x: anytype) u32 {
+    \\    return x.byConst();
+    \\}
+    \\fn compTime(comptime x: S) u32 {
+    \\    return x.byValue();
+    \\}
+    \\fn rebound(x: S) u32 {
+    \\    if (true) {
+    \\        const x = S{ .v = 1, .callback = undefined };
+    \\        _ = x;
+    \\    }
+    \\    return x.byValue();
+    \\}
+    \\fn throughLocal(x: S) u32 {
+    \\    const y = x;
+    \\    return y.byValue();
+    \\}
+    \\fn imported() u32 {
+    \\    return provider.S.f(1) + provider.f(1);
+    \\}
+    \\fn importedPrivate() u32 {
+    \\    return provider.S.hidden(1) + provider.Hidden.f(1);
+    \\}
+    \\fn importedEnum() void {
+    \\    provider.E.f();
+    \\}
+    \\fn importedValue(x: provider.S) u32 {
+    \\    return x.byValue();
+    \\}
+    \\fn importedPointer(x: *provider.S) u32 {
+    \\    return x.byPtr();
+    \\}
+    \\fn importedConst(x: *const provider.S) u32 {
+    \\    return x.byConst() + x.byPtr() + x.privateMethod();
+    \\}
+    \\
+    \\const T = struct {
+    \\    S: u32,
+    \\    const Inner = struct {
+    \\        fn g() u32 {
+    \\            return 1;
+    \\        }
+    \\    };
+    \\    fn viaField() u32 {
+    \\        return S.f(1);
+    \\    }
+    \\    fn nested() u32 {
+    \\        return Inner.g();
+    \\    }
+    \\};
+    \\const U = struct {
+    \\    const S = struct {
+    \\        fn f() u32 {
+    \\            return 2;
+    \\        }
+    \\    };
+    \\    fn ambiguous() u32 {
+    \\        return S.f();
+    \\    }
+    \\};
+    \\const V = struct {
+    \\    s: S,
+    \\    fn withParam(s: S) u32 {
+    \\        return s.byValue();
+    \\    }
+    \\};
+    \\
+;
+
+/// Requires exactly one current call fact from `from` to `to`, produced by the
+/// rule whose method names `rule`.
+fn expectZigFact(snapshot: *const semidx.Snapshot, from: model.Entity, to: model.Entity, rule: []const u8) !void {
+    var calls = snapshot.relationships(.{ .kind = .calls, .source = from.id, .target = to.id, .resolution = .fact });
+    const call = calls.next() orelse {
+        std.debug.print("no call fact from `{s}` to `{s}`\n", .{ from.identity.name.?, to.identity.name.? });
+        return error.TestExpectedCall;
+    };
+    if (std.mem.indexOf(u8, call.resolution.fact.method, rule) == null) {
+        std.debug.print("call from `{s}`: expected \"{s}\" in \"{s}\"\n", .{ from.identity.name.?, rule, call.resolution.fact.method });
+        return error.TestUnexpectedExplanation;
+    }
+    try testing.expect(calls.next() == null);
+    try testing.expectEqual(model.Freshness.current, snapshot.assertionFreshness(call));
+}
+
+test "zig container-qualified and typed receiver calls resolve exactly where the compiler probes do" {
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+    try tree.write(rule_provider_path, rule_provider_zig);
+    try tree.write(rule_importer_path, rule_importer_zig);
+    _ = try tree.rescan();
+
+    var snapshot = try tree.index.publish();
+    defer snapshot.deinit();
+    const main = rule_importer_path;
+    const lib = rule_provider_path;
+    const in = struct {
+        fn at(shot: *const semidx.Snapshot, path: []const u8, container: ?[]const u8, name: []const u8) model.Entity {
+            return definitionIn(shot, path, container, name) orelse std.debug.panic("no definition {s} {s}", .{ path, name });
+        }
+    }.at;
+    const rule1 = "ADR 031 rule 1";
+    const rule2 = "ADR 031 rule 2";
+    const rule3 = "ADR 031 rule 3";
+
+    // Same-name decoys: `S.f` is the member, `f` the top-level function (p01).
+    try expectZigFact(&snapshot, in(&snapshot, main, null, "sameFile"), in(&snapshot, main, "S", "f"), rule1);
+    try expectZigFact(&snapshot, in(&snapshot, main, null, "sameFile"), in(&snapshot, main, null, "f"), "bare rule");
+    try expectZigFact(&snapshot, in(&snapshot, main, null, "namespaced"), in(&snapshot, main, "S", "byValue"), rule1);
+    // Receiver slots a value, a pointer, and a const pointer fill (p03).
+    for ([_][]const u8{ "byValue", "byConst" }) |member| {
+        try expectZigFact(&snapshot, in(&snapshot, main, null, "value"), in(&snapshot, main, "S", member), rule3);
+        try expectZigFact(&snapshot, in(&snapshot, main, null, "constPointer"), in(&snapshot, main, "S", member), rule3);
+        try expectZigFact(&snapshot, in(&snapshot, main, "S", "viaSelf"), in(&snapshot, main, "S", member), rule3);
+    }
+    for ([_][]const u8{ "byValue", "byPtr", "byConst" }) |member| {
+        try expectZigFact(&snapshot, in(&snapshot, main, null, "pointer"), in(&snapshot, main, "S", member), rule3);
+    }
+    // Fields are not in lexical scope (p08, p10).
+    try expectZigFact(&snapshot, in(&snapshot, main, "T", "viaField"), in(&snapshot, main, "S", "f"), rule1);
+    try expectZigFact(&snapshot, in(&snapshot, main, "V", "withParam"), in(&snapshot, main, "S", "byValue"), rule3);
+    // Imported: the member, not the provider's top-level `f` (p02), and
+    // receivers typed `alias.S`, `*alias.S`, `*const alias.S` (p04).
+    try expectZigFact(&snapshot, in(&snapshot, main, null, "imported"), in(&snapshot, lib, "S", "f"), rule2);
+    try expectZigFact(&snapshot, in(&snapshot, main, null, "imported"), in(&snapshot, lib, null, "f"), "relative-import rule");
+    try expectZigFact(&snapshot, in(&snapshot, main, null, "importedValue"), in(&snapshot, lib, "S", "byValue"), rule3);
+    try expectZigFact(&snapshot, in(&snapshot, main, null, "importedPointer"), in(&snapshot, lib, "S", "byPtr"), rule3);
+    try expectZigFact(&snapshot, in(&snapshot, main, null, "importedConst"), in(&snapshot, lib, "S", "byConst"), rule3);
+    try testing.expectEqual(@as(usize, 19), snapshot.countRelationships(.{ .kind = .calls, .resolution = .fact }));
+
+    const Refusal = struct { from: []const u8, container: ?[]const u8 = null, call: model.Designator, why: []const u8 };
+    for ([_]Refusal{
+        .{ .from = "value", .call = .{ .name = "byPtr" }, .why = "receiver slot is a mutable pointer" }, // n06
+        .{ .from = "constPointer", .call = .{ .name = "byPtr" }, .why = "receiver slot is a mutable pointer" }, // n07
+        .{ .from = "arity", .call = .{ .name = "byValue" }, .why = "the call passes 1 argument(s) and the member takes 0" }, // n08
+        .{ .from = "notSlot", .call = .{ .name = "noSlot" }, .why = "not a receiver slot" }, // n10
+        .{ .from = "field", .call = .{ .name = "callback" }, .why = "has no direct `fn` member" }, // p05
+        .{ .from = "declAlias", .call = .{ .name = "aliasDecl" }, .why = "has no direct `fn` member" }, // n14
+        .{ .from = "duplicate", .call = .{ .name = "twice" }, .why = "not its only declaration or field" }, // n05
+        .{ .from = "optional", .call = .{ .name = "byConst" }, .why = "written type is not a struct" }, // n11
+        .{ .from = "double", .call = .{ .name = "byConst" }, .why = "written type is not a struct" }, // n12
+        .{ .from = "generic", .call = .{ .name = "byConst" }, .why = "written type is not a struct" }, // p06
+        .{ .from = "compTime", .call = .{ .name = "byValue" }, .why = "modifier such as `comptime`" },
+        .{ .from = "rebound", .call = .{ .name = "byValue" }, .why = "bound more than once" }, // n15
+        .{ .from = "throughLocal", .call = .{ .name = "byValue" }, .why = "qualifier is a parameter or local binding" },
+        .{ .from = "importedPrivate", .call = .{ .name = "hidden", .qualifier = "provider.S" }, .why = "no current `pub fn` member" }, // n01
+        .{ .from = "importedPrivate", .call = .{ .name = "f", .qualifier = "provider.Hidden" }, .why = "no current struct of this name" }, // n02
+        .{ .from = "importedEnum", .call = .{ .name = "f", .qualifier = "provider.E" }, .why = "no current struct of this name" },
+        .{ .from = "importedConst", .call = .{ .name = "byPtr" }, .why = "receiver slot is a mutable pointer" },
+        .{ .from = "importedConst", .call = .{ .name = "privateMethod" }, .why = "no current `pub fn` member" }, // n13
+        .{ .from = "ambiguous", .container = "U", .call = .{ .name = "f" }, .why = "ambiguous reference" }, // p07
+        .{ .from = "nested", .container = "T", .call = .{ .name = "g" }, .why = "nested in the enclosing container" }, // p09
+    }) |refusal| {
+        try expectUnresolvedCall(&snapshot, in(&snapshot, main, refusal.container, refusal.from), refusal.call, refusal.why);
+    }
+    try testing.expectEqual(@as(usize, 0), snapshot.countApproximateAssertions());
+
+    // The provider's labels say what other units may call.
+    try testing.expectEqualStrings("container", in(&snapshot, lib, null, "S").extension.get("zig.export").?);
+    try testing.expect(in(&snapshot, lib, null, "Hidden").extension.get("zig.export") == null);
+    try testing.expect(in(&snapshot, lib, null, "E").extension.get("zig.export") == null);
+    try testing.expectEqualStrings("const_pointer", in(&snapshot, lib, "S", "byConst").extension.get("zig.receiver").?);
+    try testing.expectEqualStrings("1", in(&snapshot, lib, "S", "byConst").extension.get("zig.parameters").?);
+    try testing.expect(in(&snapshot, lib, "S", "f").extension.get("zig.receiver") == null);
+    try testing.expect(in(&snapshot, lib, "S", "privateMethod").extension.get("zig.export") == null);
+}
+
+/// Every current call fact as `source -> target`, each named by path,
+/// container, and name, sorted: what an incremental graph and a fresh index of
+/// the same files must agree on.
+fn zigCallFactKeys(snapshot: *const semidx.Snapshot, arena: std.mem.Allocator) ![]const []const u8 {
+    var keys: std.ArrayList([]const u8) = .empty;
+    var facts = snapshot.relationships(.{ .kind = .calls, .resolution = .fact });
+    while (facts.next()) |fact| {
+        const source = snapshot.entityById(fact.claim.relationship.source).?;
+        const target = snapshot.entityById(fact.claim.relationship.target.entity).?;
+        try keys.append(arena, try std.fmt.allocPrint(arena, "{s}:{s}.{s} -> {s}:{s}.{s} [{s}]", .{
+            snapshot.unit(source.evidence.?.unit).?.path,
+            if (source.identity.container_path.len == 0) "" else source.identity.container_path[0],
+            source.identity.name.?,
+            snapshot.unit(target.evidence.?.unit).?.path,
+            if (target.identity.container_path.len == 0) "" else target.identity.container_path[0],
+            target.identity.name.?,
+            @tagName(snapshot.assertionFreshness(fact)),
+        }));
+    }
+    std.mem.sort([]const u8, keys.items, {}, struct {
+        fn less(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.less);
+    return keys.items;
+}
+
+/// Requires the tree's incremental graph to hold the same call facts as a
+/// fresh index of `files`, and returns them.
+fn expectFreshZigCalls(tree: *Tree, arena: std.mem.Allocator, files: []const [2][]const u8) ![]const []const u8 {
+    var incremental = try tree.index.publish();
+    defer incremental.deinit();
+    var clean = try Tree.init(testing.allocator);
+    defer clean.deinit();
+    for (files) |file| try clean.write(file[0], file[1]);
+    _ = try clean.rescan();
+    var fresh = try clean.index.publish();
+    defer fresh.deinit();
+    const have = try zigCallFactKeys(&incremental, arena);
+    const want = try zigCallFactKeys(&fresh, arena);
+    try testing.expectEqual(want.len, have.len);
+    for (want, have) |w, h| try testing.expectEqualStrings(w, h);
+    return have;
+}
+
+fn containsKey(keys: []const []const u8, key: []const u8) bool {
+    for (keys) |each| {
+        if (std.mem.eql(u8, each, key)) return true;
+    }
+    return false;
+}
+
+test "provider-side signature, visibility, and owner edits update zig member calls without editing the importer" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const importer =
+        \\const provider = @import("../lib/provider.zig");
+        \\fn importedValue(x: provider.S) u32 {
+        \\    return x.byValue();
+        \\}
+        \\fn importedNamespace() u32 {
+        \\    return provider.S.f(1);
+        \\}
+        \\
+    ;
+    const receiver_call = "app/main.zig:.importedValue -> lib/provider.zig:S.byValue [current]";
+    const namespace_call = "app/main.zig:.importedNamespace -> lib/provider.zig:S.f [current]";
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+    try tree.write(rule_importer_path, importer);
+    try tree.write(rule_provider_path, rule_provider_zig);
+    _ = try tree.rescan();
+    const original = blk: {
+        var snapshot = try tree.index.publish();
+        defer snapshot.deinit();
+        break :blk definitionIn(&snapshot, rule_provider_path, "S", "byValue").?.id;
+    };
+
+    const Step = struct { provider: []const u8, receiver: bool, namespace: bool, identity_kept: bool };
+    const body_edit = try std.mem.replaceOwned(u8, arena, rule_provider_zig, "self.v + 1000", "self.v + 1001");
+    const signature = try std.mem.replaceOwned(u8, arena, rule_provider_zig, "pub fn byValue(self: S) u32", "pub fn byValue(self: S, extra: u32) u32");
+    const private = try std.mem.replaceOwned(u8, arena, rule_provider_zig, "pub fn byValue(self: S) u32", "fn byValue(self: S) u32");
+    const owner = try std.mem.replaceOwned(u8, arena, rule_provider_zig, "pub const S = struct", "const S = struct");
+    for ([_]Step{
+        .{ .provider = body_edit, .receiver = true, .namespace = true, .identity_kept = true },
+        .{ .provider = signature, .receiver = false, .namespace = true, .identity_kept = true },
+        .{ .provider = private, .receiver = false, .namespace = true, .identity_kept = true },
+        .{ .provider = owner, .receiver = false, .namespace = false, .identity_kept = true },
+        .{ .provider = rule_provider_zig, .receiver = true, .namespace = true, .identity_kept = true },
+    }) |step| {
+        try tree.write(rule_provider_path, step.provider);
+        const outcome = try tree.rescan();
+        try testing.expectEqual(@as(usize, 1), outcome.changed);
+        try testing.expectEqual(@as(usize, 1), outcome.invalidated);
+        const keys = try expectFreshZigCalls(&tree, arena, &.{ .{ rule_importer_path, importer }, .{ rule_provider_path, step.provider } });
+        try testing.expectEqual(step.receiver, containsKey(keys, receiver_call));
+        try testing.expectEqual(step.namespace, containsKey(keys, namespace_call));
+        var snapshot = try tree.index.publish();
+        defer snapshot.deinit();
+        // A body, signature, or visibility edit keeps the member's identity.
+        try testing.expectEqual(step.identity_kept, definitionIn(&snapshot, rule_provider_path, "S", "byValue").?.id == original);
+        if (!step.receiver) {
+            try testing.expectEqual(@as(usize, 0), snapshot.countRelationships(.{ .kind = .calls, .target = original }));
+        }
+    }
+}
+
+test "zig member call rules offer no target while a provider's analysis is not current, and recover with it" {
+    // A provider that stops parsing keeps its definitions only as stale
+    // claims, so the importer's imported member calls fall back to unresolved
+    // while its own same-file facts stand. This is the same branch a provider
+    // whose analysis is unavailable takes: either way it is not current.
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+    try tree.write(rule_importer_path, rule_importer_zig);
+    try tree.write(rule_provider_path, rule_provider_zig);
+    _ = try tree.rescan();
+
+    const broken = rule_provider_zig ++ "pub fn broken( usize {\n";
+    try tree.write(rule_provider_path, broken);
+    const outcome = try tree.rescan();
+    try testing.expectEqual(@as(usize, 1), outcome.invalidated);
+    {
+        var snapshot = try tree.index.publish();
+        defer snapshot.deinit();
+        try testing.expectEqual(semidx.core.graph.UnitAnalysis.stale, snapshot.unitByPath(rule_provider_path).?.analysis());
+        const imported = definitionIn(&snapshot, rule_importer_path, null, "imported").?;
+        try expectUnresolvedCall(&snapshot, imported, .{ .name = "f", .qualifier = "provider.S" }, "analysis is not current");
+        const imported_value = definitionIn(&snapshot, rule_importer_path, null, "importedValue").?;
+        try expectUnresolvedCall(&snapshot, imported_value, .{ .name = "byValue" }, "analysis is not current");
+        try expectZigFact(&snapshot, definitionIn(&snapshot, rule_importer_path, null, "sameFile").?, definitionIn(&snapshot, rule_importer_path, "S", "f").?, "ADR 031 rule 1");
+        // No current fact reaches a stale provider definition.
+        var facts = snapshot.relationships(.{ .kind = .calls, .resolution = .fact });
+        while (facts.next()) |fact| {
+            const target = snapshot.entityById(fact.claim.relationship.target.entity).?;
+            try testing.expect(!std.mem.eql(u8, snapshot.unit(target.evidence.?.unit).?.path, rule_provider_path));
+        }
+    }
+    _ = try expectFreshZigCalls(&tree, arena, &.{ .{ rule_importer_path, rule_importer_zig }, .{ rule_provider_path, broken } });
+
+    try tree.write(rule_provider_path, rule_provider_zig);
+    _ = try tree.rescan();
+    const keys = try expectFreshZigCalls(&tree, arena, &.{ .{ rule_importer_path, rule_importer_zig }, .{ rule_provider_path, rule_provider_zig } });
+    try testing.expect(containsKey(keys, "app/main.zig:.imported -> lib/provider.zig:S.f [current]"));
+    try testing.expect(containsKey(keys, "app/main.zig:.importedValue -> lib/provider.zig:S.byValue [current]"));
 }
 
 const session_path = imports_dir ++ "session.zig";
@@ -3994,7 +4496,12 @@ test "exact local-import calls are cross-unit facts and every other qualified ca
     try testing.expectEqual(@as(usize, 1), callFacts(&snapshot, clean, run));
     try testing.expectEqual(@as(usize, 1), callFacts(&snapshot, send, write_string));
     try testing.expectEqual(@as(usize, 1), callFacts(&snapshot, flush, helper));
-    try testing.expectEqual(@as(usize, 5), snapshot.countRelationships(.{ .kind = .calls, .resolution = .fact }));
+    // ADR 031: `self.flush()` through `self: *Session`, and `wire.Frame.encode`
+    // to the exported member of the exported struct.
+    try testing.expectEqual(@as(usize, 1), callFacts(&snapshot, send, flush));
+    const encode = definitionIn(&snapshot, wire_path, "Frame", "encode").?;
+    try testing.expectEqual(@as(usize, 1), callFacts(&snapshot, run, encode));
+    try testing.expectEqual(@as(usize, 7), snapshot.countRelationships(.{ .kind = .calls, .resolution = .fact }));
 
     // A cross-unit fact carries the Zig producer, a current freshness, the
     // caller's own evidence, and a dependency on the unit it reached into.
@@ -4013,19 +4520,17 @@ test "exact local-import calls are cross-unit facts and every other qualified ca
     try testing.expectEqual(@as(usize, 2), snapshot.countRelationships(.{ .target = write_string.id, .reference_query = true }));
     try testing.expect(dependsOn(&tree.index, session_path, wire_path));
 
-    try expectUnresolvedCall(&snapshot, send, .{ .name = "flush" }, "qualifier is a parameter or local binding");
     try expectUnresolvedCall(&snapshot, flush, .{ .name = "reset" }, "enclosing container declares a member");
     try expectUnresolvedCall(&snapshot, run, .{ .name = "hidden", .qualifier = "wire" }, "no current top-level `pub fn`");
     try expectUnresolvedCall(&snapshot, run, .{ .name = "twice", .qualifier = "wire" }, "no current top-level `pub fn`");
     try expectUnresolvedCall(&snapshot, run, .{ .name = "flushAll", .qualifier = "wire" }, "no current top-level `pub fn`");
-    try expectUnresolvedCall(&snapshot, run, .{ .name = "encode", .qualifier = "wire.Frame" }, "not a bare name or a name qualified by a local import alias");
-    try expectUnresolvedCall(&snapshot, run, .{ .name = "print", .qualifier = "std.debug" }, "not a bare name or a name qualified by a local import alias");
+    try expectUnresolvedCall(&snapshot, run, .{ .name = "print", .qualifier = "std.debug" }, "package or builtin `@import`");
     try expectUnresolvedCall(&snapshot, run, .{ .name = "run", .qualifier = "outside" }, "the path escapes the indexed root");
     try expectUnresolvedCall(&snapshot, run, .{ .name = "run", .qualifier = "upper" }, "no indexed Zig source unit has the path `zig/imports/Wire.zig`");
     try expectUnresolvedCall(&snapshot, run, .{ .name = "run", .qualifier = "absent" }, "no indexed Zig source unit has the path `zig/imports/absent.zig`");
     try expectUnresolvedCall(&snapshot, run, .{ .name = "run", .qualifier = "twin" }, "declares this name more than once");
     try expectUnresolvedCall(&snapshot, run, .{ .name = "writeString" }, "not a top-level `@import` alias");
-    try expectUnresolvedCall(&snapshot, shadowed, .{ .name = "writeString" }, "qualifier is a parameter or local binding");
+    try expectUnresolvedCall(&snapshot, shadowed, .{ .name = "writeString" }, "a top-level declaration has the receiver parameter's name");
 
     // Calls in the nested container's member are not recorded, and the
     // nested container is reported instead.
@@ -5971,10 +6476,16 @@ test "the fixture corpus records the same facts it did before designators became
     // implementing an interface its own unit declares: 5 existence claims,
     // 1 `contains`, 4 `defines`, 3 `references` (the supertype a local fact,
     // two `String` return types unresolved), and 4 identity correspondences.
+    //
+    // ADR 031 moved ten unresolved calls to facts and added no assertion:
+    // `greeter.greet()` through `greeter: Greeter` (or `Welcomer`) in
+    // `zig/greeter.zig` and its edit variants 01, 02, 03, 04, 06, 07 and 09 (05
+    // does not parse; in 08 the member is renamed), and `self.flush()` and
+    // `wire.Frame.encode(...)` in `zig/imports/session.zig`.
     try testing.expectEqual(@as(usize, 142), snapshot.countEntities(.{ .kind = .definition }));
     try testing.expectEqual(@as(usize, 500), snapshot.assertions.len);
-    try testing.expectEqual(@as(usize, 427), snapshot.countAssertions(.{ .resolution = .fact }));
-    try testing.expectEqual(@as(usize, 73), snapshot.countUnresolvedAssertions());
+    try testing.expectEqual(@as(usize, 437), snapshot.countAssertions(.{ .resolution = .fact }));
+    try testing.expectEqual(@as(usize, 63), snapshot.countUnresolvedAssertions());
     try testing.expectEqual(@as(usize, 0), snapshot.countApproximateAssertions());
     try testing.expectEqual(@as(usize, 54), snapshot.diagnostics.len);
 

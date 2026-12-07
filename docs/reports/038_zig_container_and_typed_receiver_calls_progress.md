@@ -63,9 +63,10 @@ Execution decisions inside the plan's boundary:
 
 ## Stage 0: Freeze The Cases And Approve The Rules
 
-Status: **submitted, awaiting acceptance of
-[ADR 031](../adr/031_resolve_zig_container_qualified_and_typed_receiver_calls.md)**.
-Stage 1 starts only after the operator accepts it.
+Status: **completed**. On 2026-12-06 the operator instructed to proceed through
+every stage up to the final review, which this log takes as acceptance of
+[ADR 031](../adr/031_resolve_zig_container_qualified_and_typed_receiver_calls.md)
+as revised in `c608a44`, with `Self = @This()` receiver slots still excluded.
 
 ### Frozen Cards
 
@@ -206,7 +207,77 @@ than changed here.
 
 No source file changed in Stage 0, so no build lane was rerun.
 
-### Next Step
+## Stages 1 And 2: Container-Qualified And Typed Receiver Calls, 2026-12-06
 
-After ADR 031 is accepted: Stage 1, Rules 1, 2 and 4 with MCP discovery,
-following the plan. Compare against the baseline tables above.
+Status: **completed**, pending the final review in Stage 3.
+
+The two stages landed in one change: Rule 3 reuses Rule 1 and Rule 2's owner
+and member lookup, and the provider labels both rules read are written in one
+pass over each container. The plan's stage outputs are each met below.
+
+### What Changed
+
+| Area | Change |
+| --- | --- |
+| [`src/frontends/zig.zig`](../../src/frontends/zig.zig) | Producer `plan-038`. Containers carry `is_struct` and `exported`; a container scope separates fields from declarations; each member `fn` gets a summary (direct callable member, parameter count, receiver slot) and, when exported, the labels `zig.export = callable`, `zig.parameters`, `zig.receiver`; `pub const` structs declared once get `zig.export = container`. The call decision adds Rule 1 (`S.f`), Rule 2 (`alias.S.f`), and Rule 3 (`p.f` through a parameter), each with its own resolution method naming the rule, and an explanation for every refusal. ADR 006's bare and `alias.f` rules keep their checks and messages. The coverage note names all four rules |
+| [`src/frontends/zig_imports.zig`](../../src/frontends/zig_imports.zig) (new) | Exact-path reader hints: importer reads replaced on each analysis and dropped on removal; one aspect per live Zig unit under its own path |
+| [`src/frontends/root.zig`](../../src/frontends/root.zig) | `zigContext` records absent import paths and reads exported structs and members with their labels |
+| [`src/root.zig`](../../src/root.zig) | `Upkeep` files Zig path aspects and owes their readers a pass; scan and index removals forget an importer's reads; a Zig unit's path change marks both exact paths changed |
+| Tests | Frontend unit tests in `src/frontends/root.zig` and `src/frontends/zig_imports.zig`; vertical slice tests for the rule table, the absent-provider history, `Index.addUnit`, provider-side edits, and a provider whose analysis is not current; an MCP test for discovery and rule evidence in `src/mcp/root.zig` |
+| Fixtures | `zig/imports/session.zig` header comment only |
+
+Existing expectations that changed, each because the call now resolves under
+ADR 031 or its refusal names a more precise check:
+
+- `greeter.greet()` through `greeter: Greeter` in `zig/greeter.zig` is a fact
+  to `Greeter.greet` (3 call facts, not 2).
+- In `zig/imports/session.zig`, `self.flush()` and `wire.Frame.encode(...)` are
+  facts (7 call facts, not 5); `shadowed(wire: anytype)` and `stop(wire: u8)`
+  are refused because a top-level declaration has the receiver's name;
+  `std.debug.print` has the shape `alias.S.f` and is refused as a package
+  import.
+- The fixture corpus has 437 facts and 63 unresolved assertions instead of 427
+  and 73, the same 500 assertions: eight `greeter.greet()` calls (the fixture
+  and edit variants 01, 02, 03, 04, 06, 07, 09) and the two `session.zig`
+  calls. The test's comment records the account.
+- `pub const Shape = struct` and its `pub fn member` now carry
+  `zig.export`; the test for exports was extended rather than weakened.
+- The test that pinned Plan 006's missing-provider false negative was replaced
+  by the absent-provider edit history below.
+
+### Verification Matrix Coverage
+
+| Guarantee | Evidence |
+| --- | --- |
+| Exact targets, decoys, and refusals | "zig container-qualified and typed receiver calls resolve exactly where the compiler probes do": 19 facts, each with its rule's method, and 20 refusals, each tied to a probe (p01-p10, n01, n02, n05-n08, n10-n15) |
+| Absent provider | "a zig importer of an absent path is reanalyzed when a unit appears at exactly that path": an unrelated path wakes nobody (0 invalidated); add, remove, return, move away and back into the exact path each invalidate the importer once and agree with a fresh index; removing the importer drops its reads |
+| One-at-a-time indexing | "a zig importer added one unit at a time before its provider finds it when the provider is added" |
+| Provider-side edits | "provider-side signature, visibility, and owner edits update zig member calls without editing the importer": body, signature, visibility, owner, and restore edits, each with 1 invalidated unit, a fresh-index comparison of every call fact, and member identity kept |
+| Provider not current | "zig member call rules offer no target while a provider's analysis is not current, and recover with it" |
+| Discovery and evidence | "full semidx_health names the zig call rules, and a zig fact's full evidence names the rule that produced it" |
+| Existing behavior | The ADR 006 tests still pass unchanged except for the expectations listed above |
+
+### Verification
+
+| Command | Result |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Zig 0.17.1 matches the pin |
+| `zig fmt --check build.zig src tests` | clean |
+| `zig build test-core --summary all` | 6/6 steps succeeded |
+| `zig build test-core -Dgrammars-dir=/nonexistent --summary all` | 6/6 steps succeeded |
+| `zig build test --summary all` | 26/26 steps succeeded, every test passed |
+| `zig build test-mcp --summary all` | 15/15 steps succeeded; 116 of 117 tests passed, 1 skipped (as before) |
+| `zig build preview-gate` | exit 0; every `gate: hard pass`, no `gate: FAIL`; repository-copy refresh failure injection ran (32 failure points, 29 rebuilds) |
+
+Verification gap: the configuration with no Zig parser could not be produced
+in this build. A parse budget was tried as a stand-in and exposed finding F1
+below, so the not-current provider test uses an unparsable provider instead.
+Both reach the same branch: a provider that is not current offers no target.
+When the parser itself is missing, `Analyzer.analyze` returns before the Zig
+frontend runs, so no rule can produce a fact (code reading, not a test).
+
+### Findings
+
+| ID | Finding | Evidence | Disposition |
+| --- | --- | --- | --- |
+| F1 | Pre-existing, outside this plan: after a parse cancelled by the analyzer's byte budget, the next unit parsed with the same parser is read as a continuation of the cancelled document. A unit `pub fn b() void {}` analyzed after a cancelled one was recorded as current with `confirmed_absence: the source unit parsed and declares no top-level function or container`, a false claim. tree-sitter documents that a cancelled parse resumes unless `ts_parser_reset` is called; `Parser.parse` in `src/frontend/tree_sitter.zig` does not call it. With the default 8 MiB budget it needs a unit above 8 MiB in the same process. | A temporary test indexing `small_first.zig`, a padded `big.zig` over a 4096-byte budget, then `small_after.zig`; removed after the observation | **open**: raised to the operator; not fixed here |

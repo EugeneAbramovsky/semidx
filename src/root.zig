@@ -430,6 +430,7 @@ pub const Index = struct {
                     try upkeep.captureBefore(id);
                     try self.graph.removeSourceUnit(id);
                     self.analyzer.kotlin_scope.untrackUnit(id);
+                    self.analyzer.zig_imports.forget(id);
                     try upkeep.recordRemoval();
                     outcome.removed += 1;
                 },
@@ -454,6 +455,14 @@ pub const Index = struct {
             for (moved_old_hint_keys.items) |key| gpa.free(key);
             moved_old_hint_keys.deinit(gpa);
         }
+        // A Zig unit leaves one exact path and arrives at another; importers
+        // recorded under either are owed a pass (ADR 031 rule 4), whether or
+        // not the unit itself is re-read.
+        var zig_path_keys: std.ArrayList([]u8) = .empty;
+        defer {
+            for (zig_path_keys.items) |key| gpa.free(key);
+            zig_path_keys.deinit(gpa);
+        }
         for (correspondence.decisions) |decision| {
             switch (decision) {
                 .renamed => |match| {
@@ -476,6 +485,11 @@ pub const Index = struct {
                     // its package; their readers are told at the old place too.
                     if (lang == .swift) try frontends.swift_modules.keysOf(&self.graph, match.id, gpa, &moved_old_hint_keys);
                     if (lang == .clojure) try self.analyzer.clojure_resources.keysOf(&self.graph, match.id, gpa, &moved_old_hint_keys);
+                    if (lang == .zig and !std.mem.eql(u8, origin, destination)) {
+                        try zig_path_keys.ensureUnusedCapacity(gpa, 2);
+                        zig_path_keys.appendAssumeCapacity(try frontends.zig_imports.pathKey(gpa, origin));
+                        zig_path_keys.appendAssumeCapacity(try frontends.zig_imports.pathKey(gpa, destination));
+                    }
                     try self.analyzer.kotlin_scope.moveUnit(match.id, lang, destination);
                     const new_kt_scope = self.analyzer.kotlin_scope.scopeOfUnit(match.id);
                     if (old_kt_scope != new_kt_scope) {
@@ -494,6 +508,10 @@ pub const Index = struct {
                 },
                 else => {},
             }
+        }
+        if (zig_path_keys.items.len != 0) {
+            upkeep.step += 1;
+            for (zig_path_keys.items) |key| try upkeep.noteChangedHintKey(key);
         }
         // Every addition is registered before anything is analyzed, so a unit
         // that names another by path finds it whatever order the scan lists
@@ -642,6 +660,16 @@ pub const Index = struct {
         var upkeep = try Upkeep.begin(self, &.{unit});
         defer upkeep.deinit();
         _ = try self.graph.setSourceUnitPath(unit, path);
+        if (lang == .zig and !std.mem.eql(u8, origin, path)) {
+            // Importers recorded under either exact path are owed a pass
+            // (ADR 031 rule 4).
+            upkeep.step += 1;
+            for ([_][]const u8{ origin, path }) |each| {
+                const key = try frontends.zig_imports.pathKey(self.graph.gpa, each);
+                defer self.graph.gpa.free(key);
+                try upkeep.noteChangedHintKey(key);
+            }
+        }
         if (relocated) {
             _ = try self.analyzer.indexUnit(&self.graph, unit);
             const old_slice: []const []const u8 = if (old_py_mod) |m| &.{m} else &.{};
@@ -658,6 +686,7 @@ pub const Index = struct {
         try upkeep.captureBefore(unit);
         try self.graph.removeSourceUnit(unit);
         self.analyzer.kotlin_scope.untrackUnit(unit);
+        self.analyzer.zig_imports.forget(unit);
         try upkeep.recordRemoval();
         try upkeep.finish(null);
     }
@@ -885,6 +914,7 @@ const Upkeep = struct {
         frontends.reader_hints.freeAspects(self.gpa, &self.hint_shape_before);
         try frontends.swift_modules.aspectsOf(&self.index.graph, unit, self.gpa, &self.hint_shape_before);
         try self.index.analyzer.clojure_resources.aspectsOf(&self.index.graph, unit, self.gpa, &self.hint_shape_before);
+        try frontends.zig_imports.aspectsOf(&self.index.graph, unit, self.gpa, &self.hint_shape_before);
     }
 
     /// The captured unit left the index and exports nothing now.
@@ -917,6 +947,7 @@ const Upkeep = struct {
         frontends.reader_hints.freeAspects(self.gpa, &self.hint_shape_after);
         try frontends.swift_modules.aspectsOf(&self.index.graph, unit, self.gpa, &self.hint_shape_after);
         try self.index.analyzer.clojure_resources.aspectsOf(&self.index.graph, unit, self.gpa, &self.hint_shape_after);
+        try frontends.zig_imports.aspectsOf(&self.index.graph, unit, self.gpa, &self.hint_shape_after);
         try self.markChanges();
     }
 
@@ -1201,6 +1232,10 @@ const Upkeep = struct {
                 try appendOwed(self.gpa, owed, graph, unit);
             }
             for (self.index.analyzer.clojure_resources.readersOf(entry.key_ptr.*)) |unit| {
+                if ((self.analyzed_at.get(unit) orelse 0) >= entry.value_ptr.*) continue;
+                try appendOwed(self.gpa, owed, graph, unit);
+            }
+            for (self.index.analyzer.zig_imports.readersOf(entry.key_ptr.*)) |unit| {
                 if ((self.analyzed_at.get(unit) orelse 0) >= entry.value_ptr.*) continue;
                 try appendOwed(self.gpa, owed, graph, unit);
             }

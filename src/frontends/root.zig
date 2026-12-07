@@ -20,6 +20,7 @@ pub const clojure_resources = @import("clojure_resources.zig");
 pub const closed_roots = @import("closed_roots.zig");
 pub const reader_hints = @import("reader_hints.zig");
 pub const zig = @import("zig.zig");
+pub const zig_imports = @import("zig_imports.zig");
 pub const python = @import("python.zig");
 pub const python_modules = @import("python_modules.zig");
 pub const python_hierarchy = @import("python_hierarchy.zig");
@@ -95,6 +96,9 @@ pub const Analyzer = struct {
     /// The optional Clojure closed source root, its scan completeness, and
     /// reader hints by resource path (ADR 028).
     clojure_resources: clojure_resources.Resources,
+    /// Exact-path hints of Zig imports that name no live unit (ADR 031
+    /// rule 4), replaced on every analysis of the importer.
+    zig_imports: zig_imports.Imports,
 
     pub const default_budget: ts.Budget = .{ .max_bytes = 8 << 20 };
 
@@ -111,6 +115,7 @@ pub const Analyzer = struct {
             .kotlin_scope = kotlin_scope.Scope.init(gpa),
             .swift_modules = swift_modules.Modules.init(gpa),
             .clojure_resources = clojure_resources.Resources.init(gpa),
+            .zig_imports = zig_imports.Imports.init(gpa),
         };
     }
 
@@ -146,6 +151,7 @@ pub const Analyzer = struct {
             .kotlin_scope = scope,
             .swift_modules = swift_modules.Modules.init(gpa),
             .clojure_resources = resources,
+            .zig_imports = zig_imports.Imports.init(gpa),
         };
     }
 
@@ -161,6 +167,7 @@ pub const Analyzer = struct {
         self.kotlin_scope.deinit();
         self.swift_modules.deinit();
         self.clojure_resources.deinit();
+        self.zig_imports.deinit();
         self.* = undefined;
     }
 
@@ -242,7 +249,7 @@ pub const Analyzer = struct {
                 var scratch = std.heap.ArenaAllocator.init(self.gpa);
                 defer scratch.deinit();
                 const context = if (graph) |repository|
-                    try zigContext(repository, input.unit, tree.root(), scratch.allocator())
+                    try self.zigContext(repository, input.unit, tree.root(), scratch.allocator())
                 else
                     zig.Context.empty;
                 try zig.analyze(builder, input, tree, context);
@@ -306,58 +313,103 @@ pub const Analyzer = struct {
 
     /// The indexed Zig units the unit's top-level imports name, read from the
     /// graph by exact root-relative path. A path no live Zig unit has is left
-    /// out, and the frontend reports it.
+    /// out, and the frontend reports it; the unit is recorded as reading that
+    /// path, so a unit appearing there reanalyzes it (ADR 031 rule 4).
     fn zigContext(
+        self: *Analyzer,
         graph: *core.Graph,
         unit: contract.SourceUnit,
         root: ts.Node,
         allocator: Allocator,
     ) !zig.Context {
         // A unit that does not parse yields no assertions, so it needs no
-        // providers either.
-        if (root.hasError()) return .{ .repository = true, .providers = &.{} };
-        var providers: std.ArrayList(zig.Provider) = .empty;
-        for (try zig.localImportPaths(allocator, root, unit.bytes, unit.path)) |path| {
-            const id = graph.unitByPath(path) orelse continue;
-            const record = graph.unit(id) orelse continue;
-            if (!record.isLive() or record.language != .zig) continue;
-            const current = record.analysis() == .current;
-            try providers.append(allocator, .{
-                .path = path,
-                .unit = id,
-                .current = current,
-                .exports = if (current) try zigExports(graph, id, allocator) else &.{},
-            });
+        // providers either, and reads no path.
+        if (root.hasError()) {
+            try self.zig_imports.replace(unit.id, &.{});
+            return .{ .repository = true, .providers = &.{} };
         }
+        var providers: std.ArrayList(zig.Provider) = .empty;
+        var absent: std.ArrayList([]const u8) = .empty;
+        for (try zig.localImportPaths(allocator, root, unit.bytes, unit.path)) |path| {
+            const live: ?core.graph.SourceUnitRecord = blk: {
+                const id = graph.unitByPath(path) orelse break :blk null;
+                const record = graph.unit(id) orelse break :blk null;
+                if (!record.isLive() or record.language != .zig) break :blk null;
+                break :blk record;
+            };
+            const record = live orelse {
+                try absent.append(allocator, path);
+                continue;
+            };
+            const current = record.analysis() == .current;
+            var provider: zig.Provider = .{
+                .path = path,
+                .unit = record.id,
+                .current = current,
+                .exports = &.{},
+            };
+            if (current) try zigExports(graph, record.id, allocator, &provider);
+            try providers.append(allocator, provider);
+        }
+        try self.zig_imports.replace(unit.id, absent.items);
         return .{ .repository = true, .providers = providers.items };
     }
 
-    /// The functions a Zig unit currently exports: live top-level function
-    /// definitions it labels exported, whose existence the Zig frontend
-    /// recorded as a current fact.
+    /// What a Zig unit currently exports, read from live definitions whose
+    /// existence the Zig frontend recorded as a current fact: top-level
+    /// functions labelled exported, exported structs, and the exported
+    /// members of those structs with their signature labels.
     fn zigExports(
         graph: *core.Graph,
         unit: model.SourceUnitId,
         allocator: Allocator,
-    ) ![]const zig.Export {
+        provider: *zig.Provider,
+    ) !void {
         var definitions: std.ArrayList(model.EntityId) = .empty;
         try graph.definitionsInUnit(unit, &definitions, allocator);
 
         var exports: std.ArrayList(zig.Export) = .empty;
+        var containers: std.ArrayList(zig.ExportedContainer) = .empty;
+        var members: std.ArrayList(zig.ExportedMember) = .empty;
         for (definitions.items) |id| {
             const entity = graph.entity(id).?;
             if (entity.identity.language != .zig) continue;
-            if (!std.mem.eql(u8, entity.identity.role, "function")) continue;
-            if (entity.identity.container_path.len != 0) continue;
             const name = entity.identity.name orelse continue;
             if (!std.mem.eql(u8, entity.extension.namespace, "zig")) continue;
             const label = entity.extension.get(zig.export_label.key) orelse continue;
-            if (!std.mem.eql(u8, label, zig.export_label.value)) continue;
             const fact = graph.currentDefinitionFact(id) orelse continue;
             if (!std.mem.eql(u8, fact.producer.name, zig.capabilities.producer.name)) continue;
-            try exports.append(allocator, .{ .name = name, .entity = id });
+            const container_path = entity.identity.container_path;
+            if (std.mem.eql(u8, entity.identity.role, "container")) {
+                if (container_path.len != 0 or !std.mem.eql(u8, label, zig.export_container_label.value)) continue;
+                try containers.append(allocator, .{ .name = name, .entity = id });
+                continue;
+            }
+            if (!std.mem.eql(u8, entity.identity.role, "function")) continue;
+            if (!std.mem.eql(u8, label, zig.export_label.value)) continue;
+            switch (container_path.len) {
+                0 => try exports.append(allocator, .{ .name = name, .entity = id }),
+                1 => try members.append(allocator, .{
+                    .container = container_path[0],
+                    .name = name,
+                    .entity = id,
+                    // Only the Zig frontend writes this label, as a decimal
+                    // count; anything else is a defect, reported as an error.
+                    .parameters = if (entity.extension.get(zig.parameters_label_key)) |text|
+                        try std.fmt.parseInt(u32, text, 10)
+                    else
+                        null,
+                    .receiver = if (entity.extension.get(zig.receiver_label_key)) |text|
+                        std.meta.stringToEnum(zig.Receiver, text)
+                    else
+                        null,
+                }),
+                else => {},
+            }
         }
-        return exports.items;
+        provider.exports = exports.items;
+        provider.containers = containers.items;
+        provider.members = members.items;
     }
 
     fn javaContext(
@@ -889,8 +941,9 @@ test "a bare zig call resolves only to the unit's one top-level function of that
     }
     try testing.expectEqual(@as(usize, 2), snapshot.countRelationships(.{ .kind = .calls, .resolution = .fact }));
 
-    try expectZigCallUnresolved(&snapshot, "main", "print", "not a bare name");
-    try expectZigCallUnresolved(&snapshot, "main", "make", "not a top-level `@import` alias");
+    // `std.debug.print` has the shape of `alias.S.f`, and `std` is a package.
+    try expectZigCallUnresolved(&snapshot, "main", "print", "package or builtin `@import`");
+    try expectZigCallUnresolved(&snapshot, "main", "make", "the struct has no direct `fn` member of this name");
     try expectZigCallUnresolved(&snapshot, "main", "param", "local binding");
     try expectZigCallUnresolved(&snapshot, "main", "local", "local binding");
     try expectZigCallUnresolved(&snapshot, "main", "capture", "local binding");
@@ -1237,7 +1290,7 @@ test "a zig unit analyzed without a graph establishes no import alias" {
     try testing.expect(reported);
 }
 
-test "a zig unit exports only a top-level pub fn whose name it declares once" {
+test "a zig unit exports a top-level pub fn or pub struct, and that struct's pub fn members, only under names declared once" {
     var analyzer = Analyzer.init(testing.allocator, null);
     defer analyzer.deinit();
     var graph = try core.Graph.init(testing.allocator, "fixtures");
@@ -1252,7 +1305,14 @@ test "a zig unit exports only a top-level pub fn whose name it declares once" {
         \\pub const Shape = struct {
         \\    size: u8,
         \\    pub fn member() void {}
+        \\    pub fn grow(self: *Shape, by: u8) void { self.size += by; }
+        \\    fn hidden() void {}
+        \\    pub fn size() void {}
         \\};
+        \\const Private = struct {
+        \\    pub fn inside() void {}
+        \\};
+        \\pub const Mood = enum { calm };
         \\
     );
     const using = try graph.addSourceUnit("using.zig", .zig,
@@ -1267,9 +1327,27 @@ test "a zig unit exports only a top-level pub fn whose name it declares once" {
     for ([_][]const u8{ "open", "external" }) |name| {
         try testing.expectEqualStrings("callable", snapshot.findDefinition("probe.zig", name).?.extension.get("zig.export").?);
     }
-    for ([_][]const u8{ "closed", "twice", "member", "Shape" }) |name| {
+    for ([_][]const u8{ "closed", "twice", "Private", "Mood" }) |name| {
         try testing.expect(snapshot.findDefinition("probe.zig", name).?.extension.get("zig.export") == null);
     }
+    // ADR 031: a `pub const` struct declared once is exported, and so is each
+    // of its `pub fn` members whose name the struct declares once, with its
+    // parameter count and receiver slot.
+    try testing.expectEqualStrings("container", snapshot.findDefinition("probe.zig", "Shape").?.extension.get("zig.export").?);
+    const member = snapshot.findDefinition("probe.zig", "member").?.extension;
+    try testing.expectEqualStrings("callable", member.get("zig.export").?);
+    try testing.expectEqualStrings("0", member.get("zig.parameters").?);
+    try testing.expect(member.get("zig.receiver") == null);
+    const grow = snapshot.findDefinition("probe.zig", "grow").?.extension;
+    try testing.expectEqualStrings("callable", grow.get("zig.export").?);
+    try testing.expectEqualStrings("2", grow.get("zig.parameters").?);
+    try testing.expectEqualStrings("pointer", grow.get("zig.receiver").?);
+    // Not `pub`; shares its name with a field; a member of a private struct.
+    for ([_][]const u8{ "hidden", "inside" }) |name| {
+        try testing.expect(snapshot.findDefinition("probe.zig", name).?.extension.get("zig.export") == null);
+    }
+    var sizes = snapshot.entitiesMatching(.{ .kind = .definition, .path = "probe.zig", .name = "size" });
+    while (sizes.next()) |size| try testing.expect(size.extension.get("zig.export") == null);
     try testing.expect(snapshot.findDefinition("using.zig", "open").?.extension.get("zig.export") == null);
 }
 
@@ -1325,9 +1403,10 @@ test "calls in a zig member body follow the same narrow rules, with the containe
     try testing.expectEqual(@as(usize, 1), snapshot.countRelationships(.{ .kind = .calls, .source = run.id, .target = helper.id, .resolution = .fact }));
     try testing.expectEqual(@as(usize, 1), snapshot.countRelationships(.{ .kind = .calls, .source = run.id, .target = send.id, .resolution = .fact }));
     try expectZigCallUnresolved(&snapshot, "run", "size", "enclosing container declares a member");
-    try expectZigCallUnresolved(&snapshot, "run", "stop", "qualifier is a parameter or local binding");
+    // `stop` takes `wire: u8` first, so `self.stop()` has no receiver slot.
+    try expectZigCallUnresolved(&snapshot, "run", "stop", "not a receiver slot");
     try expectZigCallUnresolved(&snapshot, "run", "send", "qualifier is a parameter or local binding");
-    try expectZigCallUnresolved(&snapshot, "stop", "send", "qualifier is a parameter or local binding");
+    try expectZigCallUnresolved(&snapshot, "stop", "send", "a top-level declaration has the receiver parameter's name");
 
     // The two `go` members are told apart by their container.
     var goes = snapshot.entitiesMatching(.{ .kind = .definition, .path = "probe.zig", .name = "go" });
@@ -6109,6 +6188,7 @@ test {
     _ = kotlin;
     _ = swift_modules;
     _ = clojure_resources;
+    _ = zig_imports;
 }
 
 test "Swift extension identity survives body edits and block reordering, and a header edit is identity loss (ADR 022 section 2)" {
