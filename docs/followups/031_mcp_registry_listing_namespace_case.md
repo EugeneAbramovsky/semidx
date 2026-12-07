@@ -44,6 +44,10 @@ run `mcp-publisher validate` and `mcp-publisher publish`, authenticated as
 `EugeneAbramovsky`, and confirm that the public registry entry names the
 exact npm version. Close this follow-up with that release's evidence.
 
+[Idea 014](../ideas/014_mcp_registry_listing_through_an_mcpb_bundle.md)
+proposes an MCPB bundle as a way to list preview.5 earlier and to list npm
+and MCPB together from the next preview. It is not planned.
+
 ## Required Tests
 
 - The packed `package.json` and `server.json` carry the same name, with its
