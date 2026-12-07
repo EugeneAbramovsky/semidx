@@ -358,7 +358,32 @@ Homebrew flow:
 As on the seed, a quarantined copy of the archive binary still started from
 the SSH session, and `spctl --assess --type exec` reported it `rejected`.
 
-The public 15.0 build `24A335` remains to be run. The operator chose to
-create a guest from Apple's `UniversalMac_15.0_24A335_Restore.ipsw`, which
-Apple no longer signs, and to complete Setup Assistant by hand if the
-installation succeeds.
+### macOS 15.0 Guest, Build 24A335
+
+The operator chose to create a guest from Apple's
+`UniversalMac_15.0_24A335_Restore.ipsw`, which Apple no longer signs. Its
+SHA-1 `24fb273caae55fe9f878f8b3edc32e1be119379a` matched the published one,
+and `tart create --from-ipsw` installed it. The operator completed Setup
+Assistant by hand and enabled Remote Login; passwordless `sudo` was then
+added for the Homebrew installer, as the cirruslabs images have it. The guest
+reports macOS 15.0, build `24A335`, the advertised minimum.
+
+The same scripts and the same candidate 2 bytes, over SSH, with no Zig,
+tree-sitter, Node, npm, Homebrew or Command Line Tools before the Homebrew
+flow:
+
+| Flow | Result |
+| --- | --- |
+| Archive | checksum OK; `--version` `semidx-mcp 0.1.0-preview.5`; digest `ce039061…e4e55a`; stdio exit 0, 3 responses, 0 non-protocol lines, `semidx_sync` `isError:false` |
+| Homebrew 7.0.19, Command Line Tools 16.2 installed by it | release formula with only `url` pointed at the local archive; `brew install` and `brew test` exit 0; same version and digest; stdio exit 0 with 0 non-protocol lines; only `semidx` installed, Zig, tree-sitter, Node and npm absent |
+| npm, Node 26.14.0 and npm 11.21.3 from Homebrew | install exit 0; same version and digest; stdio exit 0 with 0 non-protocol lines; the `linux`/`x64` probe exits 1 with `EBADPLATFORM` |
+
+Unlike the seed and 15.0.1 guests, 15.0 refused to start the quarantined copy
+of the archive binary: `--version` was killed with `SIGKILL` (exit 137) and
+the desktop showed the "semidx-mcp Not Opened" Gatekeeper dialog. After
+`xattr -d com.apple.quarantine` the same binary printed its version with exit
+0. `spctl --assess --type execute` reported it `rejected`. The Known Limits of
+the release notes already describe this case and its workaround.
+
+Stage 2 for candidate 2 is complete on the advertised minimum OS. Stage 3
+waits for the operator's instruction.
