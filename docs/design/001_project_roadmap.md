@@ -4,7 +4,7 @@ doc_type: "reference"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-06"
+updated: "2026-12-07"
 ---
 
 # Project Roadmap
@@ -32,6 +32,25 @@ graph-backed questions about a working copy:
 Consumers such as MCP, CLI, search, IDE integrations, and future retrieval are
 projections over the graph. They may shape interfaces, but they must not define
 semantic truth.
+
+### Target Differentiators
+
+Alongside exactness and honest uncertainty, two directional product advantages
+guide future investments once backed by measurement and ready plans:
+
+- **Cross-language edges in polyglot monorepositories**
+  ([Idea 015](../ideas/015_cross_language_edges.md)): connecting calls and
+  contract boundaries across languages inside one repository while keeping
+  exact, unresolved, and approximate assertions distinct.
+- **Native Zig speed, compact memory, fast cold start, and small binary
+  footprint** ([Idea 005](../ideas/005_physical_performance_headroom.md),
+  [Idea 016](../ideas/016_native_speed_memory_and_footprint_benchmarks.md)):
+  making local indexing and graph traversal measurably lighter and faster than
+  heavyweight Python/embedded-DB stacks and competitive with Rust binaries,
+  especially on large polyglot repositories.
+
+These are directional targets, not current release promises or verified
+comparative claims.
 
 ## Current Position
 
