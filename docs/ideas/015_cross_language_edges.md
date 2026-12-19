@@ -4,11 +4,11 @@ doc_type: "idea"
 lifecycle: "concept"
 status: "proposed"
 agent_action: "use_as_input_for_future_plan_only"
-updated: "2026-12-07"
-summary: "Connect cross-language calls and contract boundaries in polyglot monorepositories (for example TypeScript frontend to Go or Python backend) while keeping exact, unresolved, and approximate assertions distinct."
+updated: "2026-12-19"
+summary: "Connect cross-language calls and contract boundaries in polyglot monorepositories (for example TypeScript frontend to Go or Python backend, or host-language SQL queries to database schemas) while keeping exact, unresolved, and approximate assertions distinct."
 origin: "conversation"
 claims: "none"
-related: ["ARCHITECTURE_CONSTITUTION.md", "CORE.md", "SPEC.md", "docs/ideas/001_document_config_graph_frontend.md"]
+related: ["ARCHITECTURE_CONSTITUTION.md", "CORE.md", "SPEC.md", "docs/ideas/001_document_config_graph_frontend.md", "docs/adr/032_add_minimal_typescript_frontend.md"]
 promote_when: "A real polyglot monorepo workflow is selected and at least one concrete cross-language boundary (such as OpenAPI, protobuf/gRPC, GraphQL, or FFI) demonstrates measurable impact-analysis value without blurring facts and heuristics."
 ---
 
@@ -40,6 +40,11 @@ ordered from strongest to weakest evidence:
   typed HTTP clients) matched to backend route handlers (such as Python or Go
   HTTP endpoints) where linkage may depend on route normalization, path
   templates, or framework conventions.
+- **Database schema and host-embedded SQL boundaries:** Ordered SQL DDL
+  migrations (`CREATE TABLE`, `ALTER TABLE`, triggers, and `sql`/`plpgsql`
+  functions) paired with SQL queries or query builders embedded in host
+  languages (such as Elixir or TypeScript), where impact questions ask which
+  application callers read or write a table or invoke a database function.
 
 ## Constitutional Boundary
 
@@ -65,8 +70,22 @@ Cross-language edges must obey
 ## Current Reality And Not Yet Decided
 
 - The current preview slice covers Java, Clojure, Zig, Python, Elixir, Kotlin,
-  and Swift; TypeScript and Go frontends do not exist yet. JVM interop
-  (Java/Kotlin/Clojure) or Zig/C FFI could be evaluated earlier than TS-to-Go.
+  and Swift; Go does not exist yet, and a minimal TypeScript frontend is
+  proposed separately in [ADR 032](../adr/032_add_minimal_typescript_frontend.md)
+  ([Plan 039](../plans/039_minimal_typescript_frontend.md)). JVM interop
+  (Java/Kotlin/Clojure) or Zig/C FFI could still be evaluated earlier than
+  TS-to-backend HTTP boundaries.
+- **Standalone SQL frontend is intentionally deferred here (2026-12-19):**
+  Evaluating a polyglot Elixir + TypeScript + PostgreSQL/ParadeDB repository
+  (`AISymphony`) showed that indexing `.sql` migration files in isolation gives
+  poor exact-graph leverage at high semantic cost: DDL migrations mutate tables
+  imperatively across ordered files and string-quoted `$$ ... $$` `plpgsql`
+  bodies (while repository-wide table/column name matching is forbidden by
+  [ADR 003](../adr/003_reject_name_match_assertions.md)), and callers in Elixir
+  or TypeScript reference tables inside SQL string literals rather than `.sql`
+  imports. SQL should enter only together with an explicit schema-catalog and
+  host-query boundary model under this idea, keeping exact schema bindings
+  distinct from approximate query-string matches.
 - Which boundary family gives the highest signal-to-noise ratio first:
   same-runtime interop (JVM or C/Zig FFI), explicit IDL/OpenAPI contracts, or
   framework-specific HTTP routes.

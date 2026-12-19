@@ -310,12 +310,13 @@ documents that own history, rationale, and evidence.
   Follow [the adoption strategy](docs/design/002_product_adoption_strategy.md)
   and prioritize further coverage by gaps that repeatedly block real work.
 - [Plan 038](docs/plans/038_zig_container_and_typed_receiver_calls.md) is the
-  next language coverage priority. Its real-source replay on semidx targets
-  direct container and typed receiver calls in the default Zig frontend.
-- [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
-  closed after independent verification of the Swift fixes and seven paths.
-- [Plan 037](docs/plans/037_first_installable_mcp_preview.md) closed after the
-  verified public installs and the README quick start.
+  next language coverage priority (Zig container and typed receiver calls).
+  [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
+  and [Plan 037](docs/plans/037_first_installable_mcp_preview.md) are closed.
+- Proposed [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md) and
+  [Plan 039](docs/plans/039_minimal_typescript_frontend.md) queue a minimal
+  TypeScript (`.ts`/`.tsx`) frontend with relative ES imports; standalone `.sql`
+  is deferred to [Idea 015](docs/ideas/015_cross_language_edges.md).
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.
@@ -325,26 +326,15 @@ documents that own history, rationale, and evidence.
   keeps graph edges out), followed by
   [Plan 017](docs/plans/017_adoption_baseline_and_priority_selection.md)
   (paired evaluation on Petclinic/Dubbo, Hadoop replay, Camel boundary probe).
-- Text fallback duplication is kept in `v0.1.0-preview.4` for compatibility.
-  [Follow-up 010](docs/followups/010_mcp_text_fallback_client_measurement.md)
-  remains open; proposed
-  [ADR 007](docs/adr/007_text_fallback_migration_flag.md) is an input, not an
-  accepted decision.
-- Source identity needs stronger evidence for move-plus-edit refactors: prefer
-  VCS or IDE move events over similarity presented as fact.
-- Storage and snapshot representation remain SPEC-owned unresolved areas: any
-  persistence design changes the current snapshot story.
-- Keep frontend coverage tied to stated risk and report it through the
-  [capability matrix](docs/spec/capability_matrix.md), never as broad
-  language-support claims.
-- Remove the inert `scripts/git-hooks/pre-push` block for the removed Clojure
-  `docs/code-context.md` flow once the stack has a replacement.
+- Text fallback duplication stays for compatibility ([Follow-up 010](docs/followups/010_mcp_text_fallback_client_measurement.md) open; [ADR 007](docs/adr/007_text_fallback_migration_flag.md) proposed).
+- Move-plus-edit identity needs VCS/IDE move evidence, and storage/persistence remain [SPEC.md](SPEC.md)-owned unresolved areas.
+- Keep frontend coverage tied to stated risk in the [capability matrix](docs/spec/capability_matrix.md), never as broad language-support claims; remove the inert `scripts/git-hooks/pre-push` `code-context.md` block once replaced.
 
 ## Current Evidence Pointers
 
 - Each plan's history lives in its progress log under [docs/reports/](docs/reports/),
   with preview notes in [docs/releases/](docs/releases/) (current:
-  [v0.1.0-preview.4](docs/releases/v0.1.0-preview.4.md)).
+  [v0.1.0-preview.5](docs/releases/v0.1.0-preview.5.md)).
 - Active follow-ups: [docs/followups/README.md](docs/followups/README.md).
 - Product direction: [docs/design/001_project_roadmap.md](docs/design/001_project_roadmap.md),
   [docs/design/002_product_adoption_strategy.md](docs/design/002_product_adoption_strategy.md).

@@ -4,7 +4,7 @@ doc_type: "reference"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-07"
+updated: "2026-12-19"
 ---
 
 # Project Roadmap
@@ -182,7 +182,7 @@ coverage and memory work need not wait for a stable product or persistence.
 | M5: Preview release | Done | Make one source-built semidx usable against many local repository roots. | `v0.1.0-preview.1` through `v0.1.0-preview.4` are tagged and pushed, without a stable semantic contract promise; `v0.1.0-preview.5` also ships a prebuilt macOS arm64 binary through GitHub, npm and Homebrew. |
 | M6: Stable local CLI/MCP product | Later | Stabilize the local user-facing product surface. | `v0.1.0` is cut with documented CLI/MCP behavior, install path, version reporting, and support boundaries. |
 | M7: Published semantic contract | Later | Version the semantic model exposed to consumers. | SPEC/CORE publish contract versioning, schema shape, capability matrix, and migration rules. |
-| M8: Deeper semantic coverage | Later | Expand exact graph value without collapsing unsupported or unresolved states. Next planned language frontend: C#; planned structured config/IaC formats include HCL/Terraform ([Idea 001](../ideas/001_document_config_graph_frontend.md)) — each requires its own ADR, pinned grammar setup, and staged plan. | New language or relationship coverage lands through focused plans, ADRs where needed, and conformance evidence. |
+| M8: Deeper semantic coverage | Later | Expand exact graph value without collapsing unsupported or unresolved states. Planned language frontends: TypeScript ([ADR 032](../adr/032_add_minimal_typescript_frontend.md), [Plan 039](../plans/039_minimal_typescript_frontend.md)) and C#; standalone SQL is deferred to cross-language schema boundaries ([Idea 015](../ideas/015_cross_language_edges.md)); planned structured config/IaC formats include HCL/Terraform ([Idea 001](../ideas/001_document_config_graph_frontend.md)) — each requires its own ADR, pinned grammar setup, and staged plan. | New language or relationship coverage lands through focused plans, ADRs where needed, and conformance evidence. |
 | M9: Persistence and continuous operation | Later | Support long-running local use without changing graph authority. | Storage, snapshot representation, refresh/watch behavior, and recovery semantics are specified and tested. |
 
 ## Adoption Levels
@@ -254,8 +254,11 @@ evidence without adding network access to ordinary builds.
 | Move-plus-edit identity and snapshot borrowing | L4 and any earlier correctness reproduction; preserve observable identity loss and valid snapshot lifetimes. |
 
 Jev remains blocked under Plan 015's own resume conditions. Ranking, new
-languages and structured config/IaC formats (next planned language: C#; config
-formats such as HCL/Terraform alongside [Idea 001](../ideas/001_document_config_graph_frontend.md),
+languages and structured config/IaC formats (planned languages: TypeScript via
+[ADR 032](../adr/032_add_minimal_typescript_frontend.md) /
+[Plan 039](../plans/039_minimal_typescript_frontend.md) and C#; standalone SQL
+deferred to [Idea 015](../ideas/015_cross_language_edges.md); config formats
+such as HCL/Terraform alongside [Idea 001](../ideas/001_document_config_graph_frontend.md),
 each entering through its own ADR and staged plan), HTTP, persistence, and a
 stable semantic contract are later directions, not prerequisites for evaluating
 the current local tool. L4 memory improvements do not require persistence.
