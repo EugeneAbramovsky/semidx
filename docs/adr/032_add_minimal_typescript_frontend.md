@@ -1,8 +1,8 @@
 ---
 title: "Add a minimal TypeScript frontend"
 doc_type: "adr"
-lifecycle: "active"
-status: "proposed"
+lifecycle: "accepted"
+status: "accepted"
 agent_action: "reference_for_context"
 updated: "2026-12-19"
 ---
@@ -39,10 +39,13 @@ covering definitions, containment, same-unit bare value calls and simple type
 references, and cross-unit calls and type references through explicit relative
 ES imports, while deferring SQL to cross-language schema-boundary work.
 
-The parser dependency is `tree-sitter/tree-sitter-typescript` (providing both
-the `typescript` and `tsx` grammars and their external scanners), pinned by full
+The parser dependency is `tree-sitter/tree-sitter-typescript` tag `v0.23.2`
+(commit `f975a621f4e7f532fe322e13c4f79495e0a7b2e7`, ABI 14 in both the
+`typescript` and `tsx` grammars and their external scanners), pinned by full
 commit SHA and compiled locally from C sources under
-[ADR 002](002_local_tree_sitter_parser_dependency.md).
+[ADR 002](002_local_tree_sitter_parser_dependency.md). Stage 0 compiler,
+runtime, and CST probes are recorded in
+[the Plan 039 Stage 0 evidence](../reports/039_minimal_typescript_frontend_evidence/README.md).
 
 The implementation plan is
 [039: Minimal TypeScript Frontend](../plans/039_minimal_typescript_frontend.md).
@@ -93,11 +96,12 @@ Producer `frontend.typescript` records, as `definition` facts:
 - top-level `interface` declarations (role `interface`), `type` alias
   declarations (role `typealias`), and `enum` declarations (role `enum`).
 
-TypeScript overload signatures without a body (`function f(x: string): void;`)
-preceding an implementation declaration of the same name in the same scope do
-not create separate entities; the single implementation declaration with a body
-owns the callable definition. A bodyless ambient or overload declaration with no
-matching implementation in the scope, a `namespace` / `module` block, or an
+TypeScript overload signatures without a body (`function_signature` nodes such
+as `function f(x: string): void;`) preceding an implementation
+`function_declaration` of the same name in the same scope do not create separate
+entities; the single implementation declaration with a body owns the callable
+definition. A standalone `function_signature` with no matching implementation in
+the scope, an `abstract_method_signature`, a `namespace` / `module` block, or an
 anonymous `export default` expression is reported as an `unsupported_construct`
 diagnostic rather than silently dropped.
 
@@ -136,11 +140,12 @@ callee is a bare `identifier` `name(...)` is a `CALLS` fact to the unit's
 top-level `function` definition `name` when all of the following hold:
 
 1. No value binding anywhere in the enclosing covered callable's subtree —
-   parameters, destructuring patterns, rest parameters, `var`/`let`/`const`
-   declarators, nested `function` or `class` declarations, or `catch` clause
-   bindings — binds `name` (lexical scope inside the callable is intentionally
-   over-approximated, so shadowing can only turn a candidate into `unresolved`,
-   never a false fact).
+   including a `function_expression`'s own optional inner `name` identifier
+   (Probe `n09`), parameters, destructuring patterns, rest parameters,
+   `var`/`let`/`const` declarators, nested `function` or `class` declarations,
+   or `catch` clause bindings — binds `name` (lexical scope inside the callable
+   is intentionally over-approximated, so shadowing can only turn a candidate
+   into `unresolved`, never a false fact).
 2. Neither the callable nor module scope contains `with` or a direct `eval(...)`
    call, which can introduce dynamic lexical bindings in non-strict or sloppy
    contexts.

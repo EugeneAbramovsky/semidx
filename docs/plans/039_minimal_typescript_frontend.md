@@ -2,7 +2,7 @@
 title: "Minimal TypeScript frontend"
 doc_type: "plan"
 lifecycle: "active"
-status: "planned"
+status: "in_progress"
 agent_action: "reference_for_context"
 updated: "2026-12-19"
 ---
@@ -30,6 +30,11 @@ navigable in the semantic graph under
 Standalone `.sql` indexing is intentionally excluded and deferred to
 [Idea 015](../ideas/015_cross_language_edges.md) until cross-language
 schema-mediated edges are specified.
+
+Progress log:
+[039: Minimal TypeScript Frontend Progress](../reports/039_minimal_typescript_frontend_progress.md)
+(Stage 0 probes:
+[evidence](../reports/039_minimal_typescript_frontend_evidence/README.md)).
 
 ## Start And Stop Rules
 
@@ -117,13 +122,15 @@ schema-mediated edges are specified.
   TypeScript frontend selects `Grammar.tsx` when the unit path ends in `.tsx`
   and `Grammar.typescript` when it ends in `.ts`, because `<T>(x: T) => x` is a
   generic arrow function in `.ts` and ambiguous with JSX in `.tsx`.
-- **Checkout layout in `build.zig`:** `scripts/setup-tree-sitter-grammars.sh`
-  fetches one `tree-sitter-typescript` repository checkout; `grammar_checkouts`
-  (or a paired subdirectory list validated by `check_grammars_match_build`)
-  points at `tree-sitter-typescript/typescript` and
-  `tree-sitter-typescript/tsx`, adding `tree-sitter-typescript/common` to the
-  include path so `../../common/scanner.h` resolves cleanly without patching
-  upstream sources.
+- **Checkout layout in `build.zig` and release packaging:**
+  `scripts/setup-tree-sitter-grammars.sh` fetches one `tree-sitter-typescript`
+  checkout pinned to tag `v0.23.2`, commit
+  `f975a621f4e7f532fe322e13c4f79495e0a7b2e7` (ABI 14 in both grammars);
+  `grammar_checkouts` lists `"tree-sitter-typescript/typescript"` and
+  `"tree-sitter-typescript/tsx"` (their `scanner.c` files include
+  `"../../common/scanner.h"` by relative quote path), and
+  `scripts/package-release.sh` is updated in Stage 1 so its parser and license
+  verification handles the two-subdirectory `tree-sitter-typescript` checkout.
 - **Producer version:** `frontend.typescript` at `plan-039+ts-abi<N>`.
 
 ## Stages
