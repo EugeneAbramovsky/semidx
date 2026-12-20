@@ -55,8 +55,10 @@ documents that own history, rationale, and evidence.
 ## Implementation Reality
 
 - The source tree contains the rebuilt first vertical slice: an in-memory graph
-  over Java, Clojure, Zig, Python, Elixir, Kotlin, and Swift source units under
-  `src/`, `tests/`, and `fixtures/`.
+  over Java, Clojure, Zig, Python, Elixir, Kotlin, Swift, and TypeScript source
+  units under `src/`, `tests/`, and `fixtures/`. TypeScript discovers `.ts` and
+  `.tsx` and records covered definitions, same-file bare value calls, and simple
+  same-file type references under [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md).
 - Main commands: `zig build test-core`, `zig build test`,
   `zig fmt --check build.zig src tests`, `zig build run -- <files>`,
   `zig build mcp -- --root <dir>`, `zig build test-mcp`, `zig build dogfood`,
@@ -79,7 +81,7 @@ documents that own history, rationale, and evidence.
   frontend contract, graph, dependencies, reconcile, and index orchestration.
   `zig build test-core` must pass with `-Dgrammars-dir=/nonexistent`.
 - `src/frontend/tree_sitter.zig` is the only C ABI adapter.
-  `src/frontends/{java,clojure,zig,python,elixir,kotlin,swift}.zig` translate
+  `src/frontends/{java,clojure,zig,python,elixir,kotlin,swift,typescript}.zig` translate
   language syntax into shared core assertions plus extension payloads.
 - `src/root.zig` assembles the `Index`; `src/main.zig` is a developer inspection
   command whose output is not a contract.
@@ -314,10 +316,11 @@ documents that own history, rationale, and evidence.
   [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
   and [Plan 037](docs/plans/037_first_installable_mcp_preview.md) are closed.
 - Accepted [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md) and active
-  [Plan 039](docs/plans/039_minimal_typescript_frontend.md) (Stages 0–1 completed
-  in [progress log](docs/reports/039_minimal_typescript_frontend_progress.md);
-  Stage 2 next) add a minimal TypeScript (`.ts`/`.tsx`) frontend with relative ES
-  imports; standalone `.sql` is deferred to [Idea 015](docs/ideas/015_cross_language_edges.md).
+  [Plan 039](docs/plans/039_minimal_typescript_frontend.md) (Stages 0–2 completed
+  in [progress log](docs/reports/039_minimal_typescript_frontend_progress.md)) add
+  a minimal TypeScript frontend. Stage 3 covers explicit relative ES imports
+  and exact-path upkeep. Standalone `.sql` is deferred to
+  [Idea 015](docs/ideas/015_cross_language_edges.md).
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.

@@ -6464,3 +6464,195 @@ test "TypeScript Stage 1 preserves identity across body and signature edits, rep
     try testing.expect(!anon_confirmed);
     try testing.expect(anon_unsupported);
 }
+
+fn hasRelationshipFact(
+    snapshot: *const core.Snapshot,
+    kind: model.RelationshipKind,
+    source_id: model.EntityId,
+    target_id: model.EntityId,
+) bool {
+    for (snapshot.assertions) |assertion| {
+        if (!assertion.resolution.isFact()) continue;
+        if (snapshot.assertionFreshness(assertion) != .current) continue;
+        const rel = assertion.relationship() orelse continue;
+        if (rel.kind != kind or rel.source != source_id) continue;
+        switch (rel.target) {
+            .entity => |t| if (t == target_id) return true,
+            .designator => {},
+        }
+    }
+    return false;
+}
+
+fn unresolvedExplanationFor(
+    snapshot: *const core.Snapshot,
+    kind: model.RelationshipKind,
+    source_id: model.EntityId,
+    designator_name: []const u8,
+) ?[]const u8 {
+    for (snapshot.assertions) |assertion| {
+        if (snapshot.assertionFreshness(assertion) != .current) continue;
+        const rel = assertion.relationship() orelse continue;
+        if (rel.kind != kind or rel.source != source_id) continue;
+        switch (rel.target) {
+            .designator => |d| {
+                if (std.mem.eql(u8, d.name, designator_name)) {
+                    switch (assertion.resolution) {
+                        .unresolved => |u| return u.explanation,
+                        else => {},
+                    }
+                }
+            },
+            .entity => {},
+        }
+    }
+    return null;
+}
+
+test "TypeScript Stage 2 resolves same-file bare value CALLS and simple type REFERENCES while keeping shadowed, mutable, class, and qualified forms unresolved (ADR 032 Rules 1 and 3)" {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var graph = try core.Graph.init(testing.allocator, "fixtures");
+    defer graph.deinit();
+
+    const path = "scripts/stage2.ts";
+    const unit = try graph.addSourceUnit(path, .typescript,
+        \\export interface helper { tag: string; }
+        \\export interface Other { ok: boolean; }
+        \\export type Payload = helper | null;
+        \\export enum Mode { Fast = "fast" }
+        \\function helper(x: number): helper;
+        \\function helper(x: number): helper { return { tag: String(x) }; }
+        \\const arrowFn = (p: Payload): number => p ? p.tag.length : 0;
+        \\const holder = function innerName(n: number): number { return n <= 0 ? 1 : innerName(n - 1); };
+        \\function innerName(n: number): number { return n + 500; }
+        \\let mutableFn = (x: number): number => x + 1;
+        \\export class BaseBox<T> {
+        \\  helper(m: Mode): number { return [1].map(v => arrowFn(helper(v)))[0]!; }
+        \\}
+        \\export class SubBox extends BaseBox<Payload> implements Other {
+        \\  ok = true;
+        \\  badCalls(arr: Array<() => number>): number {
+        \\    class Nested { skip() { return arrowFn(null); } }
+        \\    void Nested;
+        \\    const r1 = (BaseBox as unknown as () => number);
+        \\    void r1;
+        \\    BaseBox();
+        \\    return mutableFn(1) + this.helper(Mode.Fast) + arr[0]!();
+        \\  }
+        \\}
+        \\export function byParam(helper: (x: number) => number): number { return helper(1); }
+        \\export function byDestructure({ arrowFn }: { arrowFn: (x: number) => number }): number { return arrowFn(1); }
+        \\export function wrap<Other>(v: Other): ns.Other { return v as unknown as ns.Other; }
+        \\export function withEval(s: string): number { eval(s); return arrowFn(null); }
+        \\
+    );
+    _ = try analyzer.indexUnit(&graph, unit);
+    var snapshot = try graph.publish();
+    defer snapshot.deinit();
+
+    var helper_iface: ?model.EntityId = null;
+    var helper_fn: ?model.EntityId = null;
+    var helper_method: ?model.EntityId = null;
+    for (snapshot.entities) |e| {
+        if (e.kind != .definition) continue;
+        const name = e.identity.name orelse continue;
+        if (std.mem.eql(u8, name, "helper")) {
+            if (std.mem.eql(u8, e.identity.role, "interface")) helper_iface = e.id;
+            if (std.mem.eql(u8, e.identity.role, "function")) helper_fn = e.id;
+            if (std.mem.eql(u8, e.identity.role, "method")) helper_method = e.id;
+        }
+    }
+
+    const other_id = snapshot.findDefinition(path, "Other").?.id;
+    const payload_id = snapshot.findDefinition(path, "Payload").?.id;
+    const mode_id = snapshot.findDefinition(path, "Mode").?.id;
+    const arrow_id = snapshot.findDefinition(path, "arrowFn").?.id;
+    const holder_id = snapshot.findDefinition(path, "holder").?.id;
+    const outer_inner_id = snapshot.findDefinition(path, "innerName").?.id;
+    const base_id = snapshot.findDefinition(path, "BaseBox").?.id;
+    const sub_id = snapshot.findDefinition(path, "SubBox").?.id;
+    const bad_calls_id = snapshot.findDefinition(path, "badCalls").?.id;
+    const by_param_id = snapshot.findDefinition(path, "byParam").?.id;
+    const by_destruct_id = snapshot.findDefinition(path, "byDestructure").?.id;
+    const wrap_id = snapshot.findDefinition(path, "wrap").?.id;
+    const eval_id = snapshot.findDefinition(path, "withEval").?.id;
+
+    // Dual-space homonym + nested arrow attribution + method-past-same-named-method:
+    try testing.expect(hasRelationshipFact(&snapshot, .references, payload_id, helper_iface.?));
+    try testing.expect(hasRelationshipFact(&snapshot, .references, helper_fn.?, helper_iface.?));
+    try testing.expect(hasRelationshipFact(&snapshot, .references, arrow_id, payload_id));
+    try testing.expect(hasRelationshipFact(&snapshot, .references, helper_method.?, mode_id));
+    try testing.expect(hasRelationshipFact(&snapshot, .calls, helper_method.?, arrow_id));
+    try testing.expect(hasRelationshipFact(&snapshot, .calls, helper_method.?, helper_fn.?));
+
+    // Class extends + type argument + implements:
+    try testing.expect(hasRelationshipFact(&snapshot, .references, sub_id, base_id));
+    try testing.expect(hasRelationshipFact(&snapshot, .references, sub_id, payload_id));
+    try testing.expect(hasRelationshipFact(&snapshot, .references, sub_id, other_id));
+
+    // Probe n09: named function_expression inner name hides outer `function innerName`:
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, holder_id, outer_inner_id));
+    try testing.expect(unresolvedExplanationFor(&snapshot, .calls, holder_id, "innerName") != null);
+
+    // Parameter & destructured parameter shadowing (Probe n01):
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, by_param_id, helper_fn.?));
+    try testing.expect(unresolvedExplanationFor(&snapshot, .calls, by_param_id, "helper") != null);
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, by_destruct_id, arrow_id));
+    try testing.expect(unresolvedExplanationFor(&snapshot, .calls, by_destruct_id, "arrowFn") != null);
+
+    // Mutable `let` binding, `this.helper` receiver call, computed `arr[0]()`, and nested class skipped:
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, bad_calls_id, arrow_id));
+    try testing.expect(unresolvedExplanationFor(&snapshot, .calls, bad_calls_id, "mutableFn") != null);
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, bad_calls_id, base_id));
+    try testing.expect(unresolvedExplanationFor(&snapshot, .calls, bad_calls_id, "BaseBox") != null);
+    try testing.expect(unresolvedExplanationFor(&snapshot, .calls, bad_calls_id, "helper") != null);
+    try testing.expect(unresolvedExplanationFor(&snapshot, .calls, bad_calls_id, "") != null);
+
+    // Shadowed type parameter `<Other>` and qualified `ns.Other` (Probe n06):
+    try testing.expect(!hasRelationshipFact(&snapshot, .references, wrap_id, other_id));
+    try testing.expect(unresolvedExplanationFor(&snapshot, .references, wrap_id, "Other") != null);
+
+    // Direct `eval` taints bare calls in the enclosing callable:
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, eval_id, arrow_id));
+    try testing.expect(unresolvedExplanationFor(&snapshot, .calls, eval_id, "arrowFn") != null);
+}
+
+test "TypeScript Stage 2 treats nested method parameters, loop declarations, tagged templates, and constructors conservatively" {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var graph = try core.Graph.init(testing.allocator, "fixtures");
+    defer graph.deinit();
+
+    const path = "scripts/call-boundaries.ts";
+    const unit = try graph.addSourceUnit(path, .typescript,
+        \\function target() { return "original"; }
+        \\for (var target of [() => "replacement"]) {}
+        \\function tag(strings: TemplateStringsArray) { return strings; }
+        \\function stable() { return 1; }
+        \\class Box {}
+        \\function caller() { target(); new Box(); tag`hello`; return stable(); }
+        \\function objectFactory() { return { method(stable: () => number) { return stable(); } }; }
+        \\
+    );
+    _ = try analyzer.indexUnit(&graph, unit);
+    var snapshot = try graph.publish();
+    defer snapshot.deinit();
+
+    const caller = snapshot.findDefinition(path, "caller").?.id;
+    const target = snapshot.findDefinition(path, "target").?.id;
+    const tag = snapshot.findDefinition(path, "tag").?.id;
+    const box = snapshot.findDefinition(path, "Box").?.id;
+    const stable = snapshot.findDefinition(path, "stable").?.id;
+    const object_factory = snapshot.findDefinition(path, "objectFactory").?.id;
+
+    try testing.expect(hasRelationshipFact(&snapshot, .calls, caller, stable));
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, caller, target));
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, caller, tag));
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, caller, box));
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, object_factory, stable));
+    try testing.expectEqualStrings("the callee name is bound more than once in module value scope", unresolvedExplanationFor(&snapshot, .calls, caller, "target").?);
+    try testing.expectEqualStrings("tagged template calls are not resolved", unresolvedExplanationFor(&snapshot, .calls, caller, "tag").?);
+    try testing.expectEqualStrings("constructor calls are not resolved", unresolvedExplanationFor(&snapshot, .calls, caller, "Box").?);
+    try testing.expectEqualStrings("the callee name is bound by a parameter or local declaration in the enclosing callable", unresolvedExplanationFor(&snapshot, .calls, object_factory, "stable").?);
+}

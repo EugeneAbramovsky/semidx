@@ -147,11 +147,60 @@ Status: **completed** (2026-12-19).
 - `zig build test --summary all`: 26/26 steps succeeded, 415/416 tests passed (1 skipped).
 - `zig fmt --check build.zig src tests`: exit 0.
 
-## Next Stage Handoff (Stage 2)
+## Stage 2: Same-File Value Calls And Type References
 
-- Implement ADR 032 Rule 1 (same-file bare value `CALLS`, nested arrow/function
-  closure attribution, over-approximated value bindings including inner
-  `function_expression` names, `eval`/`with` refusal, and separate value vs.
-  type module binding counts) and same-file Rule 3 (simple `type_identifier`
-  `REFERENCES` in parameter/return annotations, `extends`, `implements`, and
-  `type` alias values).
+Status: **completed** (2026-12-19).
+
+Scope: ADR 032 Rule 1 and the same-file portion of Rule 3. The TypeScript
+frontend records bare calls to unique covered value bindings and simple
+references to covered type declarations. It keeps value and type bindings
+separate, attributes nested closure calls to the covered callable, and withholds
+facts for shadowed, dynamic, or unsupported targets.
+
+| Requirement | Failure risk | Lowest sufficient level | Boundary and negative case | Evidence |
+| --- | --- | --- | --- | --- |
+| Resolve lexical value calls | A shadowed occurrence becomes a false fact | Frontend integration | Same-name type and value, inner function name, object method parameter, module loop declaration, dynamic `eval` | Stage 2 tests in `src/frontends/root.zig` |
+| Resolve local type references | A qualified or generic-local type resolves to a module declaration | Frontend integration | Parameters, return types, aliases and heritage resolve; shadowed and qualified forms stay unresolved | Stage 2 ADR 032 Rules 1 and 3 test |
+| Preserve the supported call boundary | Unsupported forms gain exact targets or disappear | Frontend integration | A bare call remains a fact; constructor and tagged-template invocations stay unresolved | Stage 2 call-boundaries test |
+
+### Review Findings
+
+The initial Stage 2 checkout based on `28acd8a` passed the full Zig test lane
+(416 passed, one skipped). A standalone MCP probe exposed three false facts and
+one omitted assertion:
+
+- **Module loop declarations:** the grammar splits `for (var name of ...)`
+  into `kind` and `left` fields. The original module scan missed that binding.
+  A local Node.js probe confirmed the replacement function runs. The frontend
+  now counts the declaration and leaves the ambiguous call unresolved.
+- **Nested object methods:** the call walk reached object method bodies, but
+  the binding scan missed their parameters. The scan now records those
+  parameters so calls through them stay unresolved.
+- **Invocation forms:** a tagged template produced a bare-call fact and a
+  constructor produced no assertion. Both now produce unresolved calls with
+  the corresponding reason. The same regression fixture checks a neighboring
+  bare call still resolves and the main Stage 2 test checks overload merging.
+
+### Verification And Acceptance
+
+- `./scripts/check-zig-version.sh`: Zig `0.17.1` selected and verified.
+- `zig build test --summary all`: 26/26 steps succeeded, 417 passed and one
+  skipped. `zig fmt --check build.zig src tests` and `git diff --check` passed.
+- Repeated the MCP probe with the fixed binary: the loop-bound and method
+  parameter calls, constructor and tagged template were unresolved. The
+  neighboring bare call stayed a fact. Removing the shadowing bindings and
+  syncing yielded the same calls as indexing the final bytes from scratch.
+
+Review accepted the Stage 2 changes in this commit after one fix cycle against
+the initial Stage 2 working copy above `28acd8a`. Semantic correctness and
+supported coverage scored 2 (both Stage 2 tests); incremental equivalence
+scored 2 (MCP replay); failure handling scored 2 for the tested unsupported
+shapes (reasoned unresolved assertions). The fix scored 2 for root cause,
+before/after evidence, neighboring counterexample and positive control (initial
+and final MCP probes and the dedicated call-boundaries test).
+
+## Next Stage Handoff (Stage 3)
+
+- Implement explicit relative ES imports, provider dependencies, unindexed
+  sibling refusal, and exact-path upkeep under ADR 032 Rules 2–4. Cross-file
+  TypeScript resolution and the real-source replay are later-stage checks.

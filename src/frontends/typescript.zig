@@ -1,11 +1,21 @@
-//! TypeScript frontend (`.ts` and `.tsx`), Stage 1 under
+//! TypeScript frontend (`.ts` and `.tsx`), Stages 1–2 under
 //! [ADR 032](../../docs/adr/032_add_minimal_typescript_frontend.md).
 //!
-//! Stage 1 covers definitions, `DEFINES` edges, `typescript.*` extension
-//! labels, overload-signature merging onto a same-scope implementation, and
-//! diagnostics (`analysis_failed`, `unsupported_construct`, and
-//! `confirmed_absence`). Call and type-reference analysis enters in Stages 2
-//! and 3 of [Plan 039](../../docs/plans/039_minimal_typescript_frontend.md).
+//! Covered in Stages 1–2:
+//! - definitions, `DEFINES` edges, `typescript.*` extension labels, overload
+//!   signature merging, and diagnostics (`analysis_failed`,
+//!   `unsupported_construct`, and `confirmed_absence`);
+//! - same-file bare value `CALLS` inside covered callables and methods under
+//!   ADR 032 Rule 1 (separating TypeScript's value and type spaces, attributing
+//!   nested closures to the enclosing covered callable, and over-approximating
+//!   local bindings including inner `function_expression` names); and
+//! - same-file simple `type_identifier` (and `class extends` identifier)
+//!   `REFERENCES` in parameter/return annotations, `class` `extends` /
+//!   `implements`, `interface` `extends`, and `type` alias values under
+//!   ADR 032 Rule 3.
+//!
+//! Cross-file relative ES imports and `Upkeep` reader hints enter in Stage 3 of
+//! [Plan 039](../../docs/plans/039_minimal_typescript_frontend.md).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -25,20 +35,23 @@ pub fn grammarForPath(path: []const u8) ts.Grammar {
 
 pub const version = std.fmt.comptimePrint("plan-039+ts-abi{d}", .{ts.runtime_abi_version});
 
+const max_traversal_depth: u32 = 64;
+
 pub const capabilities: contract.Capabilities = .{
     .language = .typescript,
     .producer = .{ .name = "frontend.typescript", .version = version },
     .entity_roles = &.{ "function", "class", "method", "interface", "typealias", "enum" },
-    .relationship_kinds = &.{.defines},
+    .relationship_kinds = &.{ .defines, .calls, .references },
     .coverage_note = "top-level named `function` and generator declarations, " ++
         "top-level `const` bindings initialized directly to an arrow function or " ++
         "function expression, top-level `class` and `abstract class` declarations " ++
         "and their direct ordinary named methods (excluding constructors, " ++
         "getters/setters, fields, `#private` names, and computed property names), " ++
         "and top-level `interface`, `type` alias, and `enum` declarations across " ++
-        "`.ts` (excluding `.d.ts`) and `.tsx` units; overload signatures sharing " ++
-        "a name with a same-scope implementation merge into that definition; " ++
-        "calls, type references, and imports are not analyzed yet (Plan 039 Stage 1)",
+        "`.ts` (excluding `.d.ts`) and `.tsx` units; same-file bare value `CALLS` " ++
+        "to unique immutable covered top-level callables where unshadowed and " ++
+        "untainted by `with`/`eval`, and same-file simple `REFERENCES` in type " ++
+        "annotations, `extends`/`implements`, and `type` aliases (Plan 039 Stage 2)",
 };
 
 pub const Context = struct {
@@ -61,6 +74,7 @@ const ExportKind = enum {
 const UncoveredPlace = enum {
     top_level,
     class_member,
+    callable_body,
 };
 
 const UncoveredEntry = struct {
@@ -87,6 +101,7 @@ const Uncovered = struct {
             const where = switch (entry.place) {
                 .top_level => "top-level",
                 .class_member => "class-body",
+                .callable_body => "callable-body",
             };
             try builder.addDiagnostic(
                 .unsupported_construct,
@@ -99,21 +114,52 @@ const Uncovered = struct {
 const CoveredClass = struct {
     index: u32,
     name: []const u8,
+    decl: ts.Node,
     body: ts.Node,
+};
+
+const LocalTarget = struct {
+    name: []const u8,
+    index: u32,
+    is_class: bool = false,
+};
+
+const CallableWork = struct {
+    index: u32,
+    /// `function_declaration`, `generator_function_declaration`, `arrow_function`,
+    /// `function_expression`, `generator_function`, or `method_definition`.
+    node: ts.Node,
+    /// Optional `type_annotation` on an enclosing `variable_declarator`
+    /// (`const f: FnType = () => ...`).
+    declarator_type: ?ts.Node = null,
+    /// Optional inner name on `const f = function innerName() {}` (Probe n09).
+    inner_fn_name: ?[]const u8 = null,
+    /// Enclosing class node for a method, so class `type_parameters` hide
+    /// module types in method signatures.
+    enclosing_class: ?ts.Node = null,
+};
+
+const TypeOwnerWork = struct {
+    index: u32,
+    kind: enum { class_decl, interface_decl, type_alias_decl },
+    node: ts.Node,
 };
 
 const TopScan = struct {
     value_names: std.ArrayList([]const u8) = .empty,
     type_names: std.ArrayList([]const u8) = .empty,
     impl_functions: std.ArrayList([]const u8) = .empty,
+    pending_signatures: std.ArrayList([]const u8) = .empty,
     local_named_exports: std.ArrayList([]const u8) = .empty,
     exported_names_seen: std.ArrayList([]const u8) = .empty,
     has_export_star: bool = false,
+    has_with_or_eval: bool = false,
 
     fn deinit(self: *TopScan, gpa: Allocator) void {
         self.value_names.deinit(gpa);
         self.type_names.deinit(gpa);
         self.impl_functions.deinit(gpa);
+        self.pending_signatures.deinit(gpa);
         self.local_named_exports.deinit(gpa);
         self.exported_names_seen.deinit(gpa);
     }
@@ -152,8 +198,6 @@ const TopScan = struct {
         if (!is_named) return null;
         if (self.has_export_star) return null;
         if (!self.isSpaceUnique(name, space)) return null;
-        // If `export <decl>` and `export { name }` or another export both claim
-        // the exported identifier beyond valid dual-space pairing, withhold.
         const max_exports: usize = if (self.valueCount(name) == 1 and self.typeCount(name) == 1 and space != .value_and_type) 2 else 1;
         if (countExact(self.exported_names_seen.items, name) > max_exports) return null;
         return "named";
@@ -188,6 +232,14 @@ pub fn analyze(
     defer uncovered.deinit(gpa);
     var classes: std.ArrayList(CoveredClass) = .empty;
     defer classes.deinit(gpa);
+    var local_callables: std.ArrayList(LocalTarget) = .empty;
+    defer local_callables.deinit(gpa);
+    var local_types: std.ArrayList(LocalTarget) = .empty;
+    defer local_types.deinit(gpa);
+    var callables: std.ArrayList(CallableWork) = .empty;
+    defer callables.deinit(gpa);
+    var type_owners: std.ArrayList(TypeOwnerWork) = .empty;
+    defer type_owners.deinit(gpa);
 
     var definitions: usize = 0;
     var withheld_definitions = false;
@@ -279,6 +331,8 @@ pub fn analyze(
             );
             try addDefines(builder, evidence_node, name, index);
             definitions += 1;
+            try local_callables.append(gpa, .{ .name = name, .index = index });
+            try callables.append(gpa, .{ .index = index, .node = decl });
             continue;
         }
 
@@ -304,14 +358,13 @@ pub fn analyze(
                     continue;
                 };
                 const val_kind = value_node.kind();
-                const construct: []const u8 = if (std.mem.eql(u8, val_kind, "arrow_function"))
-                    "arrow_function"
-                else if (std.mem.eql(u8, val_kind, "function_expression") or std.mem.eql(u8, val_kind, "generator_function"))
-                    "function_expression"
-                else {
+                const is_arrow = std.mem.eql(u8, val_kind, "arrow_function");
+                const is_fn_expr = std.mem.eql(u8, val_kind, "function_expression") or std.mem.eql(u8, val_kind, "generator_function");
+                if (!is_arrow and !is_fn_expr) {
                     saw_uncovered_declarator = true;
                     continue;
-                };
+                }
+                const construct: []const u8 = if (is_arrow) "arrow_function" else "function_expression";
                 const name = try builder.dupe(name_node.text(source));
                 const is_async = hasAnonymousToken(value_node, "async");
                 const is_gen = std.mem.eql(u8, val_kind, "generator_function") or hasAnonymousToken(value_node, "*");
@@ -346,6 +399,17 @@ pub fn analyze(
                 );
                 try addDefines(builder, evidence_node, name, index);
                 definitions += 1;
+                try local_callables.append(gpa, .{ .name = name, .index = index });
+                const inner_name: ?[]const u8 = if (is_fn_expr)
+                    if (value_node.childByFieldName("name")) |in_node| in_node.text(source) else null
+                else
+                    null;
+                try callables.append(gpa, .{
+                    .index = index,
+                    .node = value_node,
+                    .declarator_type = declarator.childByFieldName("type"),
+                    .inner_fn_name = inner_name,
+                });
             }
             if (saw_uncovered_declarator) {
                 try uncovered.note(gpa, "lexical_declaration", .top_level);
@@ -398,7 +462,9 @@ pub fn analyze(
             );
             try addDefines(builder, evidence_node, name, index);
             definitions += 1;
-            try classes.append(gpa, .{ .index = index, .name = name, .body = body_node });
+            try local_types.append(gpa, .{ .name = name, .index = index, .is_class = true });
+            try classes.append(gpa, .{ .index = index, .name = name, .decl = decl, .body = body_node });
+            try type_owners.append(gpa, .{ .index = index, .kind = .class_decl, .node = decl });
             continue;
         }
 
@@ -432,6 +498,8 @@ pub fn analyze(
             );
             try addDefines(builder, evidence_node, name, index);
             definitions += 1;
+            try local_types.append(gpa, .{ .name = name, .index = index });
+            try type_owners.append(gpa, .{ .index = index, .kind = .interface_decl, .node = decl });
             continue;
         }
 
@@ -465,6 +533,8 @@ pub fn analyze(
             );
             try addDefines(builder, evidence_node, name, index);
             definitions += 1;
+            try local_types.append(gpa, .{ .name = name, .index = index });
+            try type_owners.append(gpa, .{ .index = index, .kind = .type_alias_decl, .node = decl });
             continue;
         }
 
@@ -498,6 +568,7 @@ pub fn analyze(
             );
             try addDefines(builder, evidence_node, name, index);
             definitions += 1;
+            try local_types.append(gpa, .{ .name = name, .index = index });
             continue;
         }
 
@@ -596,16 +667,759 @@ pub fn analyze(
                 } },
             });
             definitions += 1;
+            try callables.append(gpa, .{
+                .index = index,
+                .node = member,
+                .enclosing_class = cls.decl,
+            });
         }
     }
 
+    const type_ctx: TypeScope = .{
+        .source = source,
+        .scan = &scan,
+        .local_types = local_types.items,
+    };
+
+    for (type_owners.items) |owner| {
+        try analyzeTypeOwnerReferences(gpa, builder, type_ctx, owner);
+    }
+
+    var too_deep = false;
+    for (callables.items) |callable| {
+        try analyzeCallableTypeReferences(gpa, builder, type_ctx, callable);
+        try analyzeCallableBodyCalls(
+            gpa,
+            builder,
+            source,
+            &scan,
+            local_callables.items,
+            callable,
+            &uncovered,
+            &too_deep,
+        );
+    }
+
     try uncovered.report(builder);
+    if (too_deep) {
+        try builder.addDiagnostic(
+            .unsupported_construct,
+            "a TypeScript body or type expression nested deeper than this frontend traverses was not completely analyzed",
+        );
+    }
     if (definitions == 0 and !withheld_definitions) {
         try builder.addDiagnostic(
             .confirmed_absence,
             "the source unit parsed and declares no covered TypeScript definition",
         );
     }
+}
+
+const TypeScope = struct {
+    source: []const u8,
+    scan: *const TopScan,
+    local_types: []const LocalTarget,
+};
+
+fn analyzeTypeOwnerReferences(
+    gpa: Allocator,
+    builder: *contract.BatchBuilder,
+    scope: TypeScope,
+    owner: TypeOwnerWork,
+) Allocator.Error!void {
+    var type_params: std.ArrayList([]const u8) = .empty;
+    defer type_params.deinit(gpa);
+    if (owner.node.childByFieldName("type_parameters")) |tp| {
+        try collectTypeParameterNames(gpa, tp, scope.source, &type_params);
+        try walkTypeParametersConstraintsAndDefaults(gpa, builder, scope, owner.index, tp, &type_params, 0);
+    }
+
+    switch (owner.kind) {
+        .class_decl => {
+            var children = owner.node.namedChildren();
+            while (children.next()) |child| {
+                if (!std.mem.eql(u8, child.kind(), "class_heritage")) continue;
+                var clauses = child.namedChildren();
+                while (clauses.next()) |clause| {
+                    const ckind = clause.kind();
+                    if (std.mem.eql(u8, ckind, "extends_clause")) {
+                        if (clause.childByFieldName("value")) |val| {
+                            try emitClassExtendsValueRef(builder, scope, owner.index, val, type_params.items);
+                        }
+                        if (clause.childByFieldName("type_arguments")) |ta| {
+                            try walkTypeTree(gpa, builder, scope, owner.index, ta, &type_params, 0);
+                        }
+                    } else if (std.mem.eql(u8, ckind, "implements_clause")) {
+                        var types = clause.namedChildren();
+                        while (types.next()) |t| {
+                            try walkTypeTree(gpa, builder, scope, owner.index, t, &type_params, 0);
+                        }
+                    }
+                }
+            }
+        },
+        .interface_decl => {
+            var children = owner.node.namedChildren();
+            while (children.next()) |child| {
+                if (!std.mem.eql(u8, child.kind(), "extends_type_clause")) continue;
+                var types = child.namedChildren();
+                while (types.next()) |t| {
+                    try walkTypeTree(gpa, builder, scope, owner.index, t, &type_params, 0);
+                }
+            }
+        },
+        .type_alias_decl => {
+            if (owner.node.childByFieldName("value")) |val| {
+                try walkTypeTree(gpa, builder, scope, owner.index, val, &type_params, 0);
+            }
+        },
+    }
+}
+
+fn emitClassExtendsValueRef(
+    builder: *contract.BatchBuilder,
+    scope: TypeScope,
+    owner_index: u32,
+    val: ts.Node,
+    type_params: []const []const u8,
+) Allocator.Error!void {
+    const vkind = val.kind();
+    if (std.mem.eql(u8, vkind, "identifier")) {
+        const name = try builder.dupe(val.text(scope.source));
+        if (countExact(type_params, name) > 0) {
+            try addUnresolvedRef(builder, owner_index, val, scope.source, name, "the `extends` identifier matches an enclosing type parameter");
+            return;
+        }
+        if (scope.scan.valueCount(name) == 1 and scope.scan.typeCount(name) == 1) {
+            if (findLocalClass(scope.local_types, name)) |cls_target| {
+                try builder.addRelationship(.{
+                    .kind = .references,
+                    .source = .{ .entity = owner_index },
+                    .target = .{ .local = cls_target.index },
+                    .evidence = evidenceOf(builder, val, name),
+                    .resolution = .{ .fact = .{
+                        .method = "same-file `class extends` reference to the unit's unique covered top-level class",
+                    } },
+                });
+                return;
+            }
+        }
+        const reason: []const u8 = if (scope.scan.valueCount(name) == 0)
+            "no class or value binding in this source unit declares the `extends` target"
+        else if (scope.scan.valueCount(name) > 1 or scope.scan.typeCount(name) > 1)
+            "the `extends` target name is bound more than once in module scope"
+        else
+            "the module-level binding of the `extends` target is not a covered local class";
+        try addUnresolvedRef(builder, owner_index, val, scope.source, name, reason);
+        return;
+    }
+    if (std.mem.eql(u8, vkind, "member_expression")) {
+        if (val.childByFieldName("property")) |prop| {
+            if (std.mem.eql(u8, prop.kind(), "property_identifier")) {
+                const name = try builder.dupe(prop.text(scope.source));
+                try addUnresolvedRef(builder, owner_index, val, scope.source, name, "qualified `class extends` expressions are not resolved");
+                return;
+            }
+        }
+    }
+    try addUnresolvedRef(builder, owner_index, val, scope.source, "", "computed `class extends` expressions are not resolved");
+}
+
+fn analyzeCallableTypeReferences(
+    gpa: Allocator,
+    builder: *contract.BatchBuilder,
+    scope: TypeScope,
+    callable: CallableWork,
+) Allocator.Error!void {
+    var type_params: std.ArrayList([]const u8) = .empty;
+    defer type_params.deinit(gpa);
+    if (callable.enclosing_class) |cls_node| {
+        if (cls_node.childByFieldName("type_parameters")) |cls_tp| {
+            try collectTypeParameterNames(gpa, cls_tp, scope.source, &type_params);
+        }
+    }
+    if (callable.declarator_type) |dt| {
+        try walkTypeTree(gpa, builder, scope, callable.index, dt, &type_params, 0);
+    }
+    if (callable.node.childByFieldName("type_parameters")) |tp| {
+        try collectTypeParameterNames(gpa, tp, scope.source, &type_params);
+        try walkTypeParametersConstraintsAndDefaults(gpa, builder, scope, callable.index, tp, &type_params, 0);
+    }
+    if (callable.node.childByFieldName("parameters")) |params| {
+        var list = params.namedChildren();
+        while (list.next()) |param| {
+            if (param.childByFieldName("type")) |pt| {
+                try walkTypeTree(gpa, builder, scope, callable.index, pt, &type_params, 0);
+            }
+        }
+    }
+    if (callable.node.childByFieldName("return_type")) |rt| {
+        try walkTypeTree(gpa, builder, scope, callable.index, rt, &type_params, 0);
+    }
+}
+
+fn collectTypeParameterNames(
+    gpa: Allocator,
+    tp_node: ts.Node,
+    source: []const u8,
+    out: *std.ArrayList([]const u8),
+) Allocator.Error!void {
+    var children = tp_node.namedChildren();
+    while (children.next()) |param| {
+        if (!std.mem.eql(u8, param.kind(), "type_parameter")) continue;
+        if (param.childByFieldName("name")) |n| {
+            try out.append(gpa, n.text(source));
+        }
+    }
+}
+
+fn walkTypeParametersConstraintsAndDefaults(
+    gpa: Allocator,
+    builder: *contract.BatchBuilder,
+    scope: TypeScope,
+    owner_index: u32,
+    tp_node: ts.Node,
+    type_params: *std.ArrayList([]const u8),
+    depth: u32,
+) Allocator.Error!void {
+    var children = tp_node.namedChildren();
+    while (children.next()) |param| {
+        if (!std.mem.eql(u8, param.kind(), "type_parameter")) continue;
+        if (param.childByFieldName("constraint")) |c| {
+            try walkTypeTree(gpa, builder, scope, owner_index, c, type_params, depth + 1);
+        }
+        if (param.childByFieldName("value")) |v| {
+            try walkTypeTree(gpa, builder, scope, owner_index, v, type_params, depth + 1);
+        }
+    }
+}
+
+fn collectInferTypeNames(
+    gpa: Allocator,
+    node: ts.Node,
+    source: []const u8,
+    out: *std.ArrayList([]const u8),
+    depth: u32,
+) Allocator.Error!void {
+    if (depth >= max_traversal_depth) return;
+    if (std.mem.eql(u8, node.kind(), "infer_type")) {
+        var children = node.namedChildren();
+        while (children.next()) |c| {
+            if (std.mem.eql(u8, c.kind(), "type_identifier")) {
+                try out.append(gpa, c.text(source));
+            }
+        }
+        return;
+    }
+    var children = node.namedChildren();
+    while (children.next()) |c| {
+        try collectInferTypeNames(gpa, c, source, out, depth + 1);
+    }
+}
+
+fn walkTypeTree(
+    gpa: Allocator,
+    builder: *contract.BatchBuilder,
+    scope: TypeScope,
+    owner_index: u32,
+    node: ts.Node,
+    type_params: *std.ArrayList([]const u8),
+    depth: u32,
+) Allocator.Error!void {
+    if (depth >= max_traversal_depth) return;
+    const kind = node.kind();
+    if (isComment(kind) or std.mem.eql(u8, kind, "predefined_type") or std.mem.eql(u8, kind, "literal_type") or std.mem.eql(u8, kind, "this_type")) return;
+    // Value query (`typeof x`) reads a value expression rather than a type declaration.
+    if (std.mem.eql(u8, kind, "type_query")) return;
+    // `infer U` introduces a local type variable rather than referencing an existing type.
+    if (std.mem.eql(u8, kind, "infer_type")) return;
+
+    if (std.mem.eql(u8, kind, "nested_type_identifier")) {
+        const name_text: []const u8 = if (node.childByFieldName("name")) |n|
+            try builder.dupe(n.text(scope.source))
+        else
+            "";
+        try addUnresolvedRef(builder, owner_index, node, scope.source, name_text, "qualified type paths are not resolved");
+        return;
+    }
+
+    if (std.mem.eql(u8, kind, "type_identifier")) {
+        const raw = node.text(scope.source);
+        const name = try builder.dupe(raw);
+        if (countExact(type_params.items, raw) > 0) {
+            try addUnresolvedRef(builder, owner_index, node, scope.source, name, "the written type name is bound by an enclosing type parameter");
+            return;
+        }
+        const tcount = scope.scan.typeCount(raw);
+        if (tcount == 0) {
+            try addUnresolvedRef(builder, owner_index, node, scope.source, name, "no type-space declaration in this source unit defines this name");
+            return;
+        }
+        if (tcount > 1) {
+            try addUnresolvedRef(builder, owner_index, node, scope.source, name, "the type name is declared more than once in module type scope");
+            return;
+        }
+        if (findLocalTarget(scope.local_types, raw)) |target| {
+            try builder.addRelationship(.{
+                .kind = .references,
+                .source = .{ .entity = owner_index },
+                .target = .{ .local = target.index },
+                .evidence = evidenceOf(builder, node, name),
+                .resolution = .{ .fact = .{
+                    .method = "same-file simple type reference to the unit's unique covered type declaration",
+                } },
+            });
+            return;
+        }
+        try addUnresolvedRef(builder, owner_index, node, scope.source, name, "the module-level type binding of this name is not a covered local type declaration");
+        return;
+    }
+
+    const saved_len = type_params.items.len;
+    defer type_params.shrinkRetainingCapacity(saved_len);
+
+    if (std.mem.eql(u8, kind, "conditional_type")) {
+        if (node.childByFieldName("right")) |extends_rhs| {
+            try collectInferTypeNames(gpa, extends_rhs, scope.source, type_params, depth + 1);
+        }
+    }
+
+    if (std.mem.eql(u8, kind, "index_signature")) {
+        var children = node.namedChildren();
+        while (children.next()) |child| {
+            if (std.mem.eql(u8, child.kind(), "mapped_type_clause")) {
+                if (child.childByFieldName("name")) |n| {
+                    try type_params.append(gpa, n.text(scope.source));
+                }
+                if (child.childByFieldName("type")) |in_type| {
+                    try walkTypeTree(gpa, builder, scope, owner_index, in_type, type_params, depth + 1);
+                }
+            } else {
+                try walkTypeTree(gpa, builder, scope, owner_index, child, type_params, depth + 1);
+            }
+        }
+        return;
+    }
+
+    if (node.childByFieldName("type_parameters")) |inner_tp| {
+        try collectTypeParameterNames(gpa, inner_tp, scope.source, type_params);
+        try walkTypeParametersConstraintsAndDefaults(gpa, builder, scope, owner_index, inner_tp, type_params, depth + 1);
+        var children = node.namedChildren();
+        while (children.next()) |child| {
+            if (std.mem.eql(u8, child.kind(), "type_parameters")) continue;
+            try walkTypeTree(gpa, builder, scope, owner_index, child, type_params, depth + 1);
+        }
+        return;
+    }
+
+    var children = node.namedChildren();
+    while (children.next()) |child| {
+        try walkTypeTree(gpa, builder, scope, owner_index, child, type_params, depth + 1);
+    }
+}
+
+fn addUnresolvedRef(
+    builder: *contract.BatchBuilder,
+    owner_index: u32,
+    node: ts.Node,
+    source: []const u8,
+    name: []const u8,
+    explanation: []const u8,
+) Allocator.Error!void {
+    const ev_text = if (name.len != 0) name else try builder.dupe(node.text(source));
+    try builder.addRelationship(.{
+        .kind = .references,
+        .source = .{ .entity = owner_index },
+        .target = .{ .designator = .{ .name = name } },
+        .evidence = evidenceOf(builder, node, ev_text),
+        .resolution = .{ .unresolved = .{
+            .missing = .target_entity,
+            .explanation = explanation,
+        } },
+    });
+}
+
+fn analyzeCallableBodyCalls(
+    gpa: Allocator,
+    builder: *contract.BatchBuilder,
+    source: []const u8,
+    scan: *const TopScan,
+    local_callables: []const LocalTarget,
+    callable: CallableWork,
+    uncovered: *Uncovered,
+    too_deep: *bool,
+) Allocator.Error!void {
+    var locals: std.ArrayList([]const u8) = .empty;
+    defer locals.deinit(gpa);
+    var local_tainted = false;
+    var local_too_deep = false;
+
+    if (callable.inner_fn_name) |inner| {
+        try locals.append(gpa, inner);
+    }
+    try collectCallableParameterLocals(gpa, callable.node, source, &locals);
+    if (callable.node.childByFieldName("parameters")) |params| {
+        try collectLocalsInSubtree(gpa, params, source, &locals, &local_tainted, &local_too_deep, 0);
+    }
+    if (callable.node.childByFieldName("body")) |body| {
+        try collectLocalsInSubtree(gpa, body, source, &locals, &local_tainted, &local_too_deep, 0);
+    }
+    if (local_too_deep) too_deep.* = true;
+
+    const tainted = scan.has_with_or_eval or local_tainted or local_too_deep;
+
+    if (callable.node.childByFieldName("parameters")) |params| {
+        try walkParameterDefaultCalls(
+            gpa,
+            builder,
+            source,
+            scan,
+            local_callables,
+            callable.index,
+            locals.items,
+            tainted,
+            params,
+            uncovered,
+            too_deep,
+        );
+    }
+    if (callable.node.childByFieldName("body")) |body| {
+        try walkCallsInSubtree(
+            gpa,
+            builder,
+            source,
+            scan,
+            local_callables,
+            callable.index,
+            locals.items,
+            tainted,
+            body,
+            uncovered,
+            too_deep,
+            0,
+        );
+    }
+}
+
+fn collectCallableParameterLocals(
+    gpa: Allocator,
+    callable_node: ts.Node,
+    source: []const u8,
+    out: *std.ArrayList([]const u8),
+) Allocator.Error!void {
+    if (callable_node.childByFieldName("parameter")) |single| {
+        try collectPatternIdentifiers(gpa, single, source, out);
+    }
+    if (callable_node.childByFieldName("parameters")) |params| {
+        var list = params.namedChildren();
+        while (list.next()) |param| {
+            const pkind = param.kind();
+            if (std.mem.eql(u8, pkind, "required_parameter") or std.mem.eql(u8, pkind, "optional_parameter")) {
+                if (param.childByFieldName("pattern")) |pat| {
+                    try collectPatternIdentifiers(gpa, pat, source, out);
+                }
+            } else if (std.mem.eql(u8, pkind, "rest_pattern")) {
+                try collectPatternIdentifiers(gpa, param, source, out);
+            }
+        }
+    }
+}
+
+fn collectLocalsInSubtree(
+    gpa: Allocator,
+    node: ts.Node,
+    source: []const u8,
+    out: *std.ArrayList([]const u8),
+    tainted: *bool,
+    too_deep: *bool,
+    depth: u32,
+) Allocator.Error!void {
+    if (depth >= max_traversal_depth) {
+        too_deep.* = true;
+        return;
+    }
+    const kind = node.kind();
+    if (isTypeOnlySubtree(kind)) return;
+
+    if (std.mem.eql(u8, kind, "with_statement")) {
+        tainted.* = true;
+    } else if (std.mem.eql(u8, kind, "call_expression")) {
+        if (node.childByFieldName("function")) |fn_node| {
+            if (std.mem.eql(u8, fn_node.kind(), "identifier") and std.mem.eql(u8, fn_node.text(source), "eval")) {
+                tainted.* = true;
+            }
+        }
+    } else if (std.mem.eql(u8, kind, "class_declaration") or std.mem.eql(u8, kind, "abstract_class_declaration")) {
+        if (node.childByFieldName("name")) |n| {
+            try out.append(gpa, n.text(source));
+        }
+        // Nested class bodies are not walked.
+        return;
+    } else if (std.mem.eql(u8, kind, "class")) {
+        return;
+    } else if (std.mem.eql(u8, kind, "function_declaration") or std.mem.eql(u8, kind, "generator_function_declaration") or std.mem.eql(u8, kind, "function_signature")) {
+        if (node.childByFieldName("name")) |n| {
+            try out.append(gpa, n.text(source));
+        }
+        try collectCallableParameterLocals(gpa, node, source, out);
+    } else if (std.mem.eql(u8, kind, "arrow_function") or std.mem.eql(u8, kind, "function_expression") or std.mem.eql(u8, kind, "generator_function")) {
+        if (node.childByFieldName("name")) |n| {
+            try out.append(gpa, n.text(source));
+        }
+        try collectCallableParameterLocals(gpa, node, source, out);
+    } else if (std.mem.eql(u8, kind, "method_definition")) {
+        // Nested object methods bind their parameters, but their property
+        // names do not introduce local bindings in the enclosing callable.
+        try collectCallableParameterLocals(gpa, node, source, out);
+    } else if (std.mem.eql(u8, kind, "lexical_declaration") or std.mem.eql(u8, kind, "variable_declaration")) {
+        var decls = node.namedChildren();
+        while (decls.next()) |declarator| {
+            if (!std.mem.eql(u8, declarator.kind(), "variable_declarator")) continue;
+            if (declarator.childByFieldName("name")) |pat| {
+                try collectPatternIdentifiers(gpa, pat, source, out);
+            }
+        }
+    } else if (std.mem.eql(u8, kind, "catch_clause")) {
+        if (node.childByFieldName("parameter")) |param| {
+            try collectPatternIdentifiers(gpa, param, source, out);
+        }
+    } else if (std.mem.eql(u8, kind, "for_in_statement")) {
+        if (node.childByFieldName("left")) |left| {
+            const lkind = left.kind();
+            if (!std.mem.eql(u8, lkind, "lexical_declaration") and !std.mem.eql(u8, lkind, "variable_declaration")) {
+                try collectPatternIdentifiers(gpa, left, source, out);
+            }
+        }
+    }
+
+    var children = node.namedChildren();
+    while (children.next()) |child| {
+        try collectLocalsInSubtree(gpa, child, source, out, tainted, too_deep, depth + 1);
+    }
+}
+
+fn walkParameterDefaultCalls(
+    gpa: Allocator,
+    builder: *contract.BatchBuilder,
+    source: []const u8,
+    scan: *const TopScan,
+    local_callables: []const LocalTarget,
+    caller_index: u32,
+    locals: []const []const u8,
+    tainted: bool,
+    params: ts.Node,
+    uncovered: *Uncovered,
+    too_deep: *bool,
+) Allocator.Error!void {
+    var list = params.namedChildren();
+    while (list.next()) |param| {
+        if (param.childByFieldName("value")) |default_val| {
+            try walkCallsInSubtree(
+                gpa,
+                builder,
+                source,
+                scan,
+                local_callables,
+                caller_index,
+                locals,
+                tainted,
+                default_val,
+                uncovered,
+                too_deep,
+                1,
+            );
+        }
+    }
+}
+
+fn walkCallsInSubtree(
+    gpa: Allocator,
+    builder: *contract.BatchBuilder,
+    source: []const u8,
+    scan: *const TopScan,
+    local_callables: []const LocalTarget,
+    caller_index: u32,
+    locals: []const []const u8,
+    tainted: bool,
+    node: ts.Node,
+    uncovered: *Uncovered,
+    too_deep: *bool,
+    depth: u32,
+) Allocator.Error!void {
+    if (depth >= max_traversal_depth) {
+        too_deep.* = true;
+        return;
+    }
+    const kind = node.kind();
+    if (isTypeOnlySubtree(kind)) return;
+
+    if (std.mem.eql(u8, kind, "class_declaration") or std.mem.eql(u8, kind, "abstract_class_declaration") or std.mem.eql(u8, kind, "class")) {
+        try uncovered.note(gpa, kind, .callable_body);
+        return;
+    }
+
+    if (std.mem.eql(u8, kind, "call_expression") or std.mem.eql(u8, kind, "new_expression")) {
+        try recordCallExpression(builder, source, scan, local_callables, caller_index, locals, tainted, node);
+    }
+
+    var children = node.namedChildren();
+    while (children.next()) |child| {
+        try walkCallsInSubtree(
+            gpa,
+            builder,
+            source,
+            scan,
+            local_callables,
+            caller_index,
+            locals,
+            tainted,
+            child,
+            uncovered,
+            too_deep,
+            depth + 1,
+        );
+    }
+}
+
+fn recordCallExpression(
+    builder: *contract.BatchBuilder,
+    source: []const u8,
+    scan: *const TopScan,
+    local_callables: []const LocalTarget,
+    caller_index: u32,
+    locals: []const []const u8,
+    tainted: bool,
+    call_node: ts.Node,
+) Allocator.Error!void {
+    const is_constructor = std.mem.eql(u8, call_node.kind(), "new_expression");
+    const target_field = if (is_constructor) "constructor" else "function";
+    const fn_node = call_node.childByFieldName(target_field) orelse {
+        try addUnresolvedCall(builder, caller_index, call_node, source, "", null, "computed or non-identifier callee expressions are not resolved");
+        return;
+    };
+    const fkind = fn_node.kind();
+
+    const is_tagged_template = if (call_node.childByFieldName("arguments")) |args|
+        std.mem.eql(u8, args.kind(), "template_string")
+    else
+        false;
+    if (is_constructor or is_tagged_template) {
+        const name_node = if (std.mem.eql(u8, fkind, "identifier")) fn_node else fn_node.childByFieldName("property");
+        const name = if (name_node) |n| try builder.dupe(n.text(source)) else "";
+        const reason = if (is_constructor) "constructor calls are not resolved" else "tagged template calls are not resolved";
+        try addUnresolvedCall(builder, caller_index, call_node, source, name, null, reason);
+        return;
+    }
+
+    if (std.mem.eql(u8, fkind, "identifier")) {
+        const raw = fn_node.text(source);
+        const name = try builder.dupe(raw);
+        if (tainted) {
+            try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "the unit or enclosing callable uses `with`, direct `eval`, or exceeds traversal depth");
+            return;
+        }
+        if (countExact(locals, raw) > 0) {
+            try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "the callee name is bound by a parameter or local declaration in the enclosing callable");
+            return;
+        }
+        const vcount = scan.valueCount(raw);
+        if (vcount == 0) {
+            try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "no module-level value binding in this source unit declares this name");
+            return;
+        }
+        if (vcount > 1) {
+            try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "the callee name is bound more than once in module value scope");
+            return;
+        }
+        if (findLocalTarget(local_callables, raw)) |target| {
+            try builder.addRelationship(.{
+                .kind = .calls,
+                .source = .{ .entity = caller_index },
+                .target = .{ .local = target.index },
+                .evidence = evidenceOf(builder, call_node, name),
+                .resolution = .{ .fact = .{
+                    .method = "same-file bare call to the unit's unique covered top-level callable",
+                } },
+            });
+            return;
+        }
+        try addUnresolvedCall(
+            builder,
+            caller_index,
+            call_node,
+            source,
+            name,
+            null,
+            "the module-level value binding of this name is not an immutable covered callable function",
+        );
+        return;
+    }
+
+    if (std.mem.eql(u8, fkind, "member_expression")) {
+        if (fn_node.childByFieldName("property")) |prop| {
+            const pkind = prop.kind();
+            if (std.mem.eql(u8, pkind, "property_identifier") or std.mem.eql(u8, pkind, "private_property_identifier")) {
+                const name = try builder.dupe(prop.text(source));
+                try addUnresolvedCall(
+                    builder,
+                    caller_index,
+                    call_node,
+                    source,
+                    name,
+                    null,
+                    "member and receiver calls are not resolved unless qualified by an established relative namespace import",
+                );
+                return;
+            }
+        }
+    }
+
+    try addUnresolvedCall(builder, caller_index, call_node, source, "", null, "computed or non-identifier callee expressions are not resolved");
+}
+
+fn addUnresolvedCall(
+    builder: *contract.BatchBuilder,
+    caller_index: u32,
+    call_node: ts.Node,
+    source: []const u8,
+    name: []const u8,
+    qualifier: ?[]const u8,
+    explanation: []const u8,
+) Allocator.Error!void {
+    const ev_text = if (name.len != 0) name else try builder.dupe(call_node.text(source));
+    try builder.addRelationship(.{
+        .kind = .calls,
+        .source = .{ .entity = caller_index },
+        .target = .{ .designator = .{ .name = name, .qualifier = qualifier } },
+        .evidence = evidenceOf(builder, call_node, ev_text),
+        .resolution = .{ .unresolved = .{
+            .missing = .target_entity,
+            .explanation = explanation,
+        } },
+    });
+}
+
+fn isTypeOnlySubtree(kind: []const u8) bool {
+    return isComment(kind) or
+        std.mem.eql(u8, kind, "type_annotation") or
+        std.mem.eql(u8, kind, "type_arguments") or
+        std.mem.eql(u8, kind, "type_parameters") or
+        std.mem.eql(u8, kind, "interface_declaration") or
+        std.mem.eql(u8, kind, "type_alias_declaration");
+}
+
+fn findLocalTarget(list: []const LocalTarget, name: []const u8) ?LocalTarget {
+    for (list) |item| {
+        if (std.mem.eql(u8, item.name, name)) return item;
+    }
+    return null;
+}
+
+fn findLocalClass(list: []const LocalTarget, name: []const u8) ?LocalTarget {
+    for (list) |item| {
+        if (item.is_class and std.mem.eql(u8, item.name, name)) return item;
+    }
+    return null;
 }
 
 const MethodKey = struct {
@@ -679,6 +1493,45 @@ fn preScanTopLevel(gpa: Allocator, root: ts.Node, source: []const u8, scan: *Top
     var children = root.namedChildren();
     while (children.next()) |stmt| {
         try collectModuleBindingsInStmt(gpa, stmt, source, scan, true);
+        try detectModuleWithOrEval(stmt, source, &scan.has_with_or_eval, 0);
+    }
+    for (scan.pending_signatures.items) |sig_name| {
+        if (!scan.hasFunctionImpl(sig_name)) {
+            try scan.value_names.append(gpa, sig_name);
+        }
+    }
+}
+
+fn detectModuleWithOrEval(node: ts.Node, source: []const u8, tainted: *bool, depth: u32) Allocator.Error!void {
+    if (tainted.* or depth >= max_traversal_depth) return;
+    const kind = node.kind();
+    if (isTypeOnlySubtree(kind) or
+        std.mem.eql(u8, kind, "function_declaration") or
+        std.mem.eql(u8, kind, "generator_function_declaration") or
+        std.mem.eql(u8, kind, "arrow_function") or
+        std.mem.eql(u8, kind, "function_expression") or
+        std.mem.eql(u8, kind, "generator_function") or
+        std.mem.eql(u8, kind, "class_declaration") or
+        std.mem.eql(u8, kind, "abstract_class_declaration") or
+        std.mem.eql(u8, kind, "class"))
+    {
+        return;
+    }
+    if (std.mem.eql(u8, kind, "with_statement")) {
+        tainted.* = true;
+        return;
+    }
+    if (std.mem.eql(u8, kind, "call_expression")) {
+        if (node.childByFieldName("function")) |fn_node| {
+            if (std.mem.eql(u8, fn_node.kind(), "identifier") and std.mem.eql(u8, fn_node.text(source), "eval")) {
+                tainted.* = true;
+                return;
+            }
+        }
+    }
+    var children = node.namedChildren();
+    while (children.next()) |child| {
+        try detectModuleWithOrEval(child, source, tainted, depth + 1);
     }
 }
 
@@ -782,17 +1635,26 @@ fn collectDeclarationBindings(
     named_export: bool,
 ) Allocator.Error!void {
     const kind = node.kind();
+    if (std.mem.eql(u8, kind, "ambient_declaration")) {
+        var sub = node.namedChildren();
+        while (sub.next()) |child| {
+            try collectDeclarationBindings(gpa, child, source, scan, false, false);
+        }
+        return;
+    }
     if (std.mem.eql(u8, kind, "function_declaration") or std.mem.eql(u8, kind, "generator_function_declaration")) {
         if (node.childByFieldName("name")) |n| {
             const text = n.text(source);
             try scan.value_names.append(gpa, text);
-            if (at_top) try scan.impl_functions.append(gpa, text);
+            if (at_top and !hasAnonymousToken(node, "declare")) try scan.impl_functions.append(gpa, text);
             if (named_export) try scan.exported_names_seen.append(gpa, text);
         }
         return;
     }
     if (std.mem.eql(u8, kind, "function_signature")) {
-        // Counted as a value binding only when no implementation exists in scope.
+        if (node.childByFieldName("name")) |n| {
+            try scan.pending_signatures.append(gpa, n.text(source));
+        }
         return;
     }
     if (std.mem.eql(u8, kind, "class_declaration") or std.mem.eql(u8, kind, "abstract_class_declaration") or std.mem.eql(u8, kind, "enum_declaration")) {
@@ -832,8 +1694,14 @@ fn collectDeclarationBindings(
         }
         return;
     }
-    // Walk module-level control-flow blocks without entering callable or class bodies.
     if (isBlockControlFlow(kind)) {
+        // The grammar puts a for-in/of declaration's keyword and pattern in
+        // separate fields instead of wrapping them in a variable declaration.
+        if (std.mem.eql(u8, kind, "for_in_statement") and node.childByFieldName("kind") != null) {
+            if (node.childByFieldName("left")) |pattern| {
+                try collectPatternIdentifiers(gpa, pattern, source, &scan.value_names);
+            }
+        }
         var sub = node.namedChildren();
         while (sub.next()) |child| {
             try collectModuleBindingsInStmt(gpa, child, source, scan, false);
@@ -843,19 +1711,22 @@ fn collectDeclarationBindings(
 
 fn collectPatternIdentifiers(gpa: Allocator, pattern: ts.Node, source: []const u8, out: *std.ArrayList([]const u8)) Allocator.Error!void {
     const kind = pattern.kind();
+    if (isTypeOnlySubtree(kind)) return;
     if (std.mem.eql(u8, kind, "identifier") or std.mem.eql(u8, kind, "shorthand_property_identifier_pattern")) {
         try out.append(gpa, pattern.text(source));
         return;
     }
-    if (std.mem.eql(u8, kind, "pair_pattern") or std.mem.eql(u8, kind, "object_assignment_pattern") or std.mem.eql(u8, kind, "assignment_pattern")) {
+    if (std.mem.eql(u8, kind, "pair_pattern")) {
         if (pattern.childByFieldName("value")) |v| {
             try collectPatternIdentifiers(gpa, v, source, out);
-            return;
         }
+        return;
+    }
+    if (std.mem.eql(u8, kind, "assignment_pattern") or std.mem.eql(u8, kind, "object_assignment_pattern")) {
         if (pattern.childByFieldName("left")) |l| {
             try collectPatternIdentifiers(gpa, l, source, out);
-            return;
         }
+        return;
     }
     var children = pattern.namedChildren();
     while (children.next()) |child| {
