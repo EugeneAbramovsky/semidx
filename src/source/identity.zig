@@ -219,9 +219,9 @@ fn scanOmitting(
 /// equality/inequality.
 /// Recomputed whenever the default exclusion policy, which the encoding
 /// hashes, gains a directory, and whenever the encoding changes: last when
-/// Plan 034 added the omitted directories and moved the marker to v2.
-const pinned_empty_vector = "cc3d7602bd2598110b8a1171705604cb25448a8fb08e6236b97376c9ac096bcf";
-const pinned_one_unit_vector = "8517c7aa0d38e3bbe010152ce81f5bb35bd591acbc04d30ef786e0243459cc53";
+/// Plan 039 added `dist` and `.next` to the default exclusion policy.
+const pinned_empty_vector = "0aef78c167029bda05bdd66add7d1d4c8e907870578615b0d3e6fac6ccabdbd3";
+const pinned_one_unit_vector = "cb4ce537a0733dc1d0b94574c371aed1e3a6438dbd18c89727c3e0cfddaeb2e6";
 
 test "the encoding matches its pinned fixed vectors" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);

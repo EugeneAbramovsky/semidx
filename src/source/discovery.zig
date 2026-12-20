@@ -686,6 +686,27 @@ test "a scan finds SwiftPM units and skips interfaces and Swift build outputs by
     try testing.expectEqual(@as(usize, 0), found.diagnostics.len);
 }
 
+test "a scan finds TypeScript .ts and .tsx units and skips .d.ts and bundler outputs by policy" {
+    var tree = Tree.init();
+    defer tree.deinit();
+
+    try tree.file("scripts/history.ts", "export function run() {}\n");
+    try tree.file("ui/Badge.tsx", "export const Badge = () => <span />;\n");
+    try tree.file("types/ambient.d.ts", "export declare function run(): void;\n");
+    try tree.file("dist/history.ts", "export function built() {}\n");
+    try tree.file(".next/types/page.ts", "export function nextGen() {}\n");
+    try tree.file("node_modules/pkg/index.ts", "export function thirdParty() {}\n");
+
+    var found = try tree.scan(.{});
+    defer found.deinit();
+
+    try testing.expectEqual(@as(usize, 2), found.units.len);
+    try testing.expectEqualStrings("scripts/history.ts", found.units[0].path);
+    try testing.expectEqualStrings("ui/Badge.tsx", found.units[1].path);
+    for (found.units) |unit| try testing.expectEqual(model.Language.typescript, unit.language);
+    try testing.expectEqual(@as(usize, 0), found.diagnostics.len);
+}
+
 test "checkRelativeDirectoryAt validates directories, symlinks, files, and missing paths" {
     var tree = Tree.init();
     defer tree.deinit();

@@ -99,13 +99,17 @@ pinned() {
     sed -n "s/^$1=\"\${[A-Z_]*:-\([^}]*\)}\"\$/\1/p" "$setup_script"
 }
 
-grammars="clojure java zig python elixir kotlin swift"
+grammars="clojure java zig python elixir kotlin swift typescript"
 for lang in $grammars; do
     upper=$(echo "$lang" | tr '[:lower:]' '[:upper:]')
     ref=$(pinned "${upper}_REF")
     dir="$grammars_dir/tree-sitter-$lang"
     [ -n "$ref" ] || fail "no pinned ${upper}_REF in the setup script at $commit"
-    [ -f "$dir/src/parser.c" ] || fail "grammar checkout missing: $dir"
+    if [ "$lang" = "typescript" ]; then
+        [ -f "$dir/typescript/src/parser.c" ] && [ -f "$dir/tsx/src/parser.c" ] || fail "grammar checkout missing: $dir"
+    else
+        [ -f "$dir/src/parser.c" ] || fail "grammar checkout missing: $dir"
+    fi
     head=$(git -C "$dir" rev-parse HEAD)
     [ "$head" = "$ref" ] || fail "tree-sitter-$lang is at $head, pinned $ref"
     [ -z "$(git -C "$dir" status --porcelain)" ] || fail "tree-sitter-$lang has local changes"

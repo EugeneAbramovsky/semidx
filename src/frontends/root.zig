@@ -32,6 +32,7 @@ pub const kotlin_scope = @import("kotlin_scope.zig");
 pub const kotlin_types = @import("kotlin_types.zig");
 pub const swift = @import("swift.zig");
 pub const swift_modules = @import("swift_modules.zig");
+pub const typescript = @import("typescript.zig");
 
 const model = core.model;
 const contract = core.contract;
@@ -45,6 +46,7 @@ pub fn capabilitiesFor(language: model.Language) contract.Capabilities {
         .elixir => elixir.capabilities,
         .kotlin => kotlin.capabilities,
         .swift => swift.capabilities,
+        .typescript => typescript.capabilities,
     };
 }
 
@@ -57,12 +59,15 @@ fn grammarFor(language: model.Language) ts.Grammar {
         .elixir => elixir.grammar,
         .kotlin => kotlin.grammar,
         .swift => swift.grammar,
+        .typescript => typescript.grammar,
     };
 }
 
 pub const Analyzer = struct {
     gpa: Allocator,
     parsers: [std.enums.values(model.Language).len]?ts.Parser,
+    /// Second parser slot for `.tsx` units of `.typescript` (ADR 032).
+    tsx_parser: ?ts.Parser = null,
     /// A local guard against pathological input. Exceeding it is reported as
     /// failed analysis of that unit and leaves the rest of the graph alone.
     budget: ?ts.Budget,
@@ -160,6 +165,10 @@ pub const Analyzer = struct {
             if (slot.*) |*parser| parser.deinit();
             slot.* = null;
         }
+        if (self.tsx_parser) |*parser| {
+            parser.deinit();
+            self.tsx_parser = null;
+        }
         self.java_packages.deinit();
         self.java_members.deinit();
         self.elixir_modules.deinit();
@@ -177,11 +186,22 @@ pub const Analyzer = struct {
         return &slot.*.?;
     }
 
+    fn parserForUnit(self: *Analyzer, language: model.Language, path: []const u8) ts.Error!*ts.Parser {
+        if (language == .typescript and typescript.grammarForPath(path) == .tsx) {
+            if (self.tsx_parser == null) self.tsx_parser = try ts.Parser.init(.tsx);
+            return &self.tsx_parser.?;
+        }
+        return self.parserFor(language);
+    }
+
     /// Whether a parser for `language` can be created in this build, without
     /// analyzing anything. A consumer reporting parser availability asks here
     /// rather than reaching past the frontends to the parser adapter.
     pub fn probeParser(self: *Analyzer, language: model.Language) ts.Error!void {
         _ = try self.parserFor(language);
+        if (language == .typescript) {
+            if (self.tsx_parser == null) self.tsx_parser = try ts.Parser.init(.tsx);
+        }
     }
 
     /// Runs the frontend for one source unit into `builder`.
@@ -202,7 +222,7 @@ pub const Analyzer = struct {
         const language = input.unit.language;
         self.invocations += 1;
 
-        const parser = self.parserFor(language) catch {
+        const parser = self.parserForUnit(language, input.unit.path) catch {
             if (graph != null and language == .kotlin and self.kotlin_scope.scopeOfUnit(input.unit.id) != null) {
                 try self.kotlin_scope.noteUnavailable(input.unit.id);
             }
@@ -307,6 +327,9 @@ pub const Analyzer = struct {
                     try self.swift_modules.noteReads(repository, input.unit.id, input.unit.path, context, names, scratch.allocator());
                 }
                 try swift.analyze(builder, input, tree, context);
+            },
+            .typescript => {
+                try typescript.analyze(builder, input, tree, typescript.Context.empty);
             },
         }
     }
@@ -6252,4 +6275,192 @@ test "Swift extension identity survives body edits and block reordering, and a h
     defer last.deinit();
     try testing.expect(last.findDefinition(path, "b").?.id != b);
     try testing.expectEqual(a, last.findDefinition(path, "a").?.id);
+}
+
+fn tsLabelValue(snapshot: *const core.Snapshot, id: model.EntityId, key: []const u8) ?[]const u8 {
+    for (snapshot.entities) |entity| {
+        if (entity.id != id) continue;
+        for (entity.extension.labels) |label| {
+            if (std.mem.eql(u8, label.key, key)) return label.value;
+        }
+        return null;
+    }
+    return null;
+}
+
+test "TypeScript Stage 1 records covered .ts and .tsx definitions, labels, merged overloads, and uncovered diagnostics (ADR 032)" {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var graph = try core.Graph.init(testing.allocator, "fixtures");
+    defer graph.deinit();
+
+    const ts_path = "scripts/demo.ts";
+    const ts_unit = try graph.addSourceUnit(ts_path, .typescript,
+        \\#!/usr/bin/env bun
+        \\export interface helper { tag: string; }
+        \\export function helper(x: string): number;
+        \\export function helper(x: number): number;
+        \\export function helper(x: string | number): number { return Number(x); }
+        \\export async function* stream(): AsyncGenerator<number> { yield 1; }
+        \\export const arrowId = <T>(v: T): T => v;
+        \\const localExpr = function inner(n: number): number { return <number>n; };
+        \\export { localExpr };
+        \\export type Payload = helper | null;
+        \\export enum Mode { Fast = "fast" }
+        \\export abstract class Worker {
+        \\  count = 0;
+        \\  constructor() {}
+        \\  get size(): number { return this.count; }
+        \\  #secret(): void {}
+        \\  ["computed"](): void {}
+        \\  abstract step(): void;
+        \\  static async ping(): Promise<void> {}
+        \\  run(): number { return 1; }
+        \\}
+        \\export default function entryPoint(): number { return 0; }
+        \\
+    );
+    const created = try analyzer.indexUnit(&graph, ts_unit);
+    // helper (interface), helper (merged function), stream, arrowId, localExpr,
+    // Payload, Mode, Worker, Worker.ping, Worker.run, entryPoint = 11 entities.
+    try testing.expectEqual(@as(usize, 11), created.created);
+
+    const tsx_path = "ui/Badge.tsx";
+    const tsx_unit = try graph.addSourceUnit(tsx_path, .typescript,
+        \\export interface Props { label: string; }
+        \\export const Badge = ({ label }: Props) => <span>{label}</span>;
+        \\
+    );
+    const tsx_created = try analyzer.indexUnit(&graph, tsx_unit);
+    try testing.expectEqual(@as(usize, 2), tsx_created.created);
+
+    var snapshot = try graph.publish();
+    defer snapshot.deinit();
+
+    // Dual-space `helper`: one `interface` and one `function`, both `exported = named`.
+    var saw_helper_iface = false;
+    var saw_helper_fn = false;
+    for (snapshot.entities) |entity| {
+        if (entity.kind != .definition) continue;
+        const name = entity.identity.name orelse continue;
+        if (std.mem.eql(u8, name, "helper")) {
+            if (std.mem.eql(u8, entity.identity.role, "interface")) {
+                saw_helper_iface = true;
+                try testing.expectEqualStrings("named", tsLabelValue(&snapshot, entity.id, "typescript.exported").?);
+                try testing.expectEqualStrings("type", tsLabelValue(&snapshot, entity.id, "typescript.space").?);
+            } else if (std.mem.eql(u8, entity.identity.role, "function")) {
+                saw_helper_fn = true;
+                try testing.expectEqualStrings("named", tsLabelValue(&snapshot, entity.id, "typescript.exported").?);
+                try testing.expectEqualStrings("value", tsLabelValue(&snapshot, entity.id, "typescript.space").?);
+            }
+        }
+    }
+    try testing.expect(saw_helper_iface and saw_helper_fn);
+
+    const stream = snapshot.findDefinition(ts_path, "stream").?;
+    try testing.expectEqualStrings("true", tsLabelValue(&snapshot, stream.id, "typescript.async").?);
+    try testing.expectEqualStrings("true", tsLabelValue(&snapshot, stream.id, "typescript.generator").?);
+
+    const arrow = snapshot.findDefinition(ts_path, "arrowId").?;
+    try testing.expectEqualStrings("arrow_function", tsLabelValue(&snapshot, arrow.id, "typescript.construct").?);
+    try testing.expectEqualStrings("named", tsLabelValue(&snapshot, arrow.id, "typescript.exported").?);
+
+    const local_expr = snapshot.findDefinition(ts_path, "localExpr").?;
+    try testing.expectEqualStrings("function_expression", tsLabelValue(&snapshot, local_expr.id, "typescript.construct").?);
+    try testing.expectEqualStrings("named", tsLabelValue(&snapshot, local_expr.id, "typescript.exported").?);
+
+    const worker = snapshot.findDefinition(ts_path, "Worker").?;
+    try testing.expectEqualStrings("class", worker.identity.role);
+    try testing.expectEqualStrings("true", tsLabelValue(&snapshot, worker.id, "typescript.abstract").?);
+
+    const ping = snapshot.findDefinition(ts_path, "ping").?;
+    try testing.expectEqualStrings("method", ping.identity.role);
+    try testing.expectEqual(@as(usize, 1), ping.identity.container_path.len);
+    try testing.expectEqualStrings("Worker", ping.identity.container_path[0]);
+    try testing.expectEqualStrings("true", tsLabelValue(&snapshot, ping.id, "typescript.static").?);
+    try testing.expectEqualStrings("true", tsLabelValue(&snapshot, ping.id, "typescript.async").?);
+
+    const entry = snapshot.findDefinition(ts_path, "entryPoint").?;
+    try testing.expectEqualStrings("default", tsLabelValue(&snapshot, entry.id, "typescript.exported").?);
+
+    const badge = snapshot.findDefinition(tsx_path, "Badge").?;
+    try testing.expectEqualStrings("arrow_function", tsLabelValue(&snapshot, badge.id, "typescript.construct").?);
+    try testing.expectEqualStrings("named", tsLabelValue(&snapshot, badge.id, "typescript.exported").?);
+}
+
+test "TypeScript Stage 1 preserves identity across body and signature edits, reports rename loss, and distinguishes failed and empty units" {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var graph = try core.Graph.init(testing.allocator, "fixtures");
+    defer graph.deinit();
+
+    const path = "src/service.ts";
+    const unit = try graph.addSourceUnit(path, .typescript,
+        \\export class Service {
+        \\  handle(x: number): number { return x + 1; }
+        \\}
+        \\export function run(a: number): number { return a; }
+        \\
+    );
+    _ = try analyzer.indexUnit(&graph, unit);
+    var first = try graph.publish();
+    defer first.deinit();
+    const service_id = first.findDefinition(path, "Service").?.id;
+    const handle_id = first.findDefinition(path, "handle").?.id;
+    const run_id = first.findDefinition(path, "run").?.id;
+
+    // Body and parameter edit preserves all three identities.
+    _ = try graph.setSourceUnitBytes(unit,
+        \\export class Service {
+        \\  handle(x: number, y: string): number { return x + y.length; }
+        \\}
+        \\export function run(a: number, b = 2): number { return a + b; }
+        \\
+    );
+    const edited = try analyzer.indexUnit(&graph, unit);
+    try testing.expectEqual(@as(usize, 3), edited.preserved);
+    try testing.expectEqual(@as(usize, 0), edited.lost + edited.created + edited.removed);
+
+    // Renaming the class is identity loss for both the class and its method.
+    _ = try graph.setSourceUnitBytes(unit,
+        \\export class RenamedService {
+        \\  handle(x: number, y: string): number { return x + y.length; }
+        \\}
+        \\export function run(a: number, b = 2): number { return a + b; }
+        \\
+    );
+    const renamed = try analyzer.indexUnit(&graph, unit);
+    try testing.expectEqual(@as(usize, 1), renamed.preserved);
+    try testing.expectEqual(@as(usize, 2), renamed.lost);
+    var after_rename = try graph.publish();
+    defer after_rename.deinit();
+    try testing.expectEqual(run_id, after_rename.findDefinition(path, "run").?.id);
+    try testing.expect(after_rename.findDefinition(path, "RenamedService").?.id != service_id);
+    try testing.expect(after_rename.findDefinition(path, "handle").?.id != handle_id);
+
+    // Syntax error yields analysis_failed and leaves previous assertions stale.
+    _ = try graph.setSourceUnitBytes(unit, "export function broken( {\n");
+    _ = try analyzer.indexUnit(&graph, unit);
+    var broken = try graph.publish();
+    defer broken.deinit();
+    try testing.expectEqual(core.graph.UnitAnalysis.stale, broken.unitAnalysis(unit).?);
+
+    // Clean empty unit yields confirmed_absence, while anonymous default export withholds it.
+    const empty_unit = try graph.addSourceUnit("src/empty.ts", .typescript, "// comment only\n");
+    _ = try analyzer.indexUnit(&graph, empty_unit);
+    const anon_unit = try graph.addSourceUnit("src/anon.ts", .typescript, "export default () => 42;\n");
+    _ = try analyzer.indexUnit(&graph, anon_unit);
+    var final_snap = try graph.publish();
+    defer final_snap.deinit();
+    var empty_confirmed = false;
+    var anon_confirmed = false;
+    var anon_unsupported = false;
+    for (final_snap.diagnostics) |diag| {
+        if (diag.unit == empty_unit and diag.kind == .confirmed_absence) empty_confirmed = true;
+        if (diag.unit == anon_unit and diag.kind == .confirmed_absence) anon_confirmed = true;
+        if (diag.unit == anon_unit and diag.kind == .unsupported_construct) anon_unsupported = true;
+    }
+    try testing.expect(empty_confirmed);
+    try testing.expect(!anon_confirmed);
+    try testing.expect(anon_unsupported);
 }

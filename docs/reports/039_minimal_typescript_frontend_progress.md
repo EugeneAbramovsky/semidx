@@ -112,14 +112,46 @@ Measured with `semidx-mcp 0.1.0-preview.5` (`semidx` `904984a`) over stdio
   assertions (`fact: 1,947`, `unresolved: 1,522`, `approximate: 0`)
 - `initial_index_5_runs_s`: `0.056, 0.056, 0.056, 0.060, 0.057`
 
-## Next Stage Handoff (Stage 1)
+## Stage 1: Grammars, Discovery, Scan Exclusions, And Definitions
 
-- Pin `TYPESCRIPT_REPO="https://github.com/tree-sitter/tree-sitter-typescript.git"`
-  and `TYPESCRIPT_REF="f975a621f4e7f532fe322e13c4f79495e0a7b2e7"` (`v0.23.2`) in
-  `scripts/setup-tree-sitter-grammars.sh`, `build.zig`, and
-  `scripts/package-release.sh`.
-- Add `Grammar.typescript` / `Grammar.tsx` in `src/frontend/tree_sitter.zig`,
-  `model.Language.typescript`, `.ts` / `.tsx` discovery (excluding `.d.ts`) in
-  `src/source/languages.zig`, `dist` and `.next` in `src/source/scan.zig` (with
-  recomputed sync identity vectors), and `src/frontends/typescript.zig` Stage 1
-  definitions and diagnostics.
+Status: **completed** (2026-12-19).
+
+### Changes
+
+- Pinned `tree-sitter/tree-sitter-typescript` `v0.23.2`
+  (`f975a621f4e7f532fe322e13c4f79495e0a7b2e7`, ABI 14) in
+  `scripts/setup-tree-sitter-grammars.sh`, added `"tree-sitter-typescript/typescript"`
+  and `"tree-sitter-typescript/tsx"` to `build.zig` `grammar_checkouts`, updated
+  `scripts/package-release.sh` for the two-subdirectory checkout and root MIT
+  `LICENSE`, and added `Grammar.typescript` and `Grammar.tsx` with external
+  scanner and `.ts`/`.tsx` divergence tests in `src/frontend/tree_sitter.zig`.
+- Added `model.Language.typescript` (`src/core/model.zig`), mapped `.ts` and
+  `.tsx` while rejecting `.d.ts` before `.ts` matching (`src/source/languages.zig`),
+  added `dist` and `.next` to `default_excluded_directories` (`src/source/scan.zig`)
+  with a discovery test (`src/source/discovery.zig`), and recomputed the two
+  default-policy sync vectors in `src/source/identity.zig` and
+  `fixtures/working_copy_sync/identity_vectors.md`.
+- Implemented Stage 1 definition extraction and diagnostics in
+  `src/frontends/typescript.zig` and wired dual-parser `.ts`/`.tsx` selection in
+  `src/frontends/root.zig` (`tsx_parser` probed alongside `.typescript`):
+  covered top-level `function`/generator declarations, `const` arrow/function
+  expressions, `class`/`abstract class` and direct ordinary named methods,
+  `interface`, `type` alias, and `enum` definitions with `typescript.*` labels,
+  overload-signature merging, `#!/usr/bin/env` skipping, `analysis_failed`,
+  `unsupported_construct`, and `confirmed_absence`.
+
+### Verification
+
+- `./scripts/setup-tree-sitter-grammars.sh`: exit 0 (`f975a62` checked out, `check_grammars_match_build` passed).
+- `zig build test-core -Dgrammars-dir=/nonexistent --summary all`: 6/6 steps succeeded, 44/44 tests passed.
+- `zig build test --summary all`: 26/26 steps succeeded, 415/416 tests passed (1 skipped).
+- `zig fmt --check build.zig src tests`: exit 0.
+
+## Next Stage Handoff (Stage 2)
+
+- Implement ADR 032 Rule 1 (same-file bare value `CALLS`, nested arrow/function
+  closure attribution, over-approximated value bindings including inner
+  `function_expression` names, `eval`/`with` refusal, and separate value vs.
+  type module binding counts) and same-file Rule 3 (simple `type_identifier`
+  `REFERENCES` in parameter/return annotations, `extends`, `implements`, and
+  `type` alias values).

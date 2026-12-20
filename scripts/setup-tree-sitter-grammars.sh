@@ -16,6 +16,7 @@ PYTHON_REPO="${SEMIDX_TREE_SITTER_PYTHON_GRAMMAR_REPO:-https://github.com/tree-s
 ELIXIR_REPO="${SEMIDX_TREE_SITTER_ELIXIR_GRAMMAR_REPO:-https://github.com/elixir-lang/tree-sitter-elixir.git}"
 KOTLIN_REPO="${SEMIDX_TREE_SITTER_KOTLIN_GRAMMAR_REPO:-https://github.com/tree-sitter-grammars/tree-sitter-kotlin.git}"
 SWIFT_REPO="${SEMIDX_TREE_SITTER_SWIFT_GRAMMAR_REPO:-https://github.com/alex-pinkus/tree-sitter-swift.git}"
+TYPESCRIPT_REPO="${SEMIDX_TREE_SITTER_TYPESCRIPT_GRAMMAR_REPO:-https://github.com/tree-sitter/tree-sitter-typescript.git}"
 CLOJURE_REF="${SEMIDX_TREE_SITTER_CLOJURE_GRAMMAR_REF:-e43eff80d17cf34852dcd92ca5e6986d23a7040f}"
 JAVA_REF="${SEMIDX_TREE_SITTER_JAVA_GRAMMAR_REF:-e10607b45ff745f5f876bfa3e94fbcc6b44bdc11}"
 ZIG_REF="${SEMIDX_TREE_SITTER_ZIG_GRAMMAR_REF:-6479aa13f32f701c383083d8b28360ebd682fb7d}"
@@ -27,6 +28,8 @@ ELIXIR_REF="${SEMIDX_TREE_SITTER_ELIXIR_GRAMMAR_REF:-e2d9e6e0e76b0c436fa48a0b8c3
 KOTLIN_REF="${SEMIDX_TREE_SITTER_KOTLIN_GRAMMAR_REF:-77dd60ea0a9003ce062c9728a513ffe1aaff8c82}"
 # 0.7.4-with-generated-files
 SWIFT_REF="${SEMIDX_TREE_SITTER_SWIFT_GRAMMAR_REF:-82bb3a533e0801fd2bbaa11dc49676e10bf41948}"
+# v0.23.2
+TYPESCRIPT_REF="${SEMIDX_TREE_SITTER_TYPESCRIPT_GRAMMAR_REF:-f975a621f4e7f532fe322e13c4f79495e0a7b2e7}"
 ENV_FILE=""
 
 while [[ $# -gt 0 ]]; do
@@ -45,7 +48,7 @@ done
 # Product grammars: exactly the checkouts `build.zig` compiles, in the order of
 # its `grammar_checkouts` list. This script fetches nothing the build does not
 # compile; analysis tooling that needs other grammars owns its own setup.
-PRODUCT_GRAMMARS=("tree-sitter-java" "tree-sitter-clojure" "tree-sitter-zig" "tree-sitter-python" "tree-sitter-elixir" "tree-sitter-kotlin" "tree-sitter-swift")
+PRODUCT_GRAMMARS=("tree-sitter-java" "tree-sitter-clojure" "tree-sitter-zig" "tree-sitter-python" "tree-sitter-elixir" "tree-sitter-kotlin" "tree-sitter-swift" "tree-sitter-typescript/typescript" "tree-sitter-typescript/tsx")
 
 # Fail before any network access when this list and `build.zig` disagree.
 check_grammars_match_build() {
@@ -99,6 +102,8 @@ for grammar in "${PRODUCT_GRAMMARS[@]}"; do
     tree-sitter-elixir) sync_checkout "$grammar" "$ELIXIR_REPO" "$ELIXIR_REF" ;;
     tree-sitter-kotlin) sync_checkout "$grammar" "$KOTLIN_REPO" "$KOTLIN_REF" ;;
     tree-sitter-swift) sync_checkout "$grammar" "$SWIFT_REPO" "$SWIFT_REF" ;;
+    tree-sitter-typescript/typescript) sync_checkout "tree-sitter-typescript" "$TYPESCRIPT_REPO" "$TYPESCRIPT_REF" ;;
+    tree-sitter-typescript/tsx) ;;
     *)
       echo "error: no repository and ref configured for $grammar" >&2
       exit 1
@@ -139,6 +144,7 @@ PYTHON_PATH="$GRAMMARS_DIR/tree-sitter-python"
 ELIXIR_PATH="$GRAMMARS_DIR/tree-sitter-elixir"
 KOTLIN_PATH="$GRAMMARS_DIR/tree-sitter-kotlin"
 SWIFT_PATH="$GRAMMARS_DIR/tree-sitter-swift"
+TYPESCRIPT_PATH="$GRAMMARS_DIR/tree-sitter-typescript"
 
 if [[ -n "$ENV_FILE" ]]; then
   {
@@ -152,6 +158,7 @@ if [[ -n "$ENV_FILE" ]]; then
     echo "SEMIDX_TREE_SITTER_ELIXIR_GRAMMAR_PATH=$ELIXIR_PATH"
     echo "SEMIDX_TREE_SITTER_KOTLIN_GRAMMAR_PATH=$KOTLIN_PATH"
     echo "SEMIDX_TREE_SITTER_SWIFT_GRAMMAR_PATH=$SWIFT_PATH"
+    echo "SEMIDX_TREE_SITTER_TYPESCRIPT_GRAMMAR_PATH=$TYPESCRIPT_PATH"
   } > "$ENV_FILE"
   echo "wrote_env_file=$ENV_FILE"
 fi
@@ -167,6 +174,7 @@ echo "tree_sitter_python_grammar=$PYTHON_PATH"
 echo "tree_sitter_elixir_grammar=$ELIXIR_PATH"
 echo "tree_sitter_kotlin_grammar=$KOTLIN_PATH"
 echo "tree_sitter_swift_grammar=$SWIFT_PATH"
+echo "tree_sitter_typescript_grammar=$TYPESCRIPT_PATH"
 echo "tree_sitter_clojure_ref=$CLOJURE_REF"
 echo "tree_sitter_java_ref=$JAVA_REF"
 echo "tree_sitter_zig_ref=$ZIG_REF"
@@ -174,6 +182,7 @@ echo "tree_sitter_python_ref=$PYTHON_REF"
 echo "tree_sitter_elixir_ref=$ELIXIR_REF"
 echo "tree_sitter_kotlin_ref=$KOTLIN_REF"
 echo "tree_sitter_swift_ref=$SWIFT_REF"
+echo "tree_sitter_typescript_ref=$TYPESCRIPT_REF"
 
 if [[ -n "$TREE_SITTER_CLI_PATH" ]]; then
   echo "export SEMIDX_TREE_SITTER_CLI_PATH=$TREE_SITTER_CLI_PATH"
@@ -185,3 +194,4 @@ echo "export SEMIDX_TREE_SITTER_PYTHON_GRAMMAR_PATH=$PYTHON_PATH"
 echo "export SEMIDX_TREE_SITTER_ELIXIR_GRAMMAR_PATH=$ELIXIR_PATH"
 echo "export SEMIDX_TREE_SITTER_KOTLIN_GRAMMAR_PATH=$KOTLIN_PATH"
 echo "export SEMIDX_TREE_SITTER_SWIFT_GRAMMAR_PATH=$SWIFT_PATH"
+echo "export SEMIDX_TREE_SITTER_TYPESCRIPT_GRAMMAR_PATH=$TYPESCRIPT_PATH"

@@ -314,9 +314,9 @@ documents that own history, rationale, and evidence.
   [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
   and [Plan 037](docs/plans/037_first_installable_mcp_preview.md) are closed.
 - Accepted [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md) and active
-  [Plan 039](docs/plans/039_minimal_typescript_frontend.md) (Stage 0 completed in
-  [progress log](docs/reports/039_minimal_typescript_frontend_progress.md); Stage
-  1 next) add a minimal TypeScript (`.ts`/`.tsx`) frontend with relative ES
+  [Plan 039](docs/plans/039_minimal_typescript_frontend.md) (Stages 0–1 completed
+  in [progress log](docs/reports/039_minimal_typescript_frontend_progress.md);
+  Stage 2 next) add a minimal TypeScript (`.ts`/`.tsx`) frontend with relative ES
   imports; standalone `.sql` is deferred to [Idea 015](docs/ideas/015_cross_language_edges.md).
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and

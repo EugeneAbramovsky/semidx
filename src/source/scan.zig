@@ -88,6 +88,9 @@ pub const default_excluded_directories = [_][]const u8{
     ".build",
     ".swiftpm",
     "DerivedData",
+    // TypeScript and frontend bundler output directories (ADR 032).
+    "dist",
+    ".next",
 };
 
 pub const Options = struct {
