@@ -43,6 +43,15 @@ pub fn forPath(path: []const u8) ?model.Language {
     return null;
 }
 
+/// Whether an unindexed file path is a TypeScript runtime or ambient neighbor
+/// (`.d.ts`, `.js`, or `.jsx`) whose presence on disk must withhold mapping a
+/// relative specifier past it to a `.ts` / `.tsx` unit (ADR 032 Rule 4).
+pub fn isTypeScriptSiblingPath(path: []const u8) bool {
+    return std.mem.endsWith(u8, path, ".d.ts") or
+        std.mem.endsWith(u8, path, ".js") or
+        std.mem.endsWith(u8, path, ".jsx");
+}
+
 const testing = std.testing;
 
 test "a path maps to the language its frontend covers" {
@@ -67,6 +76,12 @@ test "a path maps to the language its frontend covers" {
     for ([_][]const u8{ "types/global.d.ts", "env.d.mts", "env.d.cts", "mod.mts", "mod.cts", "app.js", "app.jsx" }) |path| {
         try testing.expect(forPath(path) == null);
     }
+    try testing.expect(isTypeScriptSiblingPath("types/global.d.ts"));
+    try testing.expect(isTypeScriptSiblingPath("app.js"));
+    try testing.expect(isTypeScriptSiblingPath("app.jsx"));
+    try testing.expect(!isTypeScriptSiblingPath("scripts/history.ts"));
+    try testing.expect(!isTypeScriptSiblingPath("src/ui/Badge.tsx"));
+    try testing.expect(!isTypeScriptSiblingPath("mod.mjs"));
 }
 
 test "an uncovered path is not a source unit" {

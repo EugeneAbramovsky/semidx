@@ -57,8 +57,10 @@ documents that own history, rationale, and evidence.
 - The source tree contains the rebuilt first vertical slice: an in-memory graph
   over Java, Clojure, Zig, Python, Elixir, Kotlin, Swift, and TypeScript source
   units under `src/`, `tests/`, and `fixtures/`. TypeScript discovers `.ts` and
-  `.tsx` and records covered definitions, same-file bare value calls, and simple
-  same-file type references under [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md).
+  `.tsx` (excluding `.d.ts`) and records covered definitions, same-file bare
+  value calls, explicit relative ES-import calls/type references, provider
+  dependencies, `.js`/`.jsx`/`.d.ts` sibling guards, and exact-path `Upkeep`
+  under [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md).
 - Main commands: `zig build test-core`, `zig build test`,
   `zig fmt --check build.zig src tests`, `zig build run -- <files>`,
   `zig build mcp -- --root <dir>`, `zig build test-mcp`, `zig build dogfood`,
@@ -207,7 +209,7 @@ documents that own history, rationale, and evidence.
   snapshot-bound cursors, and context traversal to depth 3. These are consumer
   mechanics, not graph semantics; exact fields and limits belong to the
   [MCP reference](docs/mcp/local_preview.md#detail-levels-and-budgets).
-- `semidx_sync` (identity `semidx-source-state-v2`, skipped directories included) keeps snapshot and identity paired on failure,
+- `semidx_sync` (identity `semidx-source-state-v3`, skipped directories and `.js`/`.jsx`/`.d.ts` siblings included) keeps snapshot and identity paired on failure,
   rebuilds from the same scan after a failed reconciliation, and skips
   reconciliation when nothing changed (`src/mcp/sync.zig`);
   [Follow-up 028](docs/followups/028_java_new_package_refresh_allocation_failure.md)
@@ -316,10 +318,10 @@ documents that own history, rationale, and evidence.
   [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
   and [Plan 037](docs/plans/037_first_installable_mcp_preview.md) are closed.
 - Accepted [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md) and active
-  [Plan 039](docs/plans/039_minimal_typescript_frontend.md) (Stages 0–2 completed
+  [Plan 039](docs/plans/039_minimal_typescript_frontend.md) (Stages 0–3 completed
   in [progress log](docs/reports/039_minimal_typescript_frontend_progress.md)) add
-  a minimal TypeScript frontend. Stage 3 covers explicit relative ES imports
-  and exact-path upkeep. Standalone `.sql` is deferred to
+  a minimal TypeScript frontend. Stage 4 covers real-source polyglot replay,
+  MCP discovery, and plan closure. Standalone `.sql` is deferred to
   [Idea 015](docs/ideas/015_cross_language_edges.md).
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and

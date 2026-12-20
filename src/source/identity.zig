@@ -1,8 +1,9 @@
 //! A deterministic identity over what one complete source discovery scan saw.
 //!
-//! Named `semidx-source-state-v2` ([ADR 014](../../docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
+//! Named `semidx-source-state-v3` ([ADR 014](../../docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
 //! D2). It identifies source discovery input — scan policy, the directories
-//! that policy kept the walk out of, unit paths, languages, and content, and
+//! that policy kept the walk out of, observed non-unit TypeScript neighbor
+//! paths (`.js`, `.jsx`, `.d.ts`), unit paths, languages, and content, and
 //! scan diagnostics — never graph semantics, and it
 //! never replaces `Snapshot.revision`, which keeps its own process-local
 //! ordering meaning. Two processes scanning the same visible source state under
@@ -21,7 +22,7 @@ const scan_mod = @import("scan.zig");
 
 /// The versioned encoding this module implements. Bumping it is a breaking
 /// change to every previously computed identity.
-pub const version_marker = "semidx-source-state-v2";
+pub const version_marker = "semidx-source-state-v3";
 
 /// A source-state identity: 32 raw bytes, rendered at the MCP boundary as 64
 /// lowercase hex characters (`hex_len`, `toHex`, `fromHex`). Internal
@@ -55,6 +56,10 @@ pub fn calculate(gpa: Allocator, scan: scan_mod.SourceScan) Allocator.Error!Sour
     defer gpa.free(omitted_directories);
     std.mem.sort([]const u8, omitted_directories, {}, lessBytes);
 
+    const typescript_siblings = try gpa.dupe([]const u8, scan.typescript_siblings);
+    defer gpa.free(typescript_siblings);
+    std.mem.sort([]const u8, typescript_siblings, {}, lessBytes);
+
     var hasher = Sha256.init(.{});
     writeString(&hasher, version_marker);
 
@@ -67,6 +72,9 @@ pub fn calculate(gpa: Allocator, scan: scan_mod.SourceScan) Allocator.Error!Sour
 
     writeU32(&hasher, @intCast(omitted_directories.len));
     for (omitted_directories) |path| writeString(&hasher, path);
+
+    writeU32(&hasher, @intCast(typescript_siblings.len));
+    for (typescript_siblings) |path| writeString(&hasher, path);
 
     writeU32(&hasher, @intCast(units.len));
     for (units) |scanned_unit| {
@@ -219,9 +227,9 @@ fn scanOmitting(
 /// equality/inequality.
 /// Recomputed whenever the default exclusion policy, which the encoding
 /// hashes, gains a directory, and whenever the encoding changes: last when
-/// Plan 039 added `dist` and `.next` to the default exclusion policy.
-const pinned_empty_vector = "0aef78c167029bda05bdd66add7d1d4c8e907870578615b0d3e6fac6ccabdbd3";
-const pinned_one_unit_vector = "cb4ce537a0733dc1d0b94574c371aed1e3a6438dbd18c89727c3e0cfddaeb2e6";
+/// Plan 039 Stage 3 bumped the encoding to `semidx-source-state-v3`.
+const pinned_empty_vector = "a452ff2bf0b4a5780e136b24652c03dc7b8f84d9f8894dc2fd453900ec18351e";
+const pinned_one_unit_vector = "cb5d2f5d77745f4bdacfdd637b40bdcf01338dd06f33b7aca55f68acf54cc4df";
 
 test "the encoding matches its pinned fixed vectors" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
@@ -326,6 +334,25 @@ test "an omitted directory with unchanged units, diagnostics, and policy changes
     const reordered = try calculate(testing.allocator, scanOmitting(&units, &.{}, &.{"build"}, &.{ "z/build", "Sources/Core/build" }));
     const sorted = try calculate(testing.allocator, scanOmitting(&units, &.{}, &.{"build"}, &.{ "Sources/Core/build", "z/build" }));
     try testing.expect(same(reordered, sorted));
+}
+
+test "a TypeScript sibling file (.js, .jsx, or .d.ts) with unchanged units, diagnostics, and policy changes the identity" {
+    const units = [_]scan_mod.ScannedUnit{unit("scripts/a.ts", .typescript, "import { f } from \"./sib.js\";\nexport function run() { return f(); }\n")};
+
+    const before = try calculate(testing.allocator, scanWith(&units, &.{}, &.{}));
+    var with_sib = scanWith(&units, &.{}, &.{});
+    with_sib.typescript_siblings = &.{"scripts/sib.js"};
+    const after = try calculate(testing.allocator, with_sib);
+    try testing.expect(!same(before, after));
+
+    var unordered_a = scanWith(&units, &.{}, &.{});
+    unordered_a.typescript_siblings = &.{ "scripts/z.d.ts", "scripts/sib.js" };
+    var unordered_b = scanWith(&units, &.{}, &.{});
+    unordered_b.typescript_siblings = &.{ "scripts/sib.js", "scripts/z.d.ts" };
+    try testing.expect(same(
+        try calculate(testing.allocator, unordered_a),
+        try calculate(testing.allocator, unordered_b),
+    ));
 }
 
 test "a changed budget with unchanged units, diagnostics, and exclusions changes the identity" {

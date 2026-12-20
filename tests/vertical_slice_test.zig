@@ -11874,3 +11874,253 @@ test "Clojure alias calls after provider and alias edits equal a fresh index, an
     try tree.write(clj_provider[0], clj_provider[1]);
     try expectClojureRunCall(&tree, "provider parse restored", .{ "demo/provider.clj", "value" }, "");
 }
+
+fn typescriptRelationshipLines(gpa: std.mem.Allocator, snap: *const semidx.core.Snapshot) ![]u8 {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    var lines: std.ArrayList([]const u8) = .empty;
+
+    for ([_]semidx.core.model.RelationshipKind{ .calls, .references }) |rel_kind| {
+        var rels = snap.relationships(.{ .kind = rel_kind, .freshness = .current });
+        while (rels.next()) |assertion| {
+            const relationship = assertion.relationship().?;
+            const source = snap.entityById(relationship.source) orelse continue;
+            if (source.identity.language != .typescript) continue;
+            const source_path = snap.unit(source.evidence.?.unit).?.path;
+            const site = assertion.evidence.?.range.start_byte;
+            const line = switch (relationship.target) {
+                .entity => |id| blk: {
+                    const target = snap.entityById(id).?;
+                    break :blk try std.fmt.allocPrint(scratch, "{s} {s}:{s}@{d} -> {s}:{s} {s}", .{
+                        @tagName(rel_kind),
+                        source_path,
+                        source.identity.name.?,
+                        site,
+                        snap.unit(target.evidence.?.unit).?.path,
+                        target.identity.name.?,
+                        @tagName(assertion.resolution.category()),
+                    });
+                },
+                .designator => |designator| try std.fmt.allocPrint(scratch, "{s} {s}:{s}@{d} -> ?{s}.{s} {s}", .{
+                    @tagName(rel_kind),
+                    source_path,
+                    source.identity.name.?,
+                    site,
+                    designator.qualifier orelse "",
+                    designator.name,
+                    assertion.resolution.unresolved.explanation,
+                }),
+            };
+            try lines.append(scratch, line);
+        }
+    }
+    std.mem.sort([]const u8, lines.items, {}, struct {
+        fn less(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.less);
+    return std.mem.join(gpa, "\n", lines.items);
+}
+
+fn expectTypeScriptMatchesFresh(tree: *Tree, step: []const u8) !void {
+    errdefer std.debug.print("TypeScript step: {s}\n", .{step});
+    var incremental = try tree.index.publish();
+    defer incremental.deinit();
+    const observed = try typescriptRelationshipLines(testing.allocator, &incremental);
+    defer testing.allocator.free(observed);
+
+    var fresh = try semidx.Index.init(testing.allocator, "tree");
+    defer fresh.deinit();
+    var found = try semidx.source.discovery.scanDir(testing.allocator, testing.io, tree.tmp.dir, "tree", .{});
+    defer found.deinit();
+    _ = try fresh.applyScan(found);
+    var oracle = try fresh.publish();
+    defer oracle.deinit();
+    const expected = try typescriptRelationshipLines(testing.allocator, &oracle);
+    defer testing.allocator.free(expected);
+    try testing.expectEqualStrings(expected, observed);
+}
+
+fn expectTsRelationship(
+    tree: *Tree,
+    kind: semidx.core.model.RelationshipKind,
+    caller_name: []const u8,
+    callee_designator: []const u8,
+    expected_target: ?[2][]const u8,
+    expected_reason: []const u8,
+) !void {
+    var snap = try tree.index.publish();
+    defer snap.deinit();
+    const caller = snap.findDefinition("scripts/cli.ts", caller_name) orelse return error.CallerNotRecorded;
+    if (expected_target) |target| {
+        const def = snap.findDefinition(target[0], target[1]) orelse return error.TargetNotRecorded;
+        try testing.expectEqual(@as(usize, 1), snap.countRelationships(.{
+            .kind = kind,
+            .source = caller.id,
+            .target = def.id,
+            .resolution = .fact,
+        }));
+        return;
+    }
+    const rel = snap.firstRelationship(.{
+        .kind = kind,
+        .source = caller.id,
+        .designator = callee_designator,
+    }) orelse return error.RelationshipNotRecorded;
+    try testing.expectEqual(semidx.core.model.ResolutionCategory.unresolved, rel.resolution.category());
+    if (std.mem.indexOf(u8, rel.resolution.unresolved.explanation, expected_reason) == null) {
+        std.debug.print("unexpected explanation: {s}\n", .{rel.resolution.unresolved.explanation});
+        return error.WrongReason;
+    }
+}
+
+test "TypeScript relative ES imports maintain exact-path upkeep and match a fresh index across provider, competing-candidate, and sibling edits (ADR 032 Rules 2-4)" {
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+
+    const cli_src =
+        \\import { runSql, type Row } from "./lib/db";
+        \\import * as util from "./lib/util.js";
+        \\import { boot } from "./sub";
+        \\export function run(r: Row): string {
+        \\  boot();
+        \\  return util.format(runSql(r));
+        \\}
+        \\
+    ;
+    const db_src =
+        \\export interface Row { sql: string; }
+        \\export function runSql(r: Row): string { return r.sql; }
+        \\
+    ;
+    const util_src =
+        \\export const format = (s: string): string => s.trim();
+        \\
+    ;
+
+    try tree.write("scripts/unrelated.ts", "export function untouched(): number { return 1; }\n");
+    try tree.write("scripts/cli.ts", cli_src);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "providers absent");
+    try expectTsRelationship(&tree, .calls, "run", "runSql", null, "missing_relative_module");
+    try expectTsRelationship(&tree, .references, "run", "Row", null, "missing_relative_module");
+    try expectTsRelationship(&tree, .calls, "run", "format", null, "missing_relative_module");
+    try expectTsRelationship(&tree, .calls, "run", "boot", null, "missing_relative_module");
+
+    // Adding `scripts/lib/db.ts` wakes `scripts/cli.ts` alone (new provider + 1 importer).
+    var before = tree.invocations();
+    try tree.write("scripts/lib/db.ts", db_src);
+    _ = try tree.rescan();
+    try testing.expectEqual(before + 2, tree.invocations());
+    try expectTypeScriptMatchesFresh(&tree, "db.ts added");
+    try expectTsRelationship(&tree, .calls, "run", "runSql", .{ "scripts/lib/db.ts", "runSql" }, "");
+    try expectTsRelationship(&tree, .references, "run", "Row", .{ "scripts/lib/db.ts", "Row" }, "");
+
+    // Adding competing `scripts/lib/db/index.ts` turns `./lib/db` into `ambiguous_relative_module`.
+    before = tree.invocations();
+    try tree.write("scripts/lib/db/index.ts", db_src);
+    _ = try tree.rescan();
+    try testing.expectEqual(before + 2, tree.invocations());
+    try expectTypeScriptMatchesFresh(&tree, "competing db/index.ts added");
+    try expectTsRelationship(&tree, .calls, "run", "runSql", null, "ambiguous_relative_module");
+    try expectTsRelationship(&tree, .references, "run", "Row", null, "ambiguous_relative_module");
+
+    // Removing the competing candidate restores both facts.
+    before = tree.invocations();
+    try tree.remove("scripts/lib/db/index.ts");
+    _ = try tree.rescan();
+    try testing.expectEqual(before + 1, tree.invocations());
+    try expectTypeScriptMatchesFresh(&tree, "competing db/index.ts removed");
+    try expectTsRelationship(&tree, .calls, "run", "runSql", .{ "scripts/lib/db.ts", "runSql" }, "");
+    try expectTsRelationship(&tree, .references, "run", "Row", .{ "scripts/lib/db.ts", "Row" }, "");
+
+    // Adding `scripts/lib/util.ts` resolves `./lib/util.js` namespace call `util.format(...)`.
+    before = tree.invocations();
+    try tree.write("scripts/lib/util.ts", util_src);
+    _ = try tree.rescan();
+    try testing.expectEqual(before + 2, tree.invocations());
+    try expectTypeScriptMatchesFresh(&tree, "util.ts added for .js specifier");
+    try expectTsRelationship(&tree, .calls, "run", "format", .{ "scripts/lib/util.ts", "format" }, "");
+
+    // Adding unindexed runtime sibling `scripts/lib/util.js` withholds the fact.
+    before = tree.invocations();
+    try tree.write("scripts/lib/util.js", "export const format = (s) => s;\n");
+    _ = try tree.rescan();
+    try testing.expectEqual(before + 1, tree.invocations());
+    try expectTypeScriptMatchesFresh(&tree, "unindexed util.js sibling added");
+    try expectTsRelationship(&tree, .calls, "run", "format", null, "shadowed_by_unindexed_sibling");
+
+    // Replacing `util.js` with ambient `util.d.ts` also keeps it shadowed.
+    try tree.remove("scripts/lib/util.js");
+    try tree.write("scripts/lib/util.d.ts", "export declare const format: (s: string) => string;\n");
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "unindexed util.d.ts sibling added");
+    try expectTsRelationship(&tree, .calls, "run", "format", null, "shadowed_by_unindexed_sibling");
+
+    // Removing `util.d.ts` restores `util.format` to a fact.
+    before = tree.invocations();
+    try tree.remove("scripts/lib/util.d.ts");
+    _ = try tree.rescan();
+    try testing.expectEqual(before + 1, tree.invocations());
+    try expectTypeScriptMatchesFresh(&tree, "util.d.ts sibling removed");
+    try expectTsRelationship(&tree, .calls, "run", "format", .{ "scripts/lib/util.ts", "format" }, "");
+
+    // Dropping `export` on `runSql` reanalyzes `cli.ts` via provider dependency.
+    before = tree.invocations();
+    try tree.write("scripts/lib/db.ts",
+        \\export interface Row { sql: string; }
+        \\function runSql(r: Row): string { return r.sql; }
+        \\
+    );
+    _ = try tree.rescan();
+    try testing.expectEqual(before + 2, tree.invocations());
+    try expectTypeScriptMatchesFresh(&tree, "runSql export dropped");
+    try expectTsRelationship(&tree, .calls, "run", "runSql", null, "does not uniquely export");
+    try expectTsRelationship(&tree, .references, "run", "Row", .{ "scripts/lib/db.ts", "Row" }, "");
+
+    // Adding `export *` to `db.ts` closes neither value nor type exports.
+    try tree.write("scripts/lib/db.ts",
+        \\export * from "./other";
+        \\export interface Row { sql: string; }
+        \\export function runSql(r: Row): string { return r.sql; }
+        \\
+    );
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "export * added to db.ts");
+    try expectTsRelationship(&tree, .calls, "run", "runSql", null, "does not uniquely export");
+    try expectTsRelationship(&tree, .references, "run", "Row", null, "does not uniquely export");
+
+    // Restoring `db.ts` and adding `scripts/sub/index.ts` resolves all imports.
+    try tree.write("scripts/lib/db.ts", db_src);
+    try tree.write("scripts/sub/index.ts", "export function boot(): void {}\n");
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "db.ts restored and sub/index.ts added");
+    try expectTsRelationship(&tree, .calls, "run", "runSql", .{ "scripts/lib/db.ts", "runSql" }, "");
+    try expectTsRelationship(&tree, .references, "run", "Row", .{ "scripts/lib/db.ts", "Row" }, "");
+    try expectTsRelationship(&tree, .calls, "run", "boot", .{ "scripts/sub/index.ts", "boot" }, "");
+
+    // Editing and adding unrelated TypeScript files leaves `cli.ts` untouched (0 upkeep reanalyses).
+    before = tree.invocations();
+    try tree.write("scripts/unrelated.ts", "export function untouched(): number { return 2; }\n");
+    _ = try tree.rescan();
+    try testing.expectEqual(before + 1, tree.invocations());
+    try expectTypeScriptMatchesFresh(&tree, "unrelated unit edited");
+
+    before = tree.invocations();
+    try tree.write("scripts/extra.ts", "export function extra(): number { return 3; }\n");
+    _ = try tree.rescan();
+    try testing.expectEqual(before + 1, tree.invocations());
+    try expectTypeScriptMatchesFresh(&tree, "unrelated unit added");
+
+    // Moving `db.ts` off its path and back updates `cli.ts` identically to a fresh index.
+    try tree.move("scripts/lib/db.ts", "scripts/lib/db_moved.ts");
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "db.ts moved off path");
+    try expectTsRelationship(&tree, .calls, "run", "runSql", null, "missing_relative_module");
+
+    try tree.move("scripts/lib/db_moved.ts", "scripts/lib/db.ts");
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "db.ts moved back");
+    try expectTsRelationship(&tree, .calls, "run", "runSql", .{ "scripts/lib/db.ts", "runSql" }, "");
+}

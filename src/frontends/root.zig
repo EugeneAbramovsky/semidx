@@ -33,6 +33,7 @@ pub const kotlin_types = @import("kotlin_types.zig");
 pub const swift = @import("swift.zig");
 pub const swift_modules = @import("swift_modules.zig");
 pub const typescript = @import("typescript.zig");
+pub const typescript_imports = @import("typescript_imports.zig");
 
 const model = core.model;
 const contract = core.contract;
@@ -104,6 +105,9 @@ pub const Analyzer = struct {
     /// Exact-path hints of Zig imports that name no live unit (ADR 031
     /// rule 4), replaced on every analysis of the importer.
     zig_imports: zig_imports.Imports,
+    /// Exact-path hints and working-copy sibling/gap observations for
+    /// TypeScript relative ES imports (ADR 032 rules 2 and 4).
+    typescript_imports: typescript_imports.Imports,
 
     pub const default_budget: ts.Budget = .{ .max_bytes = 8 << 20 };
 
@@ -121,6 +125,7 @@ pub const Analyzer = struct {
             .swift_modules = swift_modules.Modules.init(gpa),
             .clojure_resources = clojure_resources.Resources.init(gpa),
             .zig_imports = zig_imports.Imports.init(gpa),
+            .typescript_imports = typescript_imports.Imports.init(gpa),
         };
     }
 
@@ -157,6 +162,7 @@ pub const Analyzer = struct {
             .swift_modules = swift_modules.Modules.init(gpa),
             .clojure_resources = resources,
             .zig_imports = zig_imports.Imports.init(gpa),
+            .typescript_imports = typescript_imports.Imports.init(gpa),
         };
     }
 
@@ -177,6 +183,7 @@ pub const Analyzer = struct {
         self.swift_modules.deinit();
         self.clojure_resources.deinit();
         self.zig_imports.deinit();
+        self.typescript_imports.deinit();
         self.* = undefined;
     }
 
@@ -329,7 +336,13 @@ pub const Analyzer = struct {
                 try swift.analyze(builder, input, tree, context);
             },
             .typescript => {
-                try typescript.analyze(builder, input, tree, typescript.Context.empty);
+                var scratch = std.heap.ArenaAllocator.init(self.gpa);
+                defer scratch.deinit();
+                const context = if (graph) |repository|
+                    try self.typescriptContext(repository, input.unit, tree.root(), scratch.allocator())
+                else
+                    typescript.Context.empty;
+                try typescript.analyze(builder, input, tree, context);
             },
         }
     }
@@ -437,6 +450,146 @@ pub const Analyzer = struct {
         provider.exports = exports.items;
         provider.containers = containers.items;
         provider.members = members.items;
+    }
+
+    fn typescriptContext(
+        self: *Analyzer,
+        graph: *core.Graph,
+        unit: contract.SourceUnit,
+        root: ts.Node,
+        allocator: Allocator,
+    ) !typescript.Context {
+        if (root.hasError()) {
+            try self.typescript_imports.replace(unit.id, &.{});
+            return .{ .repository = true };
+        }
+
+        var hint_paths: std.ArrayList([]const u8) = .empty;
+        var resolutions: std.ArrayList(typescript.SpecifierResolution) = .empty;
+        var cached_providers: std.ArrayList(typescript.Provider) = .empty;
+
+        for (try typescript.relativeImportSpecifiers(allocator, root, unit.bytes)) |raw_spec| {
+            const outcome: typescript.SpecifierOutcome = switch (try typescript.planModuleSpecifier(allocator, unit.path, raw_spec)) {
+                .non_relative => continue,
+                .rejected => |reason| .{ .rejected = reason },
+                .candidates => |cands| blk: {
+                    for (cands.unit_paths) |p| try appendUniqueSlice(allocator, &hint_paths, p);
+                    for (cands.sibling_paths) |p| try appendUniqueSlice(allocator, &hint_paths, p);
+
+                    for (cands.sibling_paths) |sib| {
+                        if (self.typescript_imports.hasSibling(sib)) {
+                            break :blk .{ .shadowed_by_unindexed_sibling = sib };
+                        }
+                    }
+
+                    for (cands.sibling_paths) |sib| {
+                        if (self.typescript_imports.blockingGap(sib)) |gap| {
+                            break :blk .{ .scan_incomplete = try std.fmt.allocPrint(allocator, "candidate `{s}` lies behind unindexed path `{s}`", .{ sib, gap }) };
+                        }
+                    }
+                    for (cands.unit_paths) |cand| {
+                        if (self.typescript_imports.blockingGap(cand)) |gap| {
+                            break :blk .{ .scan_incomplete = try std.fmt.allocPrint(allocator, "candidate `{s}` lies behind unindexed path `{s}`", .{ cand, gap }) };
+                        }
+                    }
+                    if (cands.multi_candidate and self.typescript_imports.units_exhausted) {
+                        break :blk .{ .scan_incomplete = "the scan reached its unit budget, so competing candidates cannot be ruled out" };
+                    }
+
+                    var matched_record: ?core.graph.SourceUnitRecord = null;
+                    var match_count: usize = 0;
+                    for (cands.unit_paths) |cand| {
+                        const cid = graph.unitByPath(cand) orelse continue;
+                        const rec = graph.unit(cid) orelse continue;
+                        if (!rec.isLive() or rec.language != .typescript) continue;
+                        match_count += 1;
+                        matched_record = rec;
+                    }
+
+                    if (match_count == 0) break :blk .missing_relative_module;
+                    if (match_count > 1) break :blk .ambiguous_relative_module;
+
+                    const rec = matched_record.?;
+                    if (rec.id == unit.id) break :blk .self_import;
+
+                    var provider_opt: ?typescript.Provider = null;
+                    for (cached_providers.items) |existing| {
+                        if (existing.unit == rec.id) {
+                            provider_opt = existing;
+                            break;
+                        }
+                    }
+                    if (provider_opt == null) {
+                        const is_current = rec.analysis() == .current;
+                        var built: typescript.Provider = .{
+                            .path = rec.path,
+                            .unit = rec.id,
+                            .current = is_current,
+                        };
+                        if (is_current) try typescriptExports(graph, rec.id, allocator, &built);
+                        try cached_providers.append(allocator, built);
+                        provider_opt = built;
+                    }
+                    break :blk .{ .resolved = provider_opt.? };
+                },
+            };
+            try resolutions.append(allocator, .{
+                .specifier = raw_spec,
+                .outcome = outcome,
+            });
+        }
+
+        try self.typescript_imports.replace(unit.id, hint_paths.items);
+        return .{
+            .repository = true,
+            .specifiers = resolutions.items,
+        };
+    }
+
+    fn appendUniqueSlice(allocator: Allocator, list: *std.ArrayList([]const u8), item: []const u8) Allocator.Error!void {
+        for (list.items) |existing| {
+            if (std.mem.eql(u8, existing, item)) return;
+        }
+        try list.append(allocator, item);
+    }
+
+    fn typescriptExports(
+        graph: *core.Graph,
+        unit: model.SourceUnitId,
+        allocator: Allocator,
+        provider: *typescript.Provider,
+    ) !void {
+        var definitions: std.ArrayList(model.EntityId) = .empty;
+        try graph.definitionsInUnit(unit, &definitions, allocator);
+
+        var callables: std.ArrayList(typescript.ExportedCallable) = .empty;
+        var types: std.ArrayList(typescript.ExportedType) = .empty;
+        for (definitions.items) |id| {
+            const entity = graph.entity(id).?;
+            if (entity.identity.language != .typescript) continue;
+            if (entity.identity.container_path.len != 0) continue;
+            const name = entity.identity.name orelse continue;
+            if (!std.mem.eql(u8, entity.extension.namespace, "typescript")) continue;
+            const exported = entity.extension.get("typescript.exported") orelse continue;
+            if (!std.mem.eql(u8, exported, "named")) continue;
+            const fact = graph.currentDefinitionFact(id) orelse continue;
+            if (!std.mem.eql(u8, fact.producer.name, typescript.capabilities.producer.name)) continue;
+
+            if (std.mem.eql(u8, entity.identity.role, "function")) {
+                try callables.append(allocator, .{ .name = name, .entity = id });
+            }
+            if (entity.extension.get("typescript.space")) |space| {
+                if (std.mem.eql(u8, space, "type") or std.mem.eql(u8, space, "value_and_type")) {
+                    try types.append(allocator, .{
+                        .name = name,
+                        .entity = id,
+                        .is_class = std.mem.eql(u8, entity.identity.role, "class"),
+                    });
+                }
+            }
+        }
+        provider.exported_callables = callables.items;
+        provider.exported_types = types.items;
     }
 
     fn javaContext(
@@ -6216,6 +6369,7 @@ test {
     _ = swift_modules;
     _ = clojure_resources;
     _ = zig_imports;
+    _ = typescript_imports;
 }
 
 test "Swift extension identity survives body edits and block reordering, and a header edit is identity loss (ADR 022 section 2)" {
@@ -6655,4 +6809,179 @@ test "TypeScript Stage 2 treats nested method parameters, loop declarations, tag
     try testing.expectEqualStrings("tagged template calls are not resolved", unresolvedExplanationFor(&snapshot, .calls, caller, "tag").?);
     try testing.expectEqualStrings("constructor calls are not resolved", unresolvedExplanationFor(&snapshot, .calls, caller, "Box").?);
     try testing.expectEqualStrings("the callee name is bound by a parameter or local declaration in the enclosing callable", unresolvedExplanationFor(&snapshot, .calls, object_factory, "stable").?);
+}
+
+fn unresolvedQualifierFor(
+    snapshot: *const core.Snapshot,
+    kind: model.RelationshipKind,
+    source_id: model.EntityId,
+    designator_name: []const u8,
+) ?[]const u8 {
+    for (snapshot.assertions) |assertion| {
+        if (snapshot.assertionFreshness(assertion) != .current) continue;
+        const rel = assertion.relationship() orelse continue;
+        if (rel.kind != kind or rel.source != source_id) continue;
+        switch (rel.target) {
+            .designator => |d| {
+                if (std.mem.eql(u8, d.name, designator_name)) return d.qualifier;
+            },
+            .entity => {},
+        }
+    }
+    return null;
+}
+
+test "TypeScript Stage 3 resolves explicit relative ES imports and type references while withholding ambiguous, sibling-shadowed, barrel, and type-only value targets (ADR 032 Rules 2-4)" {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var graph = try core.Graph.init(testing.allocator, "fixtures");
+    defer graph.deinit();
+
+    var changed_keys: std.ArrayList([]u8) = .empty;
+    defer {
+        for (changed_keys.items) |k| testing.allocator.free(k);
+        changed_keys.deinit(testing.allocator);
+    }
+    try analyzer.typescript_imports.updateScanObservations(&.{"scripts/sib.js"}, &.{}, &.{}, false, &changed_keys);
+
+    const provider_unit = try graph.addSourceUnit("scripts/provider.ts", .typescript,
+        \\export interface Item { id: number; }
+        \\export type Entry = { tag: string };
+        \\export class BaseWorker { ping(): number { return 1; } }
+        \\export function add(a: number, b: number): number { return a + b; }
+        \\export const sub = (a: number, b: number): number => a - b;
+        \\function secret(a: number): number { return a; }
+        \\export default function defFn(): number { return secret(0); }
+        \\
+    );
+    _ = try analyzer.indexUnit(&graph, provider_unit);
+
+    const sub_index_unit = try graph.addSourceUnit("scripts/sub/index.ts", .typescript,
+        \\export function boot(): number { return 777; }
+        \\
+    );
+    _ = try analyzer.indexUnit(&graph, sub_index_unit);
+
+    const ui_unit = try graph.addSourceUnit("ui/Badge.tsx", .typescript,
+        \\export interface BadgeProps { label: string; }
+        \\export const renderBadge = (p: BadgeProps) => <span>{p.label}</span>;
+        \\
+    );
+    _ = try analyzer.indexUnit(&graph, ui_unit);
+
+    const dup_file = try graph.addSourceUnit("scripts/dup.ts", .typescript, "export function pick(): number { return 1; }\n");
+    _ = try analyzer.indexUnit(&graph, dup_file);
+    const dup_index = try graph.addSourceUnit("scripts/dup/index.ts", .typescript, "export function pick(): number { return 2; }\n");
+    _ = try analyzer.indexUnit(&graph, dup_index);
+
+    const sib_unit = try graph.addSourceUnit("scripts/sib.ts", .typescript, "export function who(): string { return \"ts\"; }\n");
+    _ = try analyzer.indexUnit(&graph, sib_unit);
+
+    const barrel_unit = try graph.addSourceUnit("scripts/barrel.ts", .typescript,
+        \\export * from "./provider";
+        \\export function own(): number { return 9; }
+        \\
+    );
+    _ = try analyzer.indexUnit(&graph, barrel_unit);
+
+    const caller_path = "scripts/caller.ts";
+    const caller_unit = try graph.addSourceUnit(caller_path, .typescript,
+        \\import defFn, { add, sub as minus, type Entry } from "./provider";
+        \\import { add as addViaJs } from "./provider.js";
+        \\import { add as addViaTs, BaseWorker } from "./provider.ts";
+        \\import * as ns from "./provider";
+        \\import type { Item as ImportedItem, sub as typeOnlySub, BaseWorker as TypeOnlyBase } from "./provider";
+        \\import { boot } from "./sub";
+        \\import { renderBadge, type BadgeProps } from "../ui/Badge.jsx";
+        \\import { pick } from "./dup";
+        \\import { who } from "./sib.js";
+        \\import { own } from "./barrel";
+        \\import { readFileSync } from "node:fs";
+        \\import { escaped } from "../../outside";
+        \\
+        \\function sub(a: number, b: number): number { return a * b; }
+        \\
+        \\export class LiveWorker extends BaseWorker implements ImportedItem {
+        \\  id = 1;
+        \\  work(e: Entry, p: BadgeProps): number {
+        \\    renderBadge(p);
+        \\    return add(1, 2) + minus(5, 3) + sub(2, 3) + addViaJs(1, 1) + addViaTs(2, 2) + ns.add(3, 3) + boot();
+        \\  }
+        \\}
+        \\
+        \\export class BrokenExtend extends TypeOnlyBase {}
+        \\
+        \\export function negatives(shadowedNs: { sub: () => number }): void {
+        \\  ns.secret(1);
+        \\  ns?.add(1, 2);
+        \\  typeOnlySub(1, 2);
+        \\  defFn();
+        \\  pick();
+        \\  who();
+        \\  own();
+        \\  readFileSync("x");
+        \\  escaped();
+        \\  void import("./provider");
+        \\  shadowedNs.sub();
+        \\}
+        \\
+        \\export function shadowedNamespace(ns: { add: (a: number, b: number) => number }): number {
+        \\  return ns.add(1, 2);
+        \\}
+        \\
+    );
+    _ = try analyzer.indexUnit(&graph, caller_unit);
+
+    var snapshot = try graph.publish();
+    defer snapshot.deinit();
+
+    const add_id = snapshot.findDefinition("scripts/provider.ts", "add").?.id;
+    const prov_sub_id = snapshot.findDefinition("scripts/provider.ts", "sub").?.id;
+    const item_id = snapshot.findDefinition("scripts/provider.ts", "Item").?.id;
+    const entry_id = snapshot.findDefinition("scripts/provider.ts", "Entry").?.id;
+    const base_worker_id = snapshot.findDefinition("scripts/provider.ts", "BaseWorker").?.id;
+    const boot_id = snapshot.findDefinition("scripts/sub/index.ts", "boot").?.id;
+    const badge_fn_id = snapshot.findDefinition("ui/Badge.tsx", "renderBadge").?.id;
+    const badge_props_id = snapshot.findDefinition("ui/Badge.tsx", "BadgeProps").?.id;
+    const local_sub_id = snapshot.findDefinition(caller_path, "sub").?.id;
+    const live_worker_id = snapshot.findDefinition(caller_path, "LiveWorker").?.id;
+    const work_id = snapshot.findDefinition(caller_path, "work").?.id;
+    const broken_extend_id = snapshot.findDefinition(caller_path, "BrokenExtend").?.id;
+    const negatives_id = snapshot.findDefinition(caller_path, "negatives").?.id;
+    const shadowed_ns_id = snapshot.findDefinition(caller_path, "shadowedNamespace").?.id;
+
+    // Positive cross-file and same-file CALLS (Probes p04, p05, p06, p07):
+    try testing.expect(hasRelationshipFact(&snapshot, .calls, work_id, add_id));
+    try testing.expect(hasRelationshipFact(&snapshot, .calls, work_id, prov_sub_id));
+    try testing.expect(hasRelationshipFact(&snapshot, .calls, work_id, local_sub_id));
+    try testing.expect(hasRelationshipFact(&snapshot, .calls, work_id, boot_id));
+    try testing.expect(hasRelationshipFact(&snapshot, .calls, work_id, badge_fn_id));
+
+    // Positive cross-file REFERENCES (Probe p08):
+    try testing.expect(hasRelationshipFact(&snapshot, .references, live_worker_id, base_worker_id));
+    try testing.expect(hasRelationshipFact(&snapshot, .references, live_worker_id, item_id));
+    try testing.expect(hasRelationshipFact(&snapshot, .references, work_id, entry_id));
+    try testing.expect(hasRelationshipFact(&snapshot, .references, work_id, badge_props_id));
+
+    // `class extends` through `import type` must stay unresolved:
+    try testing.expect(!hasRelationshipFact(&snapshot, .references, broken_extend_id, base_worker_id));
+    try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .references, broken_extend_id, "TypeOnlyBase").?, "import type") != null);
+
+    // Unresolved namespace call on established `ns` keeps `qualifier = "ns"` (ADR 010):
+    try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .calls, negatives_id, "secret").?, "does not uniquely export") != null);
+    try testing.expectEqualStrings("ns", unresolvedQualifierFor(&snapshot, .calls, negatives_id, "secret").?);
+
+    // Shadowed `ns` parameter withholds fact and drops qualifier:
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, shadowed_ns_id, add_id));
+    try testing.expect(unresolvedQualifierFor(&snapshot, .calls, shadowed_ns_id, "add") == null);
+
+    // Distinct negative reason families (Probes n04, n05, n07, n08, barrel, default, package, escape, dynamic import):
+    try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .calls, negatives_id, "typeOnlySub").?, "import type") != null);
+    try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .calls, negatives_id, "defFn").?, "default ES imports") != null);
+    try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .calls, negatives_id, "pick").?, "ambiguous_relative_module") != null);
+    try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .calls, negatives_id, "who").?, "shadowed_by_unindexed_sibling") != null);
+    try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .calls, negatives_id, "own").?, "does not uniquely export") != null);
+    try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .calls, negatives_id, "readFileSync").?, "non-relative module specifier") != null);
+    try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .calls, negatives_id, "escaped").?, "escapes the indexed root") != null);
+    try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .calls, negatives_id, "import").?, "dynamic `import(...)`") != null);
 }

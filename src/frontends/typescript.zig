@@ -1,21 +1,22 @@
-//! TypeScript frontend (`.ts` and `.tsx`), Stages 1–2 under
+//! TypeScript frontend (`.ts` and `.tsx`), Stages 1–3 under
 //! [ADR 032](../../docs/adr/032_add_minimal_typescript_frontend.md).
 //!
-//! Covered in Stages 1–2:
+//! Covered in Stages 1–3:
 //! - definitions, `DEFINES` edges, `typescript.*` extension labels, overload
 //!   signature merging, and diagnostics (`analysis_failed`,
 //!   `unsupported_construct`, and `confirmed_absence`);
 //! - same-file bare value `CALLS` inside covered callables and methods under
 //!   ADR 032 Rule 1 (separating TypeScript's value and type spaces, attributing
 //!   nested closures to the enclosing covered callable, and over-approximating
-//!   local bindings including inner `function_expression` names); and
-//! - same-file simple `type_identifier` (and `class extends` identifier)
-//!   `REFERENCES` in parameter/return annotations, `class` `extends` /
-//!   `implements`, `interface` `extends`, and `type` alias values under
-//!   ADR 032 Rule 3.
-//!
-//! Cross-file relative ES imports and `Upkeep` reader hints enter in Stage 3 of
-//! [Plan 039](../../docs/plans/039_minimal_typescript_frontend.md).
+//!   local bindings including inner `function_expression` names);
+//! - explicit relative ES-import `CALLS` (`./` and `../` named, aliased, and
+//!   `import * as ns` namespace calls across `.ts`/`.tsx`, ESM `.js`/`.jsx`
+//!   mappings, and unique extensionless candidates) under ADR 032 Rules 2 & 4;
+//!   and
+//! - same-file and cross-file simple `type_identifier` (and `class extends`
+//!   identifier) `REFERENCES` in parameter/return annotations, `class`
+//!   `extends` / `implements`, `interface` `extends`, and `type` alias values
+//!   under ADR 032 Rule 3.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -54,9 +55,257 @@ pub const capabilities: contract.Capabilities = .{
         "annotations, `extends`/`implements`, and `type` aliases (Plan 039 Stage 2)",
 };
 
-pub const Context = struct {
-    pub const empty: Context = .{};
+pub const ExportedCallable = struct {
+    name: []const u8,
+    entity: model.EntityId,
 };
+
+pub const ExportedType = struct {
+    name: []const u8,
+    entity: model.EntityId,
+    is_class: bool = false,
+};
+
+pub const Provider = struct {
+    path: []const u8,
+    unit: model.SourceUnitId,
+    current: bool,
+    exported_callables: []const ExportedCallable = &.{},
+    exported_types: []const ExportedType = &.{},
+};
+
+pub const SpecifierOutcome = union(enum) {
+    resolved: Provider,
+    missing_relative_module,
+    ambiguous_relative_module,
+    shadowed_by_unindexed_sibling: []const u8,
+    scan_incomplete: []const u8,
+    self_import,
+    rejected: []const u8,
+};
+
+pub const SpecifierResolution = struct {
+    specifier: []const u8,
+    outcome: SpecifierOutcome,
+};
+
+pub const Context = struct {
+    repository: bool = false,
+    specifiers: []const SpecifierResolution = &.{},
+
+    pub const empty: Context = .{};
+
+    pub fn lookup(self: Context, specifier: []const u8) ?SpecifierOutcome {
+        for (self.specifiers) |entry| {
+            if (std.mem.eql(u8, entry.specifier, specifier)) return entry.outcome;
+        }
+        return null;
+    }
+};
+
+pub const SpecifierPlan = union(enum) {
+    /// Non-relative specifier (`"vscode"`, `"node:fs"`, `"#internal"`).
+    non_relative,
+    /// Relative specifier (`"./..."` or `"../..."`) rejected lexically.
+    rejected: []const u8,
+    /// Normalized root-relative candidate unit paths and sibling paths to test.
+    candidates: struct {
+        unit_paths: []const []const u8,
+        sibling_paths: []const []const u8,
+        multi_candidate: bool,
+    },
+};
+
+pub fn planModuleSpecifier(
+    allocator: Allocator,
+    importer: []const u8,
+    raw_spec: []const u8,
+) Allocator.Error!SpecifierPlan {
+    if (!std.mem.startsWith(u8, raw_spec, "./") and !std.mem.startsWith(u8, raw_spec, "../")) {
+        return .non_relative;
+    }
+    if (std.mem.indexOfAny(u8, raw_spec, "\\?#") != null) {
+        return .{ .rejected = "the relative module specifier contains a backslash, query, or fragment" };
+    }
+
+    var segments: std.ArrayList([]const u8) = .empty;
+    defer segments.deinit(allocator);
+    if (std.mem.lastIndexOfScalar(u8, importer, '/')) |end| {
+        var dirs = std.mem.splitScalar(u8, importer[0..end], '/');
+        while (dirs.next()) |dir| {
+            if (dir.len != 0) try segments.append(allocator, dir);
+        }
+    }
+
+    var parts = std.mem.splitScalar(u8, raw_spec, '/');
+    while (parts.next()) |part| {
+        if (part.len == 0) {
+            return .{ .rejected = "the relative module specifier contains an empty path segment" };
+        }
+        if (std.mem.eql(u8, part, ".")) continue;
+        if (std.mem.eql(u8, part, "..")) {
+            if (segments.items.len == 0) {
+                return .{ .rejected = "the relative module specifier escapes the indexed root" };
+            }
+            _ = segments.pop();
+            continue;
+        }
+        try segments.append(allocator, part);
+    }
+
+    if (segments.items.len == 0) {
+        const units = try allocator.dupe([]const u8, &.{ "index.ts", "index.tsx" });
+        const sibs = try allocator.dupe([]const u8, &.{ "index.js", "index.jsx", "index.d.ts" });
+        return .{ .candidates = .{
+            .unit_paths = units,
+            .sibling_paths = sibs,
+            .multi_candidate = true,
+        } };
+    }
+
+    const normalized = try std.mem.join(allocator, "/", segments.items);
+    const last = segments.items[segments.items.len - 1];
+
+    if (std.mem.endsWith(u8, last, ".d.ts") or
+        std.mem.endsWith(u8, last, ".d.mts") or
+        std.mem.endsWith(u8, last, ".d.cts"))
+    {
+        return .{ .rejected = "ambient declaration module specifiers (`.d.ts`) are outside this frontend's coverage" };
+    }
+    if (std.mem.endsWith(u8, last, ".mts") or
+        std.mem.endsWith(u8, last, ".cts") or
+        std.mem.endsWith(u8, last, ".mjs") or
+        std.mem.endsWith(u8, last, ".cjs") or
+        std.mem.endsWith(u8, last, ".json"))
+    {
+        return .{ .rejected = "the relative module specifier uses an unindexed module extension" };
+    }
+
+    if (std.mem.endsWith(u8, last, ".ts") or std.mem.endsWith(u8, last, ".tsx")) {
+        const units = try allocator.dupe([]const u8, &.{normalized});
+        return .{ .candidates = .{
+            .unit_paths = units,
+            .sibling_paths = &.{},
+            .multi_candidate = false,
+        } };
+    }
+
+    if (std.mem.endsWith(u8, last, ".js")) {
+        const stem = normalized[0 .. normalized.len - 3];
+        const units = try allocator.dupe([]const u8, &.{
+            try std.fmt.allocPrint(allocator, "{s}.ts", .{stem}),
+            try std.fmt.allocPrint(allocator, "{s}.tsx", .{stem}),
+        });
+        const sibs = try allocator.dupe([]const u8, &.{
+            normalized,
+            try std.fmt.allocPrint(allocator, "{s}.d.ts", .{stem}),
+        });
+        return .{ .candidates = .{
+            .unit_paths = units,
+            .sibling_paths = sibs,
+            .multi_candidate = true,
+        } };
+    }
+
+    if (std.mem.endsWith(u8, last, ".jsx")) {
+        const stem = normalized[0 .. normalized.len - 4];
+        const units = try allocator.dupe([]const u8, &.{
+            try std.fmt.allocPrint(allocator, "{s}.tsx", .{stem}),
+        });
+        const sibs = try allocator.dupe([]const u8, &.{
+            normalized,
+            try std.fmt.allocPrint(allocator, "{s}.d.ts", .{stem}),
+        });
+        return .{ .candidates = .{
+            .unit_paths = units,
+            .sibling_paths = sibs,
+            .multi_candidate = false,
+        } };
+    }
+
+    const units = try allocator.dupe([]const u8, &.{
+        try std.fmt.allocPrint(allocator, "{s}.ts", .{normalized}),
+        try std.fmt.allocPrint(allocator, "{s}.tsx", .{normalized}),
+        try std.fmt.allocPrint(allocator, "{s}/index.ts", .{normalized}),
+        try std.fmt.allocPrint(allocator, "{s}/index.tsx", .{normalized}),
+    });
+    const sibs = try allocator.dupe([]const u8, &.{
+        try std.fmt.allocPrint(allocator, "{s}.js", .{normalized}),
+        try std.fmt.allocPrint(allocator, "{s}.jsx", .{normalized}),
+        try std.fmt.allocPrint(allocator, "{s}.d.ts", .{normalized}),
+        try std.fmt.allocPrint(allocator, "{s}/index.js", .{normalized}),
+        try std.fmt.allocPrint(allocator, "{s}/index.jsx", .{normalized}),
+        try std.fmt.allocPrint(allocator, "{s}/index.d.ts", .{normalized}),
+    });
+    return .{ .candidates = .{
+        .unit_paths = units,
+        .sibling_paths = sibs,
+        .multi_candidate = true,
+    } };
+}
+
+fn hasImportAttribute(stmt: ts.Node) bool {
+    if (hasAnonymousToken(stmt, "with") or hasAnonymousToken(stmt, "assert")) return true;
+    var children = stmt.namedChildren();
+    while (children.next()) |child| {
+        const k = child.kind();
+        if (isComment(k) or std.mem.eql(u8, k, "import_clause") or std.mem.eql(u8, k, "string")) continue;
+        return true;
+    }
+    return false;
+}
+
+fn plainStringLiteral(str_node: ts.Node, source: []const u8) ?[]const u8 {
+    if (!std.mem.eql(u8, str_node.kind(), "string")) return null;
+    var fragment: ?[]const u8 = null;
+    var children = str_node.namedChildren();
+    while (children.next()) |child| {
+        const k = child.kind();
+        if (std.mem.eql(u8, k, "string_fragment") and fragment == null) {
+            fragment = child.text(source);
+            continue;
+        }
+        return null;
+    }
+    return fragment orelse "";
+}
+
+fn importHasCoveredClause(stmt: ts.Node) bool {
+    const stmt_type_only = hasAnonymousToken(stmt, "type");
+    var children = stmt.namedChildren();
+    while (children.next()) |clause| {
+        if (!std.mem.eql(u8, clause.kind(), "import_clause")) continue;
+        var parts = clause.namedChildren();
+        while (parts.next()) |part| {
+            const pk = part.kind();
+            if (std.mem.eql(u8, pk, "named_imports")) return true;
+            if (std.mem.eql(u8, pk, "namespace_import") and !stmt_type_only) return true;
+        }
+    }
+    return false;
+}
+
+/// Unique relative module specifier literals (`./...` or `../...`) from covered
+/// top-level `import_statement` nodes, for pre-analysis context construction.
+pub fn relativeImportSpecifiers(
+    allocator: Allocator,
+    root: ts.Node,
+    source: []const u8,
+) Allocator.Error![]const []const u8 {
+    var specs: std.ArrayList([]const u8) = .empty;
+    var top = root.namedChildren();
+    while (top.next()) |stmt| {
+        if (!std.mem.eql(u8, stmt.kind(), "import_statement")) continue;
+        if (hasImportAttribute(stmt) or !importHasCoveredClause(stmt)) continue;
+        const src_node = stmt.childByFieldName("source") orelse continue;
+        const lit = plainStringLiteral(src_node, source) orelse continue;
+        if (!std.mem.startsWith(u8, lit, "./") and !std.mem.startsWith(u8, lit, "../")) continue;
+        for (specs.items) |seen| {
+            if (std.mem.eql(u8, seen, lit)) break;
+        } else try specs.append(allocator, lit);
+    }
+    return specs.items;
+}
 
 const Space = enum {
     value,
@@ -145,13 +394,70 @@ const TypeOwnerWork = struct {
     node: ts.Node,
 };
 
+const ClauseExport = struct {
+    local_name: []const u8,
+    exported_name: []const u8,
+    type_only: bool,
+    has_source: bool,
+};
+
+const NamedImport = struct {
+    local: []const u8,
+    exported: []const u8,
+    specifier: ?[]const u8,
+    rejected_reason: ?[]const u8 = null,
+};
+
+const NamespaceImport = struct {
+    local: []const u8,
+    specifier: ?[]const u8,
+    rejected_reason: ?[]const u8 = null,
+};
+
+const DefaultImport = struct {
+    local: []const u8,
+};
+
+const ImportBindings = struct {
+    value_named: std.ArrayList(NamedImport) = .empty,
+    type_only_named: std.ArrayList(NamedImport) = .empty,
+    type_named: std.ArrayList(NamedImport) = .empty,
+    value_namespaces: std.ArrayList(NamespaceImport) = .empty,
+    value_defaults: std.ArrayList(DefaultImport) = .empty,
+    type_defaults: std.ArrayList(DefaultImport) = .empty,
+    seen_specifiers: std.ArrayList([]const u8) = .empty,
+
+    fn deinit(self: *ImportBindings, gpa: Allocator) void {
+        self.value_named.deinit(gpa);
+        self.type_only_named.deinit(gpa);
+        self.type_named.deinit(gpa);
+        self.value_namespaces.deinit(gpa);
+        self.value_defaults.deinit(gpa);
+        self.type_defaults.deinit(gpa);
+        self.seen_specifiers.deinit(gpa);
+    }
+
+    fn noteSpecifier(self: *ImportBindings, gpa: Allocator, spec: ?[]const u8) Allocator.Error!void {
+        const s = spec orelse return;
+        for (self.seen_specifiers.items) |existing| {
+            if (std.mem.eql(u8, existing, s)) return;
+        }
+        try self.seen_specifiers.append(gpa, s);
+    }
+};
+
 const TopScan = struct {
     value_names: std.ArrayList([]const u8) = .empty,
     type_names: std.ArrayList([]const u8) = .empty,
     impl_functions: std.ArrayList([]const u8) = .empty,
     pending_signatures: std.ArrayList([]const u8) = .empty,
-    local_named_exports: std.ArrayList([]const u8) = .empty,
-    exported_names_seen: std.ArrayList([]const u8) = .empty,
+    local_value_exports: std.ArrayList([]const u8) = .empty,
+    local_any_exports: std.ArrayList([]const u8) = .empty,
+    direct_value_exports: std.ArrayList([]const u8) = .empty,
+    direct_type_exports: std.ArrayList([]const u8) = .empty,
+    clause_exports: std.ArrayList(ClauseExport) = .empty,
+    exported_value_names: std.ArrayList([]const u8) = .empty,
+    exported_type_names: std.ArrayList([]const u8) = .empty,
     has_export_star: bool = false,
     has_with_or_eval: bool = false,
 
@@ -160,8 +466,13 @@ const TopScan = struct {
         self.type_names.deinit(gpa);
         self.impl_functions.deinit(gpa);
         self.pending_signatures.deinit(gpa);
-        self.local_named_exports.deinit(gpa);
-        self.exported_names_seen.deinit(gpa);
+        self.local_value_exports.deinit(gpa);
+        self.local_any_exports.deinit(gpa);
+        self.direct_value_exports.deinit(gpa);
+        self.direct_type_exports.deinit(gpa);
+        self.clause_exports.deinit(gpa);
+        self.exported_value_names.deinit(gpa);
+        self.exported_type_names.deinit(gpa);
     }
 
     fn valueCount(self: *const TopScan, name: []const u8) usize {
@@ -193,14 +504,29 @@ const TopScan = struct {
     ) ?[]const u8 {
         if (decorated) return null;
         if (direct_export == .default) return "default";
-        const via_clause = countExact(self.local_named_exports.items, name) == 1;
-        const is_named = direct_export == .named or via_clause;
-        if (!is_named) return null;
         if (self.has_export_star) return null;
         if (!self.isSpaceUnique(name, space)) return null;
-        const max_exports: usize = if (self.valueCount(name) == 1 and self.typeCount(name) == 1 and space != .value_and_type) 2 else 1;
-        if (countExact(self.exported_names_seen.items, name) > max_exports) return null;
-        return "named";
+        return switch (space) {
+            .value => {
+                const is_named = direct_export == .named or countExact(self.local_value_exports.items, name) == 1;
+                if (!is_named) return null;
+                if (countExact(self.exported_value_names.items, name) != 1) return null;
+                return "named";
+            },
+            .type => {
+                const is_named = direct_export == .named or countExact(self.local_any_exports.items, name) == 1;
+                if (!is_named) return null;
+                if (countExact(self.exported_type_names.items, name) != 1) return null;
+                return "named";
+            },
+            .value_and_type => {
+                const is_named = direct_export == .named or countExact(self.local_value_exports.items, name) == 1;
+                if (!is_named) return null;
+                if (countExact(self.exported_value_names.items, name) != 1) return null;
+                if (countExact(self.exported_type_names.items, name) != 1) return null;
+                return "named";
+            },
+        };
     }
 };
 
@@ -210,7 +536,6 @@ pub fn analyze(
     tree: ts.Tree,
     context: Context,
 ) !void {
-    _ = context;
     const gpa = builder.gpa;
     const source = input.unit.bytes;
     const scope: model.Scope = .{ .unit = input.unit.id };
@@ -230,6 +555,8 @@ pub fn analyze(
 
     var uncovered: Uncovered = .{};
     defer uncovered.deinit(gpa);
+    var imports: ImportBindings = .{};
+    defer imports.deinit(gpa);
     var classes: std.ArrayList(CoveredClass) = .empty;
     defer classes.deinit(gpa);
     var local_callables: std.ArrayList(LocalTarget) = .empty;
@@ -248,6 +575,11 @@ pub fn analyze(
     while (top_children.next()) |stmt| {
         const raw_kind = stmt.kind();
         if (isIgnorableTopLevel(raw_kind)) continue;
+
+        if (std.mem.eql(u8, raw_kind, "import_statement")) {
+            try parseImportStatement(gpa, stmt, source, &imports, &uncovered);
+            continue;
+        }
 
         var decl = stmt;
         var export_kind: ExportKind = .none;
@@ -575,6 +907,25 @@ pub fn analyze(
         try uncovered.note(gpa, kind, .top_level);
     }
 
+    if (context.repository) {
+        var declared_providers: std.ArrayList(model.SourceUnitId) = .empty;
+        defer declared_providers.deinit(gpa);
+        for (imports.seen_specifiers.items) |spec| {
+            const outcome = context.lookup(spec) orelse continue;
+            switch (outcome) {
+                .resolved => |provider| {
+                    if (std.mem.indexOfScalar(model.SourceUnitId, declared_providers.items, provider.unit) != null) continue;
+                    try declared_providers.append(gpa, provider.unit);
+                    try builder.addDependency(
+                        provider.unit,
+                        try builder.print("top-level relative ES import `{s}` resolves to `{s}`", .{ spec, provider.path }),
+                    );
+                },
+                else => {},
+            }
+        }
+    }
+
     // Class direct methods come after top-level declarations for stable batch order.
     for (classes.items) |cls| {
         const container_path = try builder.dupeSlice(&.{cls.name});
@@ -679,6 +1030,8 @@ pub fn analyze(
         .source = source,
         .scan = &scan,
         .local_types = local_types.items,
+        .imports = &imports,
+        .context = context,
     };
 
     for (type_owners.items) |owner| {
@@ -694,6 +1047,8 @@ pub fn analyze(
             source,
             &scan,
             local_callables.items,
+            &imports,
+            context,
             callable,
             &uncovered,
             &too_deep,
@@ -719,6 +1074,8 @@ const TypeScope = struct {
     source: []const u8,
     scan: *const TopScan,
     local_types: []const LocalTarget,
+    imports: *const ImportBindings,
+    context: Context,
 };
 
 fn analyzeTypeOwnerReferences(
@@ -803,13 +1160,40 @@ fn emitClassExtendsValueRef(
                 });
                 return;
             }
+            if (findNamedImport(scope.imports.value_named.items, name)) |imp| {
+                switch (try resolveImportedType(builder, scope.context, imp, true)) {
+                    .external => |target| {
+                        try builder.addRelationship(.{
+                            .kind = .references,
+                            .source = .{ .entity = owner_index },
+                            .target = .{ .external = target },
+                            .evidence = evidenceOf(builder, val, name),
+                            .resolution = .{ .fact = .{
+                                .method = "explicit relative ES import `class extends` reference to the provider unit's unique exported covered class",
+                            } },
+                        });
+                        return;
+                    },
+                    .unresolved => |why| {
+                        try addUnresolvedRef(builder, owner_index, val, scope.source, name, why);
+                        return;
+                    },
+                }
+            }
+            if (hasDefaultImport(scope.imports.value_defaults.items, name)) {
+                try addUnresolvedRef(builder, owner_index, val, scope.source, name, "default ES imports are not resolved");
+                return;
+            }
         }
         const reason: []const u8 = if (scope.scan.valueCount(name) == 0)
-            "no class or value binding in this source unit declares the `extends` target"
+            if (findNamedImport(scope.imports.type_only_named.items, name) != null)
+                "the `extends` target was imported with `import type` and cannot be extended as a runtime class"
+            else
+                "no class or value binding in this source unit declares the `extends` target"
         else if (scope.scan.valueCount(name) > 1 or scope.scan.typeCount(name) > 1)
             "the `extends` target name is bound more than once in module scope"
         else
-            "the module-level binding of the `extends` target is not a covered local class";
+            "the module-level binding of the `extends` target is not a covered class";
         try addUnresolvedRef(builder, owner_index, val, scope.source, name, reason);
         return;
     }
@@ -971,7 +1355,31 @@ fn walkTypeTree(
             });
             return;
         }
-        try addUnresolvedRef(builder, owner_index, node, scope.source, name, "the module-level type binding of this name is not a covered local type declaration");
+        if (findNamedImport(scope.imports.type_named.items, raw)) |imp| {
+            switch (try resolveImportedType(builder, scope.context, imp, false)) {
+                .external => |target| {
+                    try builder.addRelationship(.{
+                        .kind = .references,
+                        .source = .{ .entity = owner_index },
+                        .target = .{ .external = target },
+                        .evidence = evidenceOf(builder, node, name),
+                        .resolution = .{ .fact = .{
+                            .method = "explicit relative ES import type reference to the provider unit's unique exported covered type declaration",
+                        } },
+                    });
+                    return;
+                },
+                .unresolved => |why| {
+                    try addUnresolvedRef(builder, owner_index, node, scope.source, name, why);
+                    return;
+                },
+            }
+        }
+        if (hasDefaultImport(scope.imports.type_defaults.items, raw)) {
+            try addUnresolvedRef(builder, owner_index, node, scope.source, name, "default ES imports are not resolved");
+            return;
+        }
+        try addUnresolvedRef(builder, owner_index, node, scope.source, name, "the module-level type binding of this name is not a covered type declaration");
         return;
     }
 
@@ -1045,6 +1453,8 @@ fn analyzeCallableBodyCalls(
     source: []const u8,
     scan: *const TopScan,
     local_callables: []const LocalTarget,
+    imports: *const ImportBindings,
+    context: Context,
     callable: CallableWork,
     uncovered: *Uncovered,
     too_deep: *bool,
@@ -1066,18 +1476,22 @@ fn analyzeCallableBodyCalls(
     }
     if (local_too_deep) too_deep.* = true;
 
-    const tainted = scan.has_with_or_eval or local_tainted or local_too_deep;
+    const call_ctx: CallScope = .{
+        .source = source,
+        .scan = scan,
+        .local_callables = local_callables,
+        .imports = imports,
+        .context = context,
+        .locals = locals.items,
+        .tainted = scan.has_with_or_eval or local_tainted or local_too_deep,
+    };
 
     if (callable.node.childByFieldName("parameters")) |params| {
         try walkParameterDefaultCalls(
             gpa,
             builder,
-            source,
-            scan,
-            local_callables,
+            call_ctx,
             callable.index,
-            locals.items,
-            tainted,
             params,
             uncovered,
             too_deep,
@@ -1087,12 +1501,8 @@ fn analyzeCallableBodyCalls(
         try walkCallsInSubtree(
             gpa,
             builder,
-            source,
-            scan,
-            local_callables,
+            call_ctx,
             callable.index,
-            locals.items,
-            tainted,
             body,
             uncovered,
             too_deep,
@@ -1198,15 +1608,21 @@ fn collectLocalsInSubtree(
     }
 }
 
-fn walkParameterDefaultCalls(
-    gpa: Allocator,
-    builder: *contract.BatchBuilder,
+const CallScope = struct {
     source: []const u8,
     scan: *const TopScan,
     local_callables: []const LocalTarget,
-    caller_index: u32,
+    imports: *const ImportBindings,
+    context: Context,
     locals: []const []const u8,
     tainted: bool,
+};
+
+fn walkParameterDefaultCalls(
+    gpa: Allocator,
+    builder: *contract.BatchBuilder,
+    call_ctx: CallScope,
+    caller_index: u32,
     params: ts.Node,
     uncovered: *Uncovered,
     too_deep: *bool,
@@ -1217,12 +1633,8 @@ fn walkParameterDefaultCalls(
             try walkCallsInSubtree(
                 gpa,
                 builder,
-                source,
-                scan,
-                local_callables,
+                call_ctx,
                 caller_index,
-                locals,
-                tainted,
                 default_val,
                 uncovered,
                 too_deep,
@@ -1235,12 +1647,8 @@ fn walkParameterDefaultCalls(
 fn walkCallsInSubtree(
     gpa: Allocator,
     builder: *contract.BatchBuilder,
-    source: []const u8,
-    scan: *const TopScan,
-    local_callables: []const LocalTarget,
+    call_ctx: CallScope,
     caller_index: u32,
-    locals: []const []const u8,
-    tainted: bool,
     node: ts.Node,
     uncovered: *Uncovered,
     too_deep: *bool,
@@ -1259,7 +1667,7 @@ fn walkCallsInSubtree(
     }
 
     if (std.mem.eql(u8, kind, "call_expression") or std.mem.eql(u8, kind, "new_expression")) {
-        try recordCallExpression(builder, source, scan, local_callables, caller_index, locals, tainted, node);
+        try recordCallExpression(builder, call_ctx, caller_index, node);
     }
 
     var children = node.namedChildren();
@@ -1267,12 +1675,8 @@ fn walkCallsInSubtree(
         try walkCallsInSubtree(
             gpa,
             builder,
-            source,
-            scan,
-            local_callables,
+            call_ctx,
             caller_index,
-            locals,
-            tainted,
             child,
             uncovered,
             too_deep,
@@ -1281,16 +1685,17 @@ fn walkCallsInSubtree(
     }
 }
 
+fn isOptionalChained(node: ts.Node) bool {
+    return hasNamedChildKind(node, "optional_chain") or hasAnonymousToken(node, "?.");
+}
+
 fn recordCallExpression(
     builder: *contract.BatchBuilder,
-    source: []const u8,
-    scan: *const TopScan,
-    local_callables: []const LocalTarget,
+    call_ctx: CallScope,
     caller_index: u32,
-    locals: []const []const u8,
-    tainted: bool,
     call_node: ts.Node,
 ) Allocator.Error!void {
+    const source = call_ctx.source;
     const is_constructor = std.mem.eql(u8, call_node.kind(), "new_expression");
     const target_field = if (is_constructor) "constructor" else "function";
     const fn_node = call_node.childByFieldName(target_field) orelse {
@@ -1311,27 +1716,49 @@ fn recordCallExpression(
         return;
     }
 
+    if (std.mem.eql(u8, fkind, "import")) {
+        try addUnresolvedCall(builder, caller_index, call_node, source, "import", null, "dynamic `import(...)` calls are not resolved");
+        return;
+    }
+
+    if (isOptionalChained(call_node)) {
+        const name_node = if (std.mem.eql(u8, fkind, "identifier")) fn_node else fn_node.childByFieldName("property");
+        const name = if (name_node) |n|
+            if (std.mem.eql(u8, n.kind(), "identifier") or std.mem.eql(u8, n.kind(), "property_identifier") or std.mem.eql(u8, n.kind(), "private_property_identifier"))
+                try builder.dupe(n.text(source))
+            else
+                ""
+        else
+            "";
+        try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "optional-chained call expressions are not resolved");
+        return;
+    }
+
     if (std.mem.eql(u8, fkind, "identifier")) {
         const raw = fn_node.text(source);
         const name = try builder.dupe(raw);
-        if (tainted) {
+        if (call_ctx.tainted) {
             try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "the unit or enclosing callable uses `with`, direct `eval`, or exceeds traversal depth");
             return;
         }
-        if (countExact(locals, raw) > 0) {
+        if (countExact(call_ctx.locals, raw) > 0) {
             try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "the callee name is bound by a parameter or local declaration in the enclosing callable");
             return;
         }
-        const vcount = scan.valueCount(raw);
+        const vcount = call_ctx.scan.valueCount(raw);
         if (vcount == 0) {
-            try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "no module-level value binding in this source unit declares this name");
+            const reason = if (findNamedImport(call_ctx.imports.type_only_named.items, raw) != null)
+                "the callee was imported with `import type` and has no runtime value binding"
+            else
+                "no module-level value binding in this source unit declares this name";
+            try addUnresolvedCall(builder, caller_index, call_node, source, name, null, reason);
             return;
         }
         if (vcount > 1) {
             try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "the callee name is bound more than once in module value scope");
             return;
         }
-        if (findLocalTarget(local_callables, raw)) |target| {
+        if (findLocalTarget(call_ctx.local_callables, raw)) |target| {
             try builder.addRelationship(.{
                 .kind = .calls,
                 .source = .{ .entity = caller_index },
@@ -1341,6 +1768,30 @@ fn recordCallExpression(
                     .method = "same-file bare call to the unit's unique covered top-level callable",
                 } },
             });
+            return;
+        }
+        if (findNamedImport(call_ctx.imports.value_named.items, raw)) |imp| {
+            switch (try resolveImportedCallable(builder, call_ctx.context, imp.specifier, imp.rejected_reason, imp.exported)) {
+                .external => |target| {
+                    try builder.addRelationship(.{
+                        .kind = .calls,
+                        .source = .{ .entity = caller_index },
+                        .target = .{ .external = target },
+                        .evidence = evidenceOf(builder, call_node, name),
+                        .resolution = .{ .fact = .{
+                            .method = "explicit relative ES named-import call to the provider unit's unique exported covered callable",
+                        } },
+                    });
+                    return;
+                },
+                .unresolved => |u| {
+                    try addUnresolvedCall(builder, caller_index, call_node, source, name, null, u.explanation);
+                    return;
+                },
+            }
+        }
+        if (hasDefaultImport(call_ctx.imports.value_defaults.items, raw)) {
+            try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "default ES imports are not resolved");
             return;
         }
         try addUnresolvedCall(
@@ -1359,7 +1810,52 @@ fn recordCallExpression(
         if (fn_node.childByFieldName("property")) |prop| {
             const pkind = prop.kind();
             if (std.mem.eql(u8, pkind, "property_identifier") or std.mem.eql(u8, pkind, "private_property_identifier")) {
-                const name = try builder.dupe(prop.text(source));
+                const raw_prop = prop.text(source);
+                const name = try builder.dupe(raw_prop);
+                if (std.mem.eql(u8, pkind, "property_identifier") and !isOptionalChained(fn_node)) {
+                    if (fn_node.childByFieldName("object")) |obj| {
+                        if (std.mem.eql(u8, obj.kind(), "identifier")) {
+                            const raw_ns = obj.text(source);
+                            if (findNamespaceImport(call_ctx.imports.value_namespaces.items, raw_ns)) |ns_imp| {
+                                if (call_ctx.tainted) {
+                                    try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "the unit or enclosing callable uses `with`, direct `eval`, or exceeds traversal depth");
+                                    return;
+                                }
+                                if (countExact(call_ctx.locals, raw_ns) > 0) {
+                                    try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "the namespace import alias is shadowed by a parameter or local declaration in the enclosing callable");
+                                    return;
+                                }
+                                if (call_ctx.scan.valueCount(raw_ns) == 1) {
+                                    switch (try resolveImportedCallable(builder, call_ctx.context, ns_imp.specifier, ns_imp.rejected_reason, raw_prop)) {
+                                        .external => |target| {
+                                            const written = try builder.dupe(fn_node.text(source));
+                                            try builder.addRelationship(.{
+                                                .kind = .calls,
+                                                .source = .{ .entity = caller_index },
+                                                .target = .{ .external = target },
+                                                .evidence = evidenceOf(builder, call_node, written),
+                                                .resolution = .{ .fact = .{
+                                                    .method = "explicit relative ES namespace-import call to the provider unit's unique exported covered callable",
+                                                } },
+                                            });
+                                            return;
+                                        },
+                                        .unresolved => |u| {
+                                            const qual: ?[]const u8 = if (u.provider_established) try builder.dupe(raw_ns) else null;
+                                            try addUnresolvedCall(builder, caller_index, call_node, source, name, qual, u.explanation);
+                                            return;
+                                        },
+                                    }
+                                }
+                                try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "the namespace import alias is bound more than once in module value scope");
+                                return;
+                            }
+                        }
+                    }
+                } else if (isOptionalChained(fn_node)) {
+                    try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "optional-chained member call expressions are not resolved");
+                    return;
+                }
                 try addUnresolvedCall(
                     builder,
                     caller_index,
@@ -1406,6 +1902,271 @@ fn isTypeOnlySubtree(kind: []const u8) bool {
         std.mem.eql(u8, kind, "type_parameters") or
         std.mem.eql(u8, kind, "interface_declaration") or
         std.mem.eql(u8, kind, "type_alias_declaration");
+}
+
+const ImportedCallableResolution = union(enum) {
+    external: contract.ExternalTarget,
+    unresolved: struct {
+        provider_established: bool,
+        explanation: []const u8,
+    },
+};
+
+const ImportedTypeResolution = union(enum) {
+    external: contract.ExternalTarget,
+    unresolved: []const u8,
+};
+
+fn resolveImportedCallable(
+    builder: *contract.BatchBuilder,
+    context: Context,
+    spec_opt: ?[]const u8,
+    rejected_reason: ?[]const u8,
+    exported_name: []const u8,
+) Allocator.Error!ImportedCallableResolution {
+    if (rejected_reason) |why| {
+        return .{ .unresolved = .{ .provider_established = false, .explanation = why } };
+    }
+    const spec = spec_opt orelse {
+        return .{ .unresolved = .{ .provider_established = false, .explanation = "the import module specifier is not a plain string literal" } };
+    };
+    if (!std.mem.startsWith(u8, spec, "./") and !std.mem.startsWith(u8, spec, "../")) {
+        return .{ .unresolved = .{
+            .provider_established = false,
+            .explanation = try builder.print("non-relative module specifier `{s}` is not resolved without package or tsconfig lookup", .{spec}),
+        } };
+    }
+    if (!context.repository) {
+        return .{ .unresolved = .{
+            .provider_established = false,
+            .explanation = "the unit was analyzed without repository context to resolve relative ES imports",
+        } };
+    }
+    const outcome = context.lookup(spec) orelse {
+        return .{ .unresolved = .{
+            .provider_established = false,
+            .explanation = try builder.print("missing_relative_module: no indexed TypeScript unit matches relative specifier `{s}`", .{spec}),
+        } };
+    };
+    return switch (outcome) {
+        .missing_relative_module => .{ .unresolved = .{
+            .provider_established = false,
+            .explanation = try builder.print("missing_relative_module: no indexed TypeScript unit matches relative specifier `{s}`", .{spec}),
+        } },
+        .ambiguous_relative_module => .{ .unresolved = .{
+            .provider_established = false,
+            .explanation = try builder.print("ambiguous_relative_module: multiple indexed TypeScript units match relative specifier `{s}`", .{spec}),
+        } },
+        .shadowed_by_unindexed_sibling => |sib| .{ .unresolved = .{
+            .provider_established = false,
+            .explanation = try builder.print("shadowed_by_unindexed_sibling: relative specifier `{s}` is shadowed by unindexed file `{s}`", .{ spec, sib }),
+        } },
+        .scan_incomplete => |why| .{ .unresolved = .{
+            .provider_established = false,
+            .explanation = try builder.print("scan_incomplete: relative specifier `{s}` could not be verified ({s})", .{ spec, why }),
+        } },
+        .self_import => .{ .unresolved = .{
+            .provider_established = false,
+            .explanation = try builder.print("relative specifier `{s}` resolves to the importing source unit itself", .{spec}),
+        } },
+        .rejected => |why| .{ .unresolved = .{
+            .provider_established = false,
+            .explanation = why,
+        } },
+        .resolved => |provider| {
+            if (!provider.current) {
+                return .{ .unresolved = .{
+                    .provider_established = true,
+                    .explanation = try builder.print("imported TypeScript provider `{s}` is not current", .{provider.path}),
+                } };
+            }
+            var found: ?model.EntityId = null;
+            for (provider.exported_callables) |item| {
+                if (!std.mem.eql(u8, item.name, exported_name)) continue;
+                if (found != null) {
+                    return .{ .unresolved = .{
+                        .provider_established = true,
+                        .explanation = try builder.print("imported TypeScript provider `{s}` exports more than one callable named `{s}`", .{ provider.path, exported_name }),
+                    } };
+                }
+                found = item.entity;
+            }
+            if (found) |entity| {
+                return .{ .external = .{ .entity = entity, .provider = provider.unit } };
+            }
+            return .{ .unresolved = .{
+                .provider_established = true,
+                .explanation = try builder.print("imported TypeScript provider `{s}` does not uniquely export an immutable covered callable `{s}`", .{ provider.path, exported_name }),
+            } };
+        },
+    };
+}
+
+fn resolveImportedType(
+    builder: *contract.BatchBuilder,
+    context: Context,
+    imp: NamedImport,
+    require_class: bool,
+) Allocator.Error!ImportedTypeResolution {
+    if (imp.rejected_reason) |why| return .{ .unresolved = why };
+    const spec = imp.specifier orelse return .{ .unresolved = "the import module specifier is not a plain string literal" };
+    if (!std.mem.startsWith(u8, spec, "./") and !std.mem.startsWith(u8, spec, "../")) {
+        return .{ .unresolved = try builder.print("non-relative module specifier `{s}` is not resolved without package or tsconfig lookup", .{spec}) };
+    }
+    if (!context.repository) {
+        return .{ .unresolved = "the unit was analyzed without repository context to resolve relative ES imports" };
+    }
+    const outcome = context.lookup(spec) orelse {
+        return .{ .unresolved = try builder.print("missing_relative_module: no indexed TypeScript unit matches relative specifier `{s}`", .{spec}) };
+    };
+    return switch (outcome) {
+        .missing_relative_module => .{ .unresolved = try builder.print("missing_relative_module: no indexed TypeScript unit matches relative specifier `{s}`", .{spec}) },
+        .ambiguous_relative_module => .{ .unresolved = try builder.print("ambiguous_relative_module: multiple indexed TypeScript units match relative specifier `{s}`", .{spec}) },
+        .shadowed_by_unindexed_sibling => |sib| .{ .unresolved = try builder.print("shadowed_by_unindexed_sibling: relative specifier `{s}` is shadowed by unindexed file `{s}`", .{ spec, sib }) },
+        .scan_incomplete => |why| .{ .unresolved = try builder.print("scan_incomplete: relative specifier `{s}` could not be verified ({s})", .{ spec, why }) },
+        .self_import => .{ .unresolved = try builder.print("relative specifier `{s}` resolves to the importing source unit itself", .{spec}) },
+        .rejected => |why| .{ .unresolved = why },
+        .resolved => |provider| {
+            if (!provider.current) {
+                return .{ .unresolved = try builder.print("imported TypeScript provider `{s}` is not current", .{provider.path}) };
+            }
+            var found: ?ExportedType = null;
+            for (provider.exported_types) |item| {
+                if (!std.mem.eql(u8, item.name, imp.exported)) continue;
+                if (require_class and !item.is_class) continue;
+                if (found != null) {
+                    return .{ .unresolved = try builder.print("imported TypeScript provider `{s}` exports more than one type declaration named `{s}`", .{ provider.path, imp.exported }) };
+                }
+                found = item;
+            }
+            if (found) |match| {
+                return .{ .external = .{ .entity = match.entity, .provider = provider.unit } };
+            }
+            return .{ .unresolved = if (require_class)
+                try builder.print("imported TypeScript provider `{s}` does not uniquely export an undecorated covered class `{s}`", .{ provider.path, imp.exported })
+            else
+                try builder.print("imported TypeScript provider `{s}` does not uniquely export a covered type declaration `{s}`", .{ provider.path, imp.exported }) };
+        },
+    };
+}
+
+fn parseImportStatement(
+    gpa: Allocator,
+    stmt: ts.Node,
+    source: []const u8,
+    imports: *ImportBindings,
+    uncovered: *Uncovered,
+) Allocator.Error!void {
+    const has_attr = hasImportAttribute(stmt);
+    if (has_attr) {
+        try uncovered.note(gpa, "import_attribute", .top_level);
+    }
+    const spec_opt: ?[]const u8 = if (stmt.childByFieldName("source")) |src_node|
+        plainStringLiteral(src_node, source)
+    else
+        null;
+    const base_rejected: ?[]const u8 = if (has_attr)
+        "import statements with attributes or assertions are not resolved"
+    else if (spec_opt == null)
+        "the import module specifier is not a plain unescaped string literal"
+    else
+        null;
+
+    const stmt_type_only = hasAnonymousToken(stmt, "type");
+    var saw_clause = false;
+    var inner = stmt.namedChildren();
+    while (inner.next()) |clause| {
+        if (!std.mem.eql(u8, clause.kind(), "import_clause")) continue;
+        saw_clause = true;
+        var parts = clause.namedChildren();
+        while (parts.next()) |part| {
+            const pkind = part.kind();
+            if (std.mem.eql(u8, pkind, "identifier")) {
+                try uncovered.note(gpa, "import_default", .top_level);
+                const local = part.text(source);
+                if (!stmt_type_only) {
+                    try imports.value_defaults.append(gpa, .{ .local = local });
+                }
+                try imports.type_defaults.append(gpa, .{ .local = local });
+            } else if (std.mem.eql(u8, pkind, "namespace_import")) {
+                if (stmt_type_only) {
+                    try uncovered.note(gpa, "type_namespace_import", .top_level);
+                    continue;
+                }
+                var ns_children = part.namedChildren();
+                while (ns_children.next()) |ns_id| {
+                    if (!std.mem.eql(u8, ns_id.kind(), "identifier")) continue;
+                    try imports.value_namespaces.append(gpa, .{
+                        .local = ns_id.text(source),
+                        .specifier = spec_opt,
+                        .rejected_reason = base_rejected,
+                    });
+                    if (base_rejected == null) try imports.noteSpecifier(gpa, spec_opt);
+                }
+            } else if (std.mem.eql(u8, pkind, "named_imports")) {
+                var specs = part.namedChildren();
+                while (specs.next()) |spec| {
+                    if (!std.mem.eql(u8, spec.kind(), "import_specifier")) continue;
+                    const spec_type_only = stmt_type_only or hasAnonymousToken(spec, "type");
+                    const name_node = spec.childByFieldName("name") orelse continue;
+                    const alias_node = spec.childByFieldName("alias");
+                    const local_node = alias_node orelse name_node;
+                    if (!std.mem.eql(u8, local_node.kind(), "identifier")) {
+                        try uncovered.note(gpa, "string_import_specifier", .top_level);
+                        continue;
+                    }
+                    const is_str_export = !std.mem.eql(u8, name_node.kind(), "identifier");
+                    if (is_str_export) {
+                        try uncovered.note(gpa, "string_import_specifier", .top_level);
+                    }
+                    const item_rejected: ?[]const u8 = if (base_rejected) |r|
+                        r
+                    else if (is_str_export)
+                        "string-literal export names in import specifiers are not resolved"
+                    else
+                        null;
+                    const binding: NamedImport = .{
+                        .local = local_node.text(source),
+                        .exported = name_node.text(source),
+                        .specifier = spec_opt,
+                        .rejected_reason = item_rejected,
+                    };
+                    if (spec_type_only) {
+                        try imports.type_only_named.append(gpa, binding);
+                        try imports.type_named.append(gpa, binding);
+                    } else {
+                        try imports.value_named.append(gpa, binding);
+                        try imports.type_named.append(gpa, binding);
+                    }
+                    if (item_rejected == null) try imports.noteSpecifier(gpa, spec_opt);
+                }
+            }
+        }
+    }
+    if (!saw_clause) {
+        try uncovered.note(gpa, "side_effect_import", .top_level);
+    }
+}
+
+fn findNamedImport(list: []const NamedImport, local_name: []const u8) ?NamedImport {
+    for (list) |item| {
+        if (std.mem.eql(u8, item.local, local_name)) return item;
+    }
+    return null;
+}
+
+fn findNamespaceImport(list: []const NamespaceImport, local_name: []const u8) ?NamespaceImport {
+    for (list) |item| {
+        if (std.mem.eql(u8, item.local, local_name)) return item;
+    }
+    return null;
+}
+
+fn hasDefaultImport(list: []const DefaultImport, local_name: []const u8) bool {
+    for (list) |item| {
+        if (std.mem.eql(u8, item.local, local_name)) return true;
+    }
+    return false;
 }
 
 fn findLocalTarget(list: []const LocalTarget, name: []const u8) ?LocalTarget {
@@ -1500,6 +2261,21 @@ fn preScanTopLevel(gpa: Allocator, root: ts.Node, source: []const u8, scan: *Top
             try scan.value_names.append(gpa, sig_name);
         }
     }
+    try scan.exported_value_names.appendSlice(gpa, scan.direct_value_exports.items);
+    try scan.exported_type_names.appendSlice(gpa, scan.direct_type_exports.items);
+    for (scan.clause_exports.items) |ce| {
+        if (ce.type_only) {
+            try scan.exported_type_names.append(gpa, ce.exported_name);
+        } else if (ce.has_source) {
+            try scan.exported_value_names.append(gpa, ce.exported_name);
+            try scan.exported_type_names.append(gpa, ce.exported_name);
+        } else {
+            const has_val = scan.valueCount(ce.local_name) > 0;
+            const has_typ = scan.typeCount(ce.local_name) > 0;
+            if (has_val or !has_typ) try scan.exported_value_names.append(gpa, ce.exported_name);
+            if (has_typ or !has_val) try scan.exported_type_names.append(gpa, ce.exported_name);
+        }
+    }
 }
 
 fn detectModuleWithOrEval(node: ts.Node, source: []const u8, tainted: *bool, depth: u32) Allocator.Error!void {
@@ -1555,6 +2331,7 @@ fn collectModuleBindingsInStmt(
             try collectDeclarationBindings(gpa, decl, source, scan, at_top, !is_default);
             return;
         }
+        const stmt_type_only = hasAnonymousToken(stmt, "type");
         const has_source = stmt.childByFieldName("source") != null;
         var inner = stmt.namedChildren();
         while (inner.next()) |child| {
@@ -1562,12 +2339,22 @@ fn collectModuleBindingsInStmt(
             var specs = child.namedChildren();
             while (specs.next()) |spec| {
                 if (!std.mem.eql(u8, spec.kind(), "export_specifier")) continue;
+                const spec_type_only = stmt_type_only or hasAnonymousToken(spec, "type");
                 const name_node = spec.childByFieldName("name") orelse continue;
                 const alias_node = spec.childByFieldName("alias");
+                const local_name = name_node.text(source);
                 const exported_name = (alias_node orelse name_node).text(source);
-                try scan.exported_names_seen.append(gpa, exported_name);
+                try scan.clause_exports.append(gpa, .{
+                    .local_name = local_name,
+                    .exported_name = exported_name,
+                    .type_only = spec_type_only,
+                    .has_source = has_source,
+                });
                 if (!has_source and alias_node == null) {
-                    try scan.local_named_exports.append(gpa, name_node.text(source));
+                    try scan.local_any_exports.append(gpa, local_name);
+                    if (!spec_type_only) {
+                        try scan.local_value_exports.append(gpa, local_name);
+                    }
                 }
             }
         }
@@ -1647,7 +2434,7 @@ fn collectDeclarationBindings(
             const text = n.text(source);
             try scan.value_names.append(gpa, text);
             if (at_top and !hasAnonymousToken(node, "declare")) try scan.impl_functions.append(gpa, text);
-            if (named_export) try scan.exported_names_seen.append(gpa, text);
+            if (named_export) try scan.direct_value_exports.append(gpa, text);
         }
         return;
     }
@@ -1662,7 +2449,10 @@ fn collectDeclarationBindings(
             const text = n.text(source);
             try scan.value_names.append(gpa, text);
             try scan.type_names.append(gpa, text);
-            if (named_export) try scan.exported_names_seen.append(gpa, text);
+            if (named_export) {
+                try scan.direct_value_exports.append(gpa, text);
+                try scan.direct_type_exports.append(gpa, text);
+            }
         }
         return;
     }
@@ -1670,7 +2460,7 @@ fn collectDeclarationBindings(
         if (node.childByFieldName("name")) |n| {
             const text = n.text(source);
             try scan.type_names.append(gpa, text);
-            if (named_export) try scan.exported_names_seen.append(gpa, text);
+            if (named_export) try scan.direct_type_exports.append(gpa, text);
         }
         return;
     }
@@ -1679,7 +2469,10 @@ fn collectDeclarationBindings(
             const text = n.text(source);
             try scan.value_names.append(gpa, text);
             try scan.type_names.append(gpa, text);
-            if (named_export) try scan.exported_names_seen.append(gpa, text);
+            if (named_export) {
+                try scan.direct_value_exports.append(gpa, text);
+                try scan.direct_type_exports.append(gpa, text);
+            }
         }
         return;
     }
@@ -1689,7 +2482,7 @@ fn collectDeclarationBindings(
             if (!std.mem.eql(u8, declarator.kind(), "variable_declarator")) continue;
             if (declarator.childByFieldName("name")) |pattern| {
                 try collectPatternIdentifiers(gpa, pattern, source, &scan.value_names);
-                if (named_export) try collectPatternIdentifiers(gpa, pattern, source, &scan.exported_names_seen);
+                if (named_export) try collectPatternIdentifiers(gpa, pattern, source, &scan.direct_value_exports);
             }
         }
         return;

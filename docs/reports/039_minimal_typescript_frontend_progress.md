@@ -4,7 +4,7 @@ doc_type: "progress_log"
 lifecycle: "active"
 status: "in_progress"
 agent_action: "reference_for_context"
-updated: "2026-12-19"
+updated: "2026-12-20"
 ---
 
 # 039: Minimal TypeScript Frontend Progress
@@ -199,8 +199,61 @@ shapes (reasoned unresolved assertions). The fix scored 2 for root cause,
 before/after evidence, neighboring counterexample and positive control (initial
 and final MCP probes and the dedicated call-boundaries test).
 
-## Next Stage Handoff (Stage 3)
+## Stage 3: Explicit Relative ES Imports And Exact-Path Upkeep
 
-- Implement explicit relative ES imports, provider dependencies, unindexed
-  sibling refusal, and exact-path upkeep under ADR 032 Rules 2–4. Cross-file
-  TypeScript resolution and the real-source replay are later-stage checks.
+Status: **completed** (2026-12-20).
+
+### Changes
+
+- Added `src/frontends/typescript_imports.zig` and wired `typescript_imports`
+  across `src/frontends/root.zig` (`Analyzer.typescriptContext`) and
+  `src/root.zig` (`Index.applyScan`, `renameUnit`, `removeUnit`, and `Upkeep`
+  `hint_shape_before` / `hint_shape_after` / `collectHintOwed`).
+- Extended `src/source/languages.zig` (`isTypeScriptSiblingPath` for `.d.ts`,
+  `.js`, and `.jsx`), `src/source/scan.zig`, `src/source/discovery.zig`
+  (`SourceScan.typescript_siblings`), and `src/source/identity.zig`
+  (`semidx-source-state-v3` under the [ADR 014](../adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
+  D2 amendment, with recomputed default-policy vectors in
+  `fixtures/working_copy_sync/identity_vectors.md`) so adding or removing a
+  runtime/ambient `.js`, `.jsx`, or `.d.ts` sibling changes `source_state_id`
+  and wakes affected TypeScript importers.
+- Implemented ADR 032 Rules 2, 3, and 4 in `src/frontends/typescript.zig`:
+  - deterministic relative specifier planning (`planModuleSpecifier`) for
+    explicit `.ts`/`.tsx`, ESM `.js`/`.jsx` -> `.ts`/`.tsx`, and unique
+    extensionless candidates (`S.ts`, `S.tsx`, `S/index.ts`, `S/index.tsx`);
+  - named, aliased, `import * as ns` namespace `CALLS`, and `import` /
+    `import type` / inline `import { type ... }` `REFERENCES` (including
+    value-imported `class extends` while refusing `import type` `extends`);
+  - separate value-space and type-space export accounting (`export type { fn }`
+    never marks a callable runtime-exported, and `export *` withholds named
+    exports);
+  - provider `DraftDependency` declarations on resolved units, structured
+    `Designator` qualifiers limited to established namespace aliases
+    ([ADR 010](../adr/010_designator_is_a_structured_name.md)), and explicit
+    refusals for `missing_relative_module`, `ambiguous_relative_module`,
+    `shadowed_by_unindexed_sibling`, `scan_incomplete`, default imports,
+    package specifiers, root-escaping paths, optional-chained calls, and
+    dynamic `import(...)`.
+- Added Stage 3 cross-file resolution tests in `src/frontends/root.zig`, reader
+  hint + `FailingAllocator` consistency tests in
+  `src/frontends/typescript_imports.zig`, and a multi-step repository
+  edit-history test in `tests/vertical_slice_test.zig` verifying exact
+  reanalysis counts and full `CALLS` + `REFERENCES` parity against a fresh
+  index across missing-provider addition, competing `index.ts` addition and
+  removal, `.js` and `.d.ts` sibling shadowing, `export` removal, `export *`
+  addition, unrelated file edits, and provider moves.
+
+### Verification
+
+- `./scripts/check-zig-version.sh`: Zig `0.17.1` verified.
+- `zig fmt --check build.zig src tests`: exit 0.
+- `zig build test-core -Dgrammars-dir=/nonexistent --summary all`: passed.
+- `zig build test --summary all` and `zig build test-mcp`: passed.
+
+## Next Stage Handoff (Stage 4)
+
+- Update `typescript.capabilities.coverage_note` for `semidx_health`, run the
+  ReleaseSafe stdio replay of frozen cards `C1`–`C5` against `AISymphony`
+  (`1a6f308`), update `docs/spec/capability_matrix.md`, `SPEC.md`,
+  `docs/mcp/local_preview.md`, `README.md`, `docs/BACKLOG.md`, and `MEMORY.md`,
+  pass `zig build preview-gate`, and close Plan 039.
