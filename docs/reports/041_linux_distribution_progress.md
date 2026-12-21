@@ -24,7 +24,20 @@ The operator asked on 2026-12-21 to start with Stage 0, which includes pushing
 to `dev`, and to postpone anything that needs their confirmation. Publication is
 not authorized. No hard fail was found in the plan.
 
-## Stage 0: Continuous Integration On Linux
+## Stage 0: Continuous Integration On Linux, 2026-12-21
 
-Status: in progress. The lanes, their results, and their findings are recorded in
-the Plan 033 log.
+Status: complete. The core, full, and `preview-gate` lanes pass on x86-64 and
+arm64 from cold caches at `3df604b`, with the same counts as on macOS. The
+[Plan 033 log](033_test_suite_reliability_progress.md#stage-1-add-ci-2026-12-21)
+holds the results and two fixed findings: a test that only worked on macOS, and
+downloads that broke during setup.
+
+These jobs build with the default target of an Ubuntu host, which uses glibc. The
+static musl binaries that the release will ship are Stage 1.
+
+## Next
+
+Stage 1: write ADR 033, pin and build the tree-sitter runtime in `build.zig`,
+strip the release binaries, and compare Dubbo results across platforms.
+`setup-linux-ci.sh` builds the runtime itself for now. Remove that part when
+`build.zig` does it.

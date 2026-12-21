@@ -4,7 +4,7 @@ doc_type: "policy"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-02"
+updated: "2026-12-21"
 ---
 
 # Testing and Verification Policy
@@ -100,6 +100,12 @@ Common lanes include:
 | Habit loop gate | `zig build preview-gate` | The canonical local preview habit-loop gate ([specification](../mcp/habit_loop_gate.md)): everything `zig build dogfood` runs as its `repository-copy` profile, plus a `fixture` profile over a small temporary root that proves honest degradation. Named hard gates fail with `gate: FAIL [<profile>] <gate>`; timings and sizes are printed as observations and never fail it. Not part of `zig build test`. |
 | Contract validation | No command. There is no public contract and no `contracts/` directory. | Record one here when a contract is published. |
 | Release gates | No single command, and no release automation. | A preview release candidate records the command set it ran in its release notes; `zig build preview-gate` is the habit-loop part of that set. |
+
+GitHub Actions runs the shared core, formatting, the full lane, and the habit
+loop gate on Ubuntu x86-64 and arm64 from cold caches
+([workflow](../../.github/workflows/verification.yml)): on every push to `dev` and
+`main`, on request, and, without the gate, on pull requests. The optimized scale
+lane and macOS stay local.
 
 Run the narrowest lane that can fail on the change: `zig build test-core` for
 shared-core edits, `zig build test` before any commit that touches a frontend,

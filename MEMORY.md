@@ -213,9 +213,9 @@ documents that own history, rationale, and evidence.
   MCP Registry `io.github.EugeneAbramovsky/semidx`, built by
   `scripts/package-release.sh` ([Plan 040](docs/plans/040_release_0_1_0.md)).
 - Linux is not shipped. The source builds for `x86_64-linux-musl` and
-  `aarch64-linux-musl` unchanged, and `.github/workflows/verification.yml` runs the
-  core, full and `preview-gate` lanes on both architectures for pushes to `dev` and
-  `main` ([Plan 041](docs/plans/041_linux_distribution.md), then Windows in
+  `aarch64-linux-musl` unchanged. `.github/workflows/verification.yml` runs the core,
+  full and `preview-gate` lanes on Ubuntu x86-64 and arm64 for pushes to `dev` and
+  `main`; all pass at `3df604b` with the macOS counts ([Plan 041](docs/plans/041_linux_distribution.md), then Windows in
   [Plan 042](docs/plans/042_windows_distribution.md)).
 
 ## What Does Not Exist

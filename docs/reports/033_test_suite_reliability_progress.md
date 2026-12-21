@@ -23,9 +23,39 @@ Two choices differ from the plan text:
   workflow limited to pull requests and `main` would report after the merge.
 - It covers `ubuntu-24.04-arm` beside x86-64, as Plan 041 asks.
 
-## Stage 1: Add CI
+## Stage 0: Establish The Execution Baseline, 2026-12-21
 
-Status: in progress.
+Status: complete at `e6f86e9`, on a fresh clone with empty build caches. Host:
+Apple M4, macOS 27.2.1, Zig 0.17.1, tree-sitter 0.26.3 from Homebrew, the pinned
+grammars and binding generator.
+
+| Command | Result |
+| --- | --- |
+| `zig fmt --check build.zig build.zig.zon src tests` | exit 0 |
+| `zig build test-core -Dgrammars-dir=/nonexistent -Dtree-sitter-prefix=/nonexistent --summary all` | 6/6 steps, 119 of 120 passed, 1 skipped, 8 s |
+| `zig build test --summary all` | 26/26 steps, 560 of 562 passed, 2 skipped, 43 s |
+| `zig build preview-gate --summary all` | 20/20 steps, 48 `gate: hard pass`, no `gate: FAIL`, 123 s |
+| `zig build test-core -Doptimize=fast --summary all` | 6/6 steps, 120 of 120 passed, 15 s |
+| `zig build test` with both parser paths at `/nonexistent` | exit 1 and the setup message |
+
+The two skips each run in another lane: the external-scale case in the optimized
+core, and the repository-copy recovery case in `preview-gate`. The
+[case inventory](033_test_suite_reliability_evidence/README.md) lists all 562
+names and outcomes.
+
+## Stage 1: Add CI, 2026-12-21
+
+Status: complete. Run
+[50833804312](https://github.com/EugeneAbramovsky/semidx/actions/runs/50833804312)
+at `3df604b` passed from cold caches:
+
+| Job | x86-64 | arm64 |
+| --- | --- | --- |
+| Core, formatting, and the missing-input check | 119 of 120, 1 skipped; 1 m 52 s | the same; 1 m 49 s |
+| Full | 560 of 562, 2 skipped; 4 m 19 s | the same; 4 m 33 s |
+| Preview gate | 48 hard passes, no failure; 7 m 48 s | the same; 5 m 51 s |
+
+What was added and found:
 
 - `.github/workflows/verification.yml` runs the core, full, and `preview-gate`
   lanes from cold caches with read-only permissions.
