@@ -2,7 +2,7 @@
 title: "Linux distribution"
 doc_type: "plan"
 lifecycle: "active"
-status: "planned"
+status: "in_progress"
 agent_action: "reference_for_context"
 updated: "2026-12-21"
 ---
@@ -14,8 +14,8 @@ Ship prebuilt `semidx-mcp` for Linux on x86-64 and arm64 through the channels
 same commands as a Mac user. [Plan 042](042_windows_distribution.md) follows this
 plan and reuses its runtime build, npm layout, and CI.
 
-Create the progress log at `docs/reports/041_linux_distribution_progress.md`
-when execution starts.
+Record execution in the
+[progress log](../reports/041_linux_distribution_progress.md).
 
 ## Why Now
 

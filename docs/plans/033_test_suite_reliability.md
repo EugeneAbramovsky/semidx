@@ -2,9 +2,9 @@
 title: "Test suite reliability and incremental regression coverage"
 doc_type: "plan"
 lifecycle: "active"
-status: "planned"
+status: "in_progress"
 agent_action: "reference_for_context"
-updated: "2026-12-05"
+updated: "2026-12-21"
 ---
 
 # 033 Test Suite Reliability And Incremental Regression Coverage
