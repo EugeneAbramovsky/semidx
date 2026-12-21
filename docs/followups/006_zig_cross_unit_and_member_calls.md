@@ -4,7 +4,7 @@ doc_type: "follow_up"
 lifecycle: "active"
 status: "open"
 agent_action: "use_as_input_for_future_plan_only"
-updated: "2026-09-17"
+updated: "2026-12-20"
 ---
 
 # Zig Cross-Unit And Member Call Resolution
@@ -37,6 +37,22 @@ implementation plan may apply.
   nested namespaces (`alias.Container.foo()`), container-member targets,
   package imports, and the missing-provider-file false negative. The section
   below records the behavior found in Plan 004.
+- **2026-12-06, [Plan 038](../plans/038_zig_container_and_typed_receiver_calls.md)
+  Stage 0** found a further false negative in the implemented ADR 006 rules.
+  Inside a member function, a bare name or an alias qualifier that a field of
+  the enclosing container shares stays unresolved ("the enclosing container
+  declares a member of this name"), because the frontend counts fields among
+  the container's names. Fields are not in Zig's lexical scope, so the name
+  still means the top-level declaration (probe p08 in the
+  [Plan 038 evidence](../reports/038_zig_container_and_typed_receiver_calls_evidence/README.md)).
+  No false fact results. [ADR 031](../adr/031_resolve_zig_container_qualified_and_typed_receiver_calls.md)
+  counts only declarations for its own rules; the ADR 006 rules are left
+  unchanged by Plan 038.
+- **2026-12-20, Plan 038 closed.** Container-qualified calls, typed-receiver
+  calls, and the missing-provider-file false negative are resolved under
+  ADR 031. Still open: receivers through fields, locals, and value chains,
+  enum, union, opaque and nested owners, `@This()` aliases, `anytype`, package
+  imports, and the shared field name above.
 
 ## Behavior Found In Plan 004
 

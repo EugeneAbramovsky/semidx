@@ -1,9 +1,9 @@
 ---
 title: "First installable MCP preview progress"
 doc_type: "progress_log"
-lifecycle: "active"
-status: "in_progress"
-agent_action: "reference_for_context"
+lifecycle: "completed"
+status: "completed"
+agent_action: "historical_reference_only"
 updated: "2026-12-06"
 ---
 
@@ -478,3 +478,48 @@ installed `semidx-mcp`. The README makes no performance claim.
 Checks: `./scripts/check-readme-stewardship.sh --text README README.md`
 passed; every relative README link resolves to a file, and the
 `#build-from-source` anchor matches its heading.
+
+## Closure, 2026-12-06
+
+Decision: **Plan 037 is complete.** The operator asked for closure after
+Stage 4 was pushed and merged into `main` (`24ee73b`).
+
+| Acceptance criterion | Evidence |
+| --- | --- |
+| One version and binary across the public install paths | Stage 3: the GitHub archive, the npm package and the Homebrew install each give `semidx-mcp` `ce039061…e4e55a` reporting `0.1.0-preview.5`, built from `3a29aef`, the tagged commit |
+| A verified two-command install and connect experience | Stage 3: `brew install eugeneabramovsky/tap/semidx` from the public tap and the `claude mcp add` command from the quick start; Stage 4 put exactly these commands at the top of README |
+| A working example from the installed package | Stage 3: Claude Code through the Homebrew-installed binary found the two-hop path, lost it after the chain was broken, and found it again after the restore |
+
+Not delivered: the MCP Registry listing. It failed on the namespace case and
+is deferred by operator decision to the next preview, tracked as
+[Follow-up 031](../followups/031_mcp_registry_listing_namespace_case.md).
+
+Documents updated for the shipped platform and installation options:
+
+- [MCP reference](../mcp/local_preview.md): a new Install section with the
+  three channels, the version check, the platform refusal and the
+  Gatekeeper limit; Build now reads as the source alternative; Configure A
+  Local Client leads with the Claude Code command for an installed binary.
+- [Release notes](../releases/v0.1.0-preview.5.md): updated in Stage 3 with
+  the published channels, the registry deferral and the public checks.
+- `MEMORY.md`: the published preview, the closed plan and Follow-up 031.
+- [Roadmap](../design/001_project_roadmap.md): the current preview is
+  preview.5 with its prebuilt binary, in Current Position and the M5 row.
+- [BACKLOG](../BACKLOG.md): the Plan 037 entry states what it delivered and
+  links Follow-up 031.
+
+Drift control: `SPEC.md` still says packaging, distribution and product
+versioning remain to specify; that stays true, because this release ships
+under the plan without a specified packaging requirement, so it is left
+unchanged. The constitution, ADRs, `CORE.md`, `CONFORMANCE.md`, `GLOSSARY.md`
+and the capability matrix are unaffected: the release adds no coverage,
+contract, core kind, or durable term, and `semantic_contract_version` stays
+`null`. Observed and left to the operator: item 2 of the BACKLOG's "After
+Plan 037" order asks to expose the Kotlin and Clojure closed roots in full
+MCP health, which `46c839a` already did for their state.
+
+Review: Stages 1 and 2 had an independent review. Stages 3 and 4 and this
+closure were not independently reviewed.
+
+Checks: `./scripts/check-plan-status.sh`, `./scripts/check-register-status.sh`
+and `./scripts/check-readme-stewardship.sh --all` with the closure changes.

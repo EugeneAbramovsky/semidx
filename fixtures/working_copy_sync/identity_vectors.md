@@ -74,6 +74,17 @@ vectors were recomputed from the implementation. The added case, "an omitted
 directory with unchanged units, diagnostics, and policy changes the identity",
 is proven by equality and inequality in `identity.zig`.
 
+**Plan 039 update:** the default exclusion policy gained TypeScript and bundler
+output directories `dist` and `.next`
+([Plan 039](../../docs/plans/039_minimal_typescript_frontend.md) Stage 1,
+[ADR 032](../../docs/adr/032_add_minimal_typescript_frontend.md)), and Stage 3
+bumped the encoding to `semidx-source-state-v3`
+([ADR 014](../../docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
+D2 amendment) to hash the count and byte-sorted root-relative paths of observed
+unindexed `.js`, `.jsx`, `.d.ts`, and `package.json` files after `omitted_directories`
+(zero in every case below). Both default-policy vectors in `identity.zig` were
+recomputed from the implementation.
+
 Every case names: the discovery budgets and exclusion policy in force, the
 scanned units (path, language, content), and the scan diagnostics (kind, path,
 message), in the order Stage 1's `SourceScan` will hold them before

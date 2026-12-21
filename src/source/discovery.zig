@@ -172,6 +172,8 @@ pub fn scanDir(
     const excluded_directories = try ownedSortedExclusions(arena.allocator(), options.excluded_directories);
     const omitted_directories = try arena.allocator().dupe([]const u8, walk.omitted.items);
     std.mem.sort([]const u8, omitted_directories, {}, lessBytes);
+    const typescript_siblings = try arena.allocator().dupe([]const u8, walk.typescript_siblings.items);
+    std.mem.sort([]const u8, typescript_siblings, {}, lessBytes);
 
     return .{
         .arena = arena,
@@ -181,6 +183,7 @@ pub fn scanDir(
         .budgets = options.budgets,
         .excluded_directories = excluded_directories,
         .omitted_directories = omitted_directories,
+        .typescript_siblings = typescript_siblings,
         .units_exhausted = walk.units_exhausted,
     };
 }
@@ -221,12 +224,16 @@ const Walk = struct {
     units_exhausted: bool,
     /// Root-relative paths of the directories the exclusion policy skipped.
     omitted: std.ArrayList([]const u8) = .empty,
+    /// Root-relative paths of unindexed `.js`, `.jsx`, `.d.ts`, and
+    /// `package.json` files.
+    typescript_siblings: std.ArrayList([]const u8) = .empty,
 
     fn deinit(self: *Walk) void {
         self.units.deinit(self.gpa);
         self.diagnostics.deinit(self.gpa);
         self.path.deinit(self.gpa);
         self.omitted.deinit(self.gpa);
+        self.typescript_siblings.deinit(self.gpa);
     }
 
     fn descend(self: *Walk, dir: Io.Dir, depth: u32) Allocator.Error!void {
@@ -299,8 +306,15 @@ const Walk = struct {
 
     fn takeFile(self: *Walk, dir: Io.Dir, name: []const u8) Allocator.Error!void {
         // A file no frontend covers is not a source unit. That is not a
-        // degradation and does not need saying.
-        const language = languages.forPath(name) orelse return;
+        // degradation and does not need saying. TypeScript `.js`, `.jsx`,
+        // `.d.ts`, and `package.json` neighbor paths are still noted so relative imports never
+        // resolve past them (ADR 032 Rule 4).
+        const language = languages.forPath(name) orelse {
+            if (languages.isTypeScriptSiblingPath(name)) {
+                try self.typescript_siblings.append(self.gpa, try self.childPath(name));
+            }
+            return;
+        };
         const path = try self.childPath(name);
 
         if (self.units.items.len >= self.options.budgets.max_units) {
@@ -684,6 +698,32 @@ test "a scan finds SwiftPM units and skips interfaces and Swift build outputs by
     try testing.expectEqualStrings("Sources/App/Main.swift", found.units[1].path);
     for (found.units) |unit| try testing.expectEqual(model.Language.swift, unit.language);
     try testing.expectEqual(@as(usize, 0), found.diagnostics.len);
+}
+
+test "a scan finds TypeScript .ts and .tsx units and skips .d.ts and bundler outputs by policy" {
+    var tree = Tree.init();
+    defer tree.deinit();
+
+    try tree.file("scripts/history.ts", "export function run() {}\n");
+    try tree.file("scripts/legacy.js", "export function legacy() {}\n");
+    try tree.file("ui/Badge.tsx", "export const Badge = () => <span />;\n");
+    try tree.file("types/ambient.d.ts", "export declare function run(): void;\n");
+    try tree.file("dist/history.ts", "export function built() {}\n");
+    try tree.file("dist/built.js", "export function builtJs() {}\n");
+    try tree.file(".next/types/page.ts", "export function nextGen() {}\n");
+    try tree.file("node_modules/pkg/index.ts", "export function thirdParty() {}\n");
+
+    var found = try tree.scan(.{});
+    defer found.deinit();
+
+    try testing.expectEqual(@as(usize, 2), found.units.len);
+    try testing.expectEqualStrings("scripts/history.ts", found.units[0].path);
+    try testing.expectEqualStrings("ui/Badge.tsx", found.units[1].path);
+    for (found.units) |unit| try testing.expectEqual(model.Language.typescript, unit.language);
+    try testing.expectEqual(@as(usize, 0), found.diagnostics.len);
+    try testing.expectEqual(@as(usize, 2), found.typescript_siblings.len);
+    try testing.expectEqualStrings("scripts/legacy.js", found.typescript_siblings[0]);
+    try testing.expectEqualStrings("types/ambient.d.ts", found.typescript_siblings[1]);
 }
 
 test "checkRelativeDirectoryAt validates directories, symlinks, files, and missing paths" {

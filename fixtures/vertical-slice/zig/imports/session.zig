@@ -1,7 +1,8 @@
 //! Importer unit for the local-import fixture. Plan 006 expects exactly two
 //! cross-unit call facts from `run` (to `wire.writeString` and
 //! `util.clean`), one from the member `Session.send`, and every other
-//! qualified call to stay unresolved with its reason.
+//! qualified call to stay unresolved with its reason. ADR 031 adds two more:
+//! `wire.Frame.encode(...)` from `run`, and `self.flush()` from `send`.
 
 const std = @import("std");
 const wire = @import("wire.zig");

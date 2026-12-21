@@ -27,15 +27,31 @@ pub const mappings = [_]Mapping{
     .{ .extension = ".exs", .language = .elixir },
     .{ .extension = ".kt", .language = .kotlin },
     .{ .extension = ".swift", .language = .swift },
+    .{ .extension = ".ts", .language = .typescript },
+    .{ .extension = ".tsx", .language = .typescript },
 };
 
 /// The language a path is presented to analysis as, or null when no frontend in
 /// this build covers it. Null is "not a source unit here", never "empty".
 pub fn forPath(path: []const u8) ?model.Language {
+    // Ambient TypeScript declaration files (.d.ts) are not runtime source units
+    // of the minimal TypeScript slice (ADR 032).
+    if (std.mem.endsWith(u8, path, ".d.ts")) return null;
     for (mappings) |mapping| {
         if (std.mem.endsWith(u8, path, mapping.extension)) return mapping.language;
     }
     return null;
+}
+
+/// Whether an unindexed file path is a TypeScript runtime or ambient neighbor
+/// (`.d.ts`, `.js`, or `.jsx`) or a `package.json`, whose presence on disk must
+/// withhold mapping a relative specifier past it to a `.ts` / `.tsx` unit
+/// (ADR 032 Rule 4).
+pub fn isTypeScriptSiblingPath(path: []const u8) bool {
+    return std.mem.eql(u8, std.fs.path.basenamePosix(path), "package.json") or
+        std.mem.endsWith(u8, path, ".d.ts") or
+        std.mem.endsWith(u8, path, ".js") or
+        std.mem.endsWith(u8, path, ".jsx");
 }
 
 const testing = std.testing;
@@ -57,6 +73,21 @@ test "a path maps to the language its frontend covers" {
     for ([_][]const u8{ "App.swiftinterface", "Legacy.m", "Legacy.mm", "Bridge.h" }) |path| {
         try testing.expect(forPath(path) == null);
     }
+    try testing.expectEqual(model.Language.typescript, forPath("scripts/history.ts").?);
+    try testing.expectEqual(model.Language.typescript, forPath("src/ui/Badge.tsx").?);
+    for ([_][]const u8{ "types/global.d.ts", "env.d.mts", "env.d.cts", "mod.mts", "mod.cts", "app.js", "app.jsx" }) |path| {
+        try testing.expect(forPath(path) == null);
+    }
+    try testing.expect(isTypeScriptSiblingPath("types/global.d.ts"));
+    try testing.expect(isTypeScriptSiblingPath("app.js"));
+    try testing.expect(isTypeScriptSiblingPath("app.jsx"));
+    try testing.expect(!isTypeScriptSiblingPath("scripts/history.ts"));
+    try testing.expect(!isTypeScriptSiblingPath("src/ui/Badge.tsx"));
+    try testing.expect(!isTypeScriptSiblingPath("mod.mjs"));
+    try testing.expect(isTypeScriptSiblingPath("package.json"));
+    try testing.expect(isTypeScriptSiblingPath("scripts/lib/package.json"));
+    try testing.expect(!isTypeScriptSiblingPath("scripts/tsconfig.json"));
+    try testing.expect(!isTypeScriptSiblingPath("my-package.json"));
 }
 
 test "an uncovered path is not a source unit" {

@@ -4,12 +4,13 @@ doc_type: "reference"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-06"
+updated: "2026-12-20"
 ---
 
 # Local MCP Preview
 
-How to build, start, and use `semidx-mcp`, and exactly what its tools return.
+How to install or build, start, and use `semidx-mcp`, and exactly what its
+tools return.
 
 **Status: experimental and local-only.** `semidx-mcp` is a consumer of the
 semantic graph ([ADR 005](../adr/005_add_zig_frontend_and_local_mcp_preview.md)).
@@ -62,9 +63,29 @@ You must not infer:
   returned. A narrowing hint is usage guidance, not a claim about the graph;
 - that result fields are a stable interface.
 
+## Install
+
+`0.1.0-preview.5` is prebuilt for macOS 15 or later on Apple silicon. Every
+channel installs the same `semidx-mcp` binary, which links only system
+libraries and needs no Zig, tree-sitter or Node at run time:
+
+| Channel | Command |
+| --- | --- |
+| Homebrew | `brew install eugeneabramovsky/tap/semidx` |
+| npm | `npm install -g semidx@preview` |
+| GitHub Release | `semidx-0.1.0-preview.5-macos-arm64.tar.gz` and its `.sha256` from the [`v0.1.0-preview.5` release](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.1.0-preview.5) |
+
+`semidx-mcp --version` prints `semidx-mcp 0.1.0-preview.5`. npm refuses the
+package on other platforms with `EBADPLATFORM`. The binary is ad hoc signed
+and not notarized: an archive downloaded with a web browser can be refused
+by Gatekeeper until its quarantine attribute is removed. The
+[release notes](../releases/v0.1.0-preview.5.md) give the digests and the
+remedy. On any other platform, build from source; this release verifies
+only the macOS arm64 binary.
+
 ## Build
 
-The preview is built from source. Prerequisites:
+The preview also builds from source. Prerequisites:
 
 - The exact Zig version in [`.zigversion`](../../.zigversion).
   Run `./scripts/check-zig-version.sh` before building.
@@ -83,7 +104,7 @@ From the root of a semidx checkout:
 ./scripts/check-zig-version.sh
 ./scripts/setup-tree-sitter-grammars.sh   # prepares grammars and translate-c locally
 zig build                                  # installs zig-out/bin/semidx-mcp
-zig-out/bin/semidx-mcp --version           # semidx-mcp 0.1.0-preview.5
+zig-out/bin/semidx-mcp --version           # semidx-mcp 0.1.0
 zig build test-mcp                         # optional: unit tests and the stdio smoke test
 zig build dogfood                          # optional: habit loop and refresh recovery on a copy of this repository
 zig build preview-gate                     # optional: the habit loop gate, dogfood plus a small fixture profile
@@ -150,8 +171,22 @@ Streams and exit status:
 ## Configure A Local Client
 
 Any MCP client that launches stdio servers from a command and arguments can
-start it. For clients that read an `mcpServers` map, such as a project
-`.mcp.json`:
+start it. With an installed `semidx-mcp`, run one of these from the root of the
+repository to index:
+
+```sh
+agy mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"      # Antigravity
+claude mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"   # Claude Code
+codex mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"    # Codex
+```
+
+Claude Code keeps the entry for that repository only. Codex and Antigravity keep
+it for all projects, so use a different server name per repository there, or a
+project file: `.codex/config.toml` (trusted projects) or
+`.agents/mcp_config.json`.
+
+For clients that read an `mcpServers` map, such as a project `.mcp.json` or
+Cursor's `.cursor/mcp.json`, use the installed `semidx-mcp` or, from a source build, the stable launcher:
 
 ```json
 {
@@ -312,7 +347,7 @@ defaults, and maxima the server validates.
 
 `freshness` is `current`, `stale`, or `any`. `resolution` is `any`, `fact`,
 `unresolved`, or `approximate`. `language` is `java`, `clojure`, `zig`,
-`python`, `elixir`, `kotlin`, or `swift`.
+`python`, `elixir`, `kotlin`, `swift`, or `typescript`.
 `detail` is `compact` or `full`. `direction` is `incoming`, `outgoing`, or
 `both`. `max_response_bytes` defaults to 32000 (max 2000000).
 `role` is the frontend's role for a definition: for Zig `function` or
@@ -350,7 +385,7 @@ diagnose a mismatch rather than being blocked by one. `semidx_sync` and
 `semidx_refresh` report the post-operation state, always `"in_sync"`, since a
 completed sync is itself the comparison.
 
-The product version (`0.1.0-preview.5`) is reported by `--version`, in
+The product version (`0.1.0`) is reported by `--version`, in
 `serverInfo.version`, and as `product_version` in `semidx_health`. It versions
 the binary and its behavior; it is not a semantic contract version.
 
@@ -787,12 +822,13 @@ Notifications, including malformed ones, are never answered.
   one top-level function of that name, and `alias.foo(...)` is a cross-unit
   `calls` fact only when `alias` is a top-level
   `const alias = @import("relative/path.zig")` naming one indexed Zig unit that
-  exports exactly one top-level `pub fn foo`. So `semidx_references` lists
-  callers of such a function from files that import it that way. Calls through
-  receivers or values (`self.handle()`), package imports (`std.…`), nested
-  namespaces, and container members stay unresolved designators. An importer of
-  a file that did not exist when it was analyzed is not reanalyzed when the
-  file appears; refresh after editing the importer. Calls under logical negation
+  exports exactly one top-level `pub fn foo`. `S.f(...)`, `alias.S.f(...)`, and
+  `p.f(...)` on a parameter with an explicit struct type such as `self: *S`
+  resolve to a direct member function of the top-level struct `S`
+  ([ADR 031](../adr/031_resolve_zig_container_qualified_and_typed_receiver_calls.md)).
+  So `semidx_references` lists those callers too. Calls through fields, locals,
+  `anytype`, package imports (`std.…`), and nested containers stay unresolved
+  designators. Calls under logical negation
   (`!helper()`) stay unresolved
   ([follow-up 001](../followups/001_zig_logical_negation_calls.md)), and a unit
   with an empty container body fails analysis

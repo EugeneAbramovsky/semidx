@@ -32,9 +32,73 @@ test "semidx-mcp --version prints the product version to stdout and exits" {
     try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
     // The release this tree prepares. The version itself is defined once, in
     // build.zig.zon; this pins what the gate expects of it.
-    try testing.expectEqualStrings("0.1.0-preview.5", build_options.product_version);
-    try testing.expectEqualStrings("semidx-mcp 0.1.0-preview.5\n", result.stdout);
+    try testing.expectEqualStrings("0.1.0", build_options.product_version);
+    try testing.expectEqualStrings("semidx-mcp 0.1.0\n", result.stdout);
     try testing.expectEqualStrings("", result.stderr);
+}
+
+/// Creates `name` with `earlier` already written, leaving the file offset after
+/// it, as a shell does for the second command of `(a; b) > file`.
+fn fileWithEarlierOutput(dir: std.Io.Dir, name: []const u8, earlier: []const u8) !std.Io.File {
+    const file = try dir.createFile(io, name, .{});
+    errdefer file.close(io);
+    try file.writeStreamingAll(io, earlier);
+    return file;
+}
+
+test "semidx-mcp writes after the output a redirected file already holds" {
+    const gpa = testing.allocator;
+    var root_dir = testing.tmpDir(.{});
+    defer root_dir.cleanup();
+    var log_dir = testing.tmpDir(.{});
+    defer log_dir.cleanup();
+    try root_dir.dir.writeFile(io, .{ .sub_path = "greeter.zig", .data = "pub fn greet() void {}\n" });
+    const root = try root_dir.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(root);
+    try log_dir.dir.writeFile(io, .{
+        .sub_path = "requests.jsonl",
+        .data = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{" ++ modern_meta ++ "}}\n",
+    });
+
+    const earlier = "earlier output\n";
+    // `--version` and serving open stdout separately, so both run.
+    const runs = [_]struct { argv: []const []const u8, stdout_start: []const u8, stderr_end: []const u8 }{
+        .{
+            .argv = &.{ build_options.mcp_exe, "--version" },
+            .stdout_start = "semidx-mcp " ++ build_options.product_version ++ "\n",
+            .stderr_end = "",
+        },
+        .{
+            .argv = &.{ build_options.mcp_exe, "--root", root },
+            .stdout_start = "{\"jsonrpc\":\"2.0\"",
+            .stderr_end = "semidx-mcp: input closed; exiting\n",
+        },
+    };
+    for (runs) |run| {
+        {
+            const stdin_file = try log_dir.dir.openFile(io, "requests.jsonl", .{});
+            defer stdin_file.close(io);
+            const stdout_file = try fileWithEarlierOutput(log_dir.dir, "stdout.log", earlier);
+            defer stdout_file.close(io);
+            const stderr_file = try fileWithEarlierOutput(log_dir.dir, "stderr.log", earlier);
+            defer stderr_file.close(io);
+            var child = try std.process.spawn(io, .{
+                .argv = run.argv,
+                .stdin = .{ .file = stdin_file },
+                .stdout = .{ .file = stdout_file },
+                .stderr = .{ .file = stderr_file },
+            });
+            try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, try child.wait(io));
+        }
+        const stdout_text = try log_dir.dir.readFileAlloc(io, "stdout.log", gpa, .limited(1 << 20));
+        defer gpa.free(stdout_text);
+        try testing.expectStringStartsWith(stdout_text, earlier);
+        try testing.expectStringStartsWith(stdout_text[earlier.len..], run.stdout_start);
+        const stderr_text = try log_dir.dir.readFileAlloc(io, "stderr.log", gpa, .limited(1 << 20));
+        defer gpa.free(stderr_text);
+        try testing.expectStringStartsWith(stderr_text, earlier);
+        try testing.expectStringEndsWith(stderr_text, run.stderr_end);
+    }
 }
 
 fn errorCode(response: Value) i64 {

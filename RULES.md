@@ -176,3 +176,8 @@ the task:
   on request ([git.md](docs/agent-policy/git.md#commit-discipline)).
 - Surface a dirty working tree before risky or multi-file changes, and do not
   revert existing user changes unless asked.
+- Clean up after yourself. When work you started in a side location (a git
+  worktree, a sibling directory, a temporary branch or clone) is finished and
+  merged where it belongs, propose removing it: say what it is, why it was
+  created, and the evidence that nothing is lost (clean tree, branch already
+  in the target). Delete it only after the user approves.

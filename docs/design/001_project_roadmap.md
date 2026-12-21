@@ -4,7 +4,7 @@ doc_type: "reference"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-11-28"
+updated: "2026-12-19"
 ---
 
 # Project Roadmap
@@ -33,13 +33,34 @@ Consumers such as MCP, CLI, search, IDE integrations, and future retrieval are
 projections over the graph. They may shape interfaces, but they must not define
 semantic truth.
 
+### Target Differentiators
+
+Alongside exactness and honest uncertainty, two directional product advantages
+guide future investments once backed by measurement and ready plans:
+
+- **Cross-language edges in polyglot monorepositories**
+  ([Idea 015](../ideas/015_cross_language_edges.md)): connecting calls and
+  contract boundaries across languages inside one repository while keeping
+  exact, unresolved, and approximate assertions distinct.
+- **Native Zig speed, compact memory, fast cold start, and small binary
+  footprint** ([Idea 005](../ideas/005_physical_performance_headroom.md),
+  [Idea 016](../ideas/016_native_speed_memory_and_footprint_benchmarks.md)):
+  making local indexing and graph traversal measurably lighter and faster than
+  heavyweight Python/embedded-DB stacks and competitive with Rust binaries,
+  especially on large polyglot repositories.
+
+These are directional targets, not current release promises or verified
+comparative claims.
+
 ## Current Position
 
 As of 2026-11-28, the Zig dogfood frontend, its Plan 006 widening, the local
 MCP preview, and minimal Python and Elixir frontends are implemented and
 reviewed. The local MCP previews `v0.1.0-preview.1` through `v0.1.0-preview.4`
-are tagged and pushed to `origin`. `v0.1.0-preview.4` is the current
-source-built preview.
+are tagged and pushed to `origin`. Since 2026-12-06 the current preview is
+`v0.1.0-preview.5`, the first one installable without building it: a prebuilt
+macOS 15+ arm64 binary through a GitHub prerelease, npm and Homebrew
+([release notes](../releases/v0.1.0-preview.5.md)).
 
 On `dev`, [Plan 016](../plans/016_trustworthy_working_copy_sync.md) additionally
 delivered content-derived source-state identity, idempotent `semidx_sync`, and
@@ -143,7 +164,8 @@ Not yet present:
 - HTTP transport.
 - Source-text MCP output by default.
 - General module, import, classpath, namespace, method, or field resolution;
-  Zig cross-unit calls beyond local relative `@import` aliases.
+  Zig cross-unit calls beyond local relative `@import` aliases and the struct
+  members they reach.
 
 ## Milestone Ladder
 
@@ -158,10 +180,10 @@ coverage and memory work need not wait for a stable product or persistence.
 | M2: Repository-scale local graph | Done | Move from hand-picked files to repository scans and incremental maintenance. | Scan/edit/remove paths preserve consistent graph state and bounded affected-region work. |
 | M3: First cross-unit semantic value | Done | Establish one language-correct cross-unit fact without admitting modules/imports prematurely. | Java same-package type references resolve under the narrow rule. |
 | M4: Dogfood language and local MCP preview | Done | Make semidx useful to its own development loop and to local agents. | Zig dogfood works; `semidx-mcp` answers graph-backed tools over stdio with source text off by default. |
-| M5: Preview release | Done | Make one source-built semidx usable against many local repository roots. | `v0.1.0-preview.1` through `v0.1.0-preview.4` are tagged and pushed, without a stable semantic contract promise. |
+| M5: Preview release | Done | Make one source-built semidx usable against many local repository roots. | `v0.1.0-preview.1` through `v0.1.0-preview.4` are tagged and pushed, without a stable semantic contract promise; `v0.1.0-preview.5` also ships a prebuilt macOS arm64 binary through GitHub, npm and Homebrew. |
 | M6: Stable local CLI/MCP product | Later | Stabilize the local user-facing product surface. | `v0.1.0` is cut with documented CLI/MCP behavior, install path, version reporting, and support boundaries. |
 | M7: Published semantic contract | Later | Version the semantic model exposed to consumers. | SPEC/CORE publish contract versioning, schema shape, capability matrix, and migration rules. |
-| M8: Deeper semantic coverage | Later | Expand exact graph value without collapsing unsupported or unresolved states. | New language or relationship coverage lands through focused plans, ADRs where needed, and conformance evidence. |
+| M8: Deeper semantic coverage | Later | Expand exact graph value without collapsing unsupported or unresolved states. Planned language frontends: TypeScript ([ADR 032](../adr/032_add_minimal_typescript_frontend.md), [Plan 039](../plans/039_minimal_typescript_frontend.md)) and C#; standalone SQL is deferred to cross-language schema boundaries ([Idea 015](../ideas/015_cross_language_edges.md)); planned structured config/IaC formats include HCL/Terraform ([Idea 001](../ideas/001_document_config_graph_frontend.md)) — each requires its own ADR, pinned grammar setup, and staged plan. | New language or relationship coverage lands through focused plans, ADRs where needed, and conformance evidence. |
 | M9: Persistence and continuous operation | Later | Support long-running local use without changing graph authority. | Storage, snapshot representation, refresh/watch behavior, and recovery semantics are specified and tested. |
 
 ## Adoption Levels
@@ -233,9 +255,15 @@ evidence without adding network access to ordinary builds.
 | Move-plus-edit identity and snapshot borrowing | L4 and any earlier correctness reproduction; preserve observable identity loss and valid snapshot lifetimes. |
 
 Jev remains blocked under Plan 015's own resume conditions. Ranking, new
-languages, HTTP, persistence, and a stable semantic contract are later directions,
-not prerequisites for evaluating the current local tool. L4 memory improvements
-do not require persistence. Stable contract work remains owned by SPEC/CORE.
+languages and structured config/IaC formats (planned languages: TypeScript via
+[ADR 032](../adr/032_add_minimal_typescript_frontend.md) /
+[Plan 039](../plans/039_minimal_typescript_frontend.md) and C#; standalone SQL
+deferred to [Idea 015](../ideas/015_cross_language_edges.md); config formats
+such as HCL/Terraform alongside [Idea 001](../ideas/001_document_config_graph_frontend.md),
+each entering through its own ADR and staged plan), HTTP, persistence, and a
+stable semantic contract are later directions, not prerequisites for evaluating
+the current local tool. L4 memory improvements do not require persistence.
+Stable contract work remains owned by SPEC/CORE.
 
 ## Direction Checks
 

@@ -49,14 +49,21 @@ documents that own history, rationale, and evidence.
   [ADR 022](docs/adr/022_swift_member_calls_within_swiftpm_targets.md)
   ([Plan 025](docs/plans/025_swift_member_calls_within_swiftpm_targets.md), completed).
 - [ADR 028](docs/adr/028_clojure_aliased_calls_within_a_closed_source_root.md)
-  admits explicit Clojure alias calls in an opt-in closed source root, implemented by
-  [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md) Stage 2.
+  admits explicit Clojure alias calls in an opt-in closed source root
+  ([Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md) Stage 2).
+  [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md) admits the minimal
+  TypeScript frontend and explicit relative ES-import calls
+  ([Plan 039](docs/plans/039_minimal_typescript_frontend.md), completed).
 
 ## Implementation Reality
 
 - The source tree contains the rebuilt first vertical slice: an in-memory graph
-  over Java, Clojure, Zig, Python, Elixir, Kotlin, and Swift source units under
-  `src/`, `tests/`, and `fixtures/`.
+  over Java, Clojure, Zig, Python, Elixir, Kotlin, Swift, and TypeScript source
+  units under `src/`, `tests/`, and `fixtures/`. TypeScript discovers `.ts` and
+  `.tsx` (excluding `.d.ts`) and records covered definitions, same-file bare
+  value calls, explicit relative ES-import calls/type references, provider
+  dependencies, `.js`/`.jsx`/`.d.ts` and `package.json` guards, and exact-path `Upkeep`
+  under [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md).
 - Main commands: `zig build test-core`, `zig build test`,
   `zig fmt --check build.zig src tests`, `zig build run -- <files>`,
   `zig build mcp -- --root <dir>`, `zig build test-mcp`, `zig build dogfood`,
@@ -79,35 +86,21 @@ documents that own history, rationale, and evidence.
   frontend contract, graph, dependencies, reconcile, and index orchestration.
   `zig build test-core` must pass with `-Dgrammars-dir=/nonexistent`.
 - `src/frontend/tree_sitter.zig` is the only C ABI adapter.
-  `src/frontends/{java,clojure,zig,python,elixir,kotlin,swift}.zig` translate
-  language syntax into shared core assertions plus extension payloads.
-- `src/root.zig` assembles the `Index`; `src/main.zig` is a developer inspection
-  command whose output is not a contract.
-- Source-unit identity is not path identity. The source registry preserves a
-  unit across path-stable edits and exact single-file moves; a move plus content
-  change remains removal plus addition until stronger evidence exists.
-- Reconciliation is the write path for first build and every edit. Entity
-  identity comes from semantic evidence, never from byte ranges, frontend-local
-  ids, or tree-sitter node ids.
-- Assertions carry producer and resolution (`fact`, `unresolved`, or
-  `approximate`). Constructors reject unresolved targets presented as facts.
-- Freshness is independent of resolution. A failed analysis leaves previous
-  claims stale, not current and not silently withdrawn.
-- `Graph` is mutable; `Snapshot` is the immutable published state observed by
-  consumers. `publish` still walks the graph and is acceptable for edit batches,
-  not for per-query publication.
-- A designator — the target of every unresolved relationship — is a **structured
-  name** (`name`, plus `qualifier` only where the frontend knows the written
-  prefix names a scope); the written form stays in evidence text, off by default
-  ([ADR 010](docs/adr/010_designator_is_a_structured_name.md)).
-- `semidx_references` returns relationships **and** separate
-  `unresolved_mentions` (same-name unresolved claims in the target's language,
-  own limits and budget); a mention names no target and establishes nothing,
-  so [ADR 003](docs/adr/003_reject_name_match_assertions.md) stands.
-- A published snapshot derives its own read indexes in `publish` (id tables and
-  CSR adjacency by source, target, and designator name); they are rebuildable
-  projections, and an anchor they lack returns empty rather than scanning
+  `src/frontends/{java,clojure,zig,python,elixir,kotlin,swift,typescript}.zig`
+  translate syntax into shared core assertions and extension payloads;
+  `src/root.zig` assembles `Index`, and `src/main.zig` is a developer CLI.
+- Source-unit identity is not path identity: path-stable edits and exact
+  single-file moves preserve unit identity; move-plus-edit is removal + addition.
+- Reconciliation is the sole write path. Entity identity uses semantic evidence,
+  never byte ranges, frontend-local ids, or tree-sitter node ids.
+- Assertions carry producer, resolution (`fact`, `unresolved`, `approximate`),
+  and independent freshness (`current`, `stale`). `Graph` is mutable;
+  `Snapshot` is immutable and builds CSR adjacency indexes in `publish`
   ([Plan 011](docs/plans/011_external_scale_graph_query_indexes.md)).
+- Unresolved designators carry `name` plus `qualifier` only where the prefix
+  names a known scope ([ADR 010](docs/adr/010_designator_is_a_structured_name.md)).
+  `semidx_references` returns relationships and separate same-language
+  `unresolved_mentions` (never establishing edges, [ADR 003](docs/adr/003_reject_name_match_assertions.md)).
 - Java cross-unit facts need [ADR 004](docs/adr/004_allow_java_same_package_type_resolution.md)'s
   rule, a provider dependency, and [ADR 008](docs/adr/008_java_visibility_boundaries.md)'s
   source-root visibility; single-type imports resolve inside it, on-demand and
@@ -119,9 +112,10 @@ documents that own history, rationale, and evidence.
   body, a bare call resolves to the unit's one top-level function of that name,
   and `alias.foo(...)` resolves to the one `zig.export = callable` top-level
   `pub fn foo` of the unit a top-level `const alias = @import("relative.zig")`
-  names, with a provider dependency. Receivers, values, package imports, nested
-  namespaces, and container-member targets stay unresolved
-  ([capability matrix](docs/spec/capability_matrix.md#zig)).
+  names, with a provider dependency. [ADR 031](docs/adr/031_resolve_zig_container_qualified_and_typed_receiver_calls.md)
+  adds `S.f(...)`, `alias.S.f(...)`, and calls on parameters typed as a covered
+  struct, plus exact-path reads of absent imports ([Plan 038](docs/plans/038_zig_container_and_typed_receiver_calls.md),
+  completed; [capability matrix](docs/spec/capability_matrix.md#zig)).
 - Python (Level 4, [ADR 024](docs/adr/024_python_cross_unit_imports_closed_classes_and_module_calls.md), [ADR 025](docs/adr/025_python_mro_super_typed_receivers_and_reexports.md), [ADR 026](docs/adr/026_python_type_checking_generics_stubs_and_coverage.md)):
   `.pyi` as type evidence and `.py` as runtime evidence, PEP 420, `python_modules` + `python_hierarchy`
   (type evidence only; method calls stay unresolved as dynamic dispatch, ADR 025; the candidate pilot,
@@ -157,8 +151,7 @@ documents that own history, rationale, and evidence.
 - `Index.applyScan` registers every added unit before analyzing any, and
   `Upkeep` reanalyzes a unit that read a provider analyzed later in the same
   batch; scan renames and `Index.renameUnit` seed dependency propagation. So a
-  scan's graph does not depend on path order. `Index.addUnit` one unit at a time
-  still does for Zig importers added before their providers.
+  scan's graph does not depend on path order.
 - Reconciliation reports a renamed container's members as identity loss with a
   same-name replacement under the new container (`sameNameElsewhere`), for
   every frontend, instead of removal plus creation.
@@ -205,7 +198,7 @@ documents that own history, rationale, and evidence.
   snapshot-bound cursors, and context traversal to depth 3. These are consumer
   mechanics, not graph semantics; exact fields and limits belong to the
   [MCP reference](docs/mcp/local_preview.md#detail-levels-and-budgets).
-- `semidx_sync` (identity `semidx-source-state-v2`, skipped directories included) keeps snapshot and identity paired on failure,
+- `semidx_sync` (identity `semidx-source-state-v3`, skipped directories and `.js`/`.jsx`/`.d.ts`/`package.json` neighbors included) keeps snapshot and identity paired on failure,
   rebuilds from the same scan after a failed reconciliation, and skips
   reconciliation when nothing changed (`src/mcp/sync.zig`);
   [Follow-up 028](docs/followups/028_java_new_package_refresh_allocation_failure.md)
@@ -217,7 +210,11 @@ documents that own history, rationale, and evidence.
   release; history belongs to the [release notes](docs/releases/v0.1.0-preview.4.md).
 - `0.1.0-preview.5` (macOS 15+ arm64, `3a29aef`) is published as a GitHub
   prerelease, npm `semidx` and Homebrew `eugeneabramovsky/tap/semidx`, built by
-  `scripts/package-release.sh`; the MCP Registry listing waits for preview.6.
+  `scripts/package-release.sh`; the MCP Registry listing waits for the next
+  release ([Follow-up 031](docs/followups/031_mcp_registry_listing_namespace_case.md)).
+- `0.1.0` is prepared, not published: `dev` reports it, and the candidate from
+  `d618152` is qualified on macOS 15.0 and waits for the operator's authorization
+  ([Plan 040](docs/plans/040_release_0_1_0.md)).
 
 ## What Does Not Exist
 
@@ -228,8 +225,12 @@ documents that own history, rationale, and evidence.
 - No published semantic contract version. Current core admissions are
   unversioned implementation guidance only.
 - No admitted shared-core `module` or `IMPORTS`.
-- Fixture coverage for Java, Clojure, Zig, Python, Elixir, Kotlin, and Swift is
-  scoped in the [preview capability matrix](docs/spec/capability_matrix.md).
+- Fixture coverage for Java, Clojure, Zig, Python, Elixir, Kotlin, Swift, and
+  TypeScript is scoped in the [preview capability matrix](docs/spec/capability_matrix.md).
+  No TypeScript receiver/method dispatch, `new C()`, JSX `<Comp />`, default
+  imports, re-exports, `tsconfig.json`/`package.json`, `.d.ts`/`@types/*`/`.js`
+  ([tooling boundary](docs/agent-policy/tooling.md#typescript-frontend-addendum)),
+  or SQL ([Idea 015](docs/ideas/015_cross_language_edges.md)).
 - Python intentional non-scope: runtime-mutating decorators, untyped value receivers, dynamic
   `importlib`/`__getattr__`, `.venv` packages. Open gap: `X | None` on `TypedDict`/`NamedTuple` ([Follow-up 027](docs/followups/027_python_union_annotations_on_typeddict_and_namedtuple.md)).
 - No Elixir framework/custom `use` (`Phoenix.*`, `Ecto.*`, `Plug.*`, `__using__/1`),
@@ -248,9 +249,8 @@ documents that own history, rationale, and evidence.
 - No Clojure lexical-scope model beyond the conservative same-unit rules, and no
   cross-unit Clojure resolution beyond the opt-in alias rule of ADR 028
   ([Follow-up 008](docs/followups/008_clojure_lexical_scope_coverage.md)).
-- No Zig package imports, namespace/container/member lookup beyond ADR 006's
-  implemented subset, receiver dispatch, fields, locals, comptime semantics,
-  generics, or nested-container semantics.
+- No Zig package imports, lookup beyond ADR 006 and ADR 031, calls through
+  fields or locals, comptime semantics, generics, or nested containers.
 - No executable conformance suite yet; conformance remains documented scenario
   material unless a requirement adopts a specific check.
 
@@ -295,8 +295,8 @@ documents that own history, rationale, and evidence.
   ([020](docs/followups/020_java_external_supertype_leaves_the_chain_open.md));
   definition renames are identity loss; a file moved and changed in one rescan
   loses identity; dependency invalidation is intentionally coarse and
-  transitive; a Zig importer of a relative file that did not exist when it was
-  analyzed is not reanalyzed when it appears (unresolved, never false); unit ids
+  transitive; a parse cancelled by the 8 MiB budget leaves the next unit of that
+  language misread, reachable only through `semidx-dev` ([Plan 038 F1](docs/reports/038_zig_container_and_typed_receiver_calls_progress.md#findings)); unit ids
   and interned strings are not reclaimed while the graph lives;
   `Snapshot` string borrowing and default-current query discipline are
   conventions rather than type-enforced boundaries.
@@ -306,13 +306,15 @@ documents that own history, rationale, and evidence.
 - Build the application's first end-to-end workflow for explaining a call path
   using the preview query delivered by
   [Plan 032](docs/plans/032_bounded_call_paths_for_impact_analysis.md).
-  Prioritize indexer improvements by gaps that repeatedly block real work in
-  that workflow. Follow [the adoption strategy](docs/design/002_product_adoption_strategy.md)
-  and keep dogfood-only coverage such as [006](docs/followups/006_zig_cross_unit_and_member_calls.md) behind application needs.
-- [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
-  closed after independent verification of the Swift fixes and seven paths.
-- Active: [Plan 037](docs/plans/037_first_installable_mcp_preview.md) closure,
-  after the published preview and the README quick start.
+  Follow [the adoption strategy](docs/design/002_product_adoption_strategy.md)
+  and prioritize further coverage by gaps that repeatedly block real work.
+- [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md),
+  [Plan 037](docs/plans/037_first_installable_mcp_preview.md),
+  [Plan 038](docs/plans/038_zig_container_and_typed_receiver_calls.md), and
+  [Plan 039](docs/plans/039_minimal_typescript_frontend.md) (TypeScript frontend,
+  [progress log](docs/reports/039_minimal_typescript_frontend_progress.md)) are
+  closed; standalone `.sql` waits for
+  [Idea 015](docs/ideas/015_cross_language_edges.md).
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.
@@ -322,26 +324,15 @@ documents that own history, rationale, and evidence.
   keeps graph edges out), followed by
   [Plan 017](docs/plans/017_adoption_baseline_and_priority_selection.md)
   (paired evaluation on Petclinic/Dubbo, Hadoop replay, Camel boundary probe).
-- Text fallback duplication is kept in `v0.1.0-preview.4` for compatibility.
-  [Follow-up 010](docs/followups/010_mcp_text_fallback_client_measurement.md)
-  remains open; proposed
-  [ADR 007](docs/adr/007_text_fallback_migration_flag.md) is an input, not an
-  accepted decision.
-- Source identity needs stronger evidence for move-plus-edit refactors: prefer
-  VCS or IDE move events over similarity presented as fact.
-- Storage and snapshot representation remain SPEC-owned unresolved areas: any
-  persistence design changes the current snapshot story.
-- Keep frontend coverage tied to stated risk and report it through the
-  [capability matrix](docs/spec/capability_matrix.md), never as broad
-  language-support claims.
-- Remove the inert `scripts/git-hooks/pre-push` block for the removed Clojure
-  `docs/code-context.md` flow once the stack has a replacement.
+- Text fallback duplication stays for compatibility ([Follow-up 010](docs/followups/010_mcp_text_fallback_client_measurement.md) open; [ADR 007](docs/adr/007_text_fallback_migration_flag.md) proposed).
+- Move-plus-edit identity needs VCS/IDE move evidence, and storage/persistence remain [SPEC.md](SPEC.md)-owned unresolved areas.
+- Keep frontend coverage tied to stated risk in the [capability matrix](docs/spec/capability_matrix.md), never as broad language-support claims; remove the inert `scripts/git-hooks/pre-push` `code-context.md` block once replaced.
 
 ## Current Evidence Pointers
 
 - Each plan's history lives in its progress log under [docs/reports/](docs/reports/),
   with preview notes in [docs/releases/](docs/releases/) (current:
-  [v0.1.0-preview.4](docs/releases/v0.1.0-preview.4.md)).
+  [v0.1.0-preview.5](docs/releases/v0.1.0-preview.5.md)).
 - Active follow-ups: [docs/followups/README.md](docs/followups/README.md).
 - Product direction: [docs/design/001_project_roadmap.md](docs/design/001_project_roadmap.md),
   [docs/design/002_product_adoption_strategy.md](docs/design/002_product_adoption_strategy.md).

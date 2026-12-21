@@ -61,6 +61,9 @@ semidx-visible source state. The encoding is versioned and includes:
 - the discovery budgets and excluded-directory policy that bound the scan;
 - since `semidx-source-state-v2`, every directory that policy kept the walk out
   of, in byte order, as a length-prefixed root-relative path;
+- since `semidx-source-state-v3`, every unindexed TypeScript neighbor file
+  (`.js`, `.jsx`, `.d.ts`, and `package.json`) observed outside excluded directories, in byte
+  order, as a length-prefixed root-relative path;
 - every scanned unit, in normalized path order, as a length-prefixed path,
   language tag, and existing 32-byte content digest; and
 - every scan diagnostic, in deterministic order, as kind plus length-prefixed
@@ -90,6 +93,19 @@ creating such a directory left the identity, and so the published snapshot,
 unchanged. `semidx-source-state-v2` adds the skipped paths. It is still an
 identity of discovery input, not of graph semantics; every v1 identity differs
 from its v2 counterpart, so a retained v1 identity resynchronizes once.
+
+**Amendment, 2026-12-20 (Plan 039 Stage 3).** Under
+[ADR 032](032_add_minimal_typescript_frontend.md) Rule 4, TypeScript relative
+specifiers (`./foo`, `./foo.js`, `./foo.jsx`) must refuse to map to `.ts` or
+`.tsx` units when an unindexed `.js`, `.jsx`, or `.d.ts` sibling exists on
+disk. Because those files are neither scanned units nor scan diagnostics,
+`semidx-source-state-v3` hashes the count and byte-sorted root-relative paths of
+observed `.js`, `.jsx`, and `.d.ts` files (`SourceScan.typescript_siblings`)
+immediately after `omitted_directories`, so creating or deleting a sibling file
+changes the working-copy identity and triggers synchronization. The same list
+also holds observed `package.json` paths, whose presence in an imported
+directory withholds its index module (ADR 032 Rule 4). They joined v3 before any
+release carried it, so the marker did not change.
 
 The identity is rendered as 64 lowercase hexadecimal characters. It identifies
 source discovery input, not graph semantics: the same identity under another

@@ -20,6 +20,8 @@ extern fn tree_sitter_python() callconv(.c) *const c.TSLanguage;
 extern fn tree_sitter_elixir() callconv(.c) *const c.TSLanguage;
 extern fn tree_sitter_kotlin() callconv(.c) *const c.TSLanguage;
 extern fn tree_sitter_swift() callconv(.c) *const c.TSLanguage;
+extern fn tree_sitter_typescript() callconv(.c) *const c.TSLanguage;
+extern fn tree_sitter_tsx() callconv(.c) *const c.TSLanguage;
 
 pub const Error = error{
     /// The grammar could not be assigned, which in practice means the grammar
@@ -38,6 +40,8 @@ pub const Grammar = enum {
     elixir,
     kotlin,
     swift,
+    typescript,
+    tsx,
 
     fn language(self: Grammar) *const c.TSLanguage {
         return switch (self) {
@@ -48,6 +52,8 @@ pub const Grammar = enum {
             .elixir => tree_sitter_elixir(),
             .kotlin => tree_sitter_kotlin(),
             .swift => tree_sitter_swift(),
+            .typescript => tree_sitter_typescript(),
+            .tsx => tree_sitter_tsx(),
         };
     }
 
@@ -698,4 +704,44 @@ test "the pinned Swift grammar loads its scanner and exposes the declaration and
     var macro_tree = try parser.parse("private struct S {\n    #member(1)\n}\n", null);
     defer macro_tree.deinit();
     try testing.expect(macro_tree.root().hasError());
+}
+
+test "the pinned TypeScript and TSX grammars load their external scanners and distinguish .ts from .tsx syntax" {
+    try testing.expectEqual(@as(u32, 14), Grammar.typescript.abiVersion());
+    try testing.expectEqual(@as(u32, 14), Grammar.tsx.abiVersion());
+
+    var ts_parser = try Parser.init(.typescript);
+    defer ts_parser.deinit();
+    const ts_source =
+        \\export const id = <T>(x: T): T => x
+        \\export const cast = <number>id(1)
+        \\export function tag(v: number): string {
+        \\  return `item-${v}`
+        \\}
+        \\
+    ;
+    var ts_tree = try ts_parser.parse(ts_source, null);
+    defer ts_tree.deinit();
+    const ts_root = ts_tree.root();
+    try testing.expect(!ts_root.hasError());
+    try testing.expectEqualStrings("program", ts_root.kind());
+    try testing.expectEqualStrings("export_statement", ts_root.namedChild(0).?.kind());
+    const cast_decl = ts_root.namedChild(1).?.childByFieldName("declaration").?.namedChild(0).?;
+    try testing.expectEqualStrings("type_assertion", cast_decl.childByFieldName("value").?.kind());
+
+    var tsx_parser = try Parser.init(.tsx);
+    defer tsx_parser.deinit();
+    var tsx_cast = try tsx_parser.parse("export const cast = <number>1;\n", null);
+    defer tsx_cast.deinit();
+    try testing.expect(tsx_cast.root().hasError());
+
+    const tsx_source =
+        \\export const Badge = ({ label }: Props) => <span className="b">{label}</span>;
+        \\
+    ;
+    var tsx_tree = try tsx_parser.parse(tsx_source, null);
+    defer tsx_tree.deinit();
+    try testing.expect(!tsx_tree.root().hasError());
+    const arrow = tsx_tree.root().namedChild(0).?.childByFieldName("declaration").?.namedChild(0).?.childByFieldName("value").?;
+    try testing.expectEqualStrings("jsx_element", arrow.childByFieldName("body").?.kind());
 }
