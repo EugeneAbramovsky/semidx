@@ -4,7 +4,7 @@ doc_type: "adr"
 lifecycle: "accepted"
 status: "accepted"
 agent_action: "reference_for_context"
-updated: "2026-12-19"
+updated: "2026-12-20"
 ---
 
 # 032: Add A Minimal TypeScript Frontend
@@ -187,7 +187,9 @@ deterministic resolution cases:
    four standard candidates `S ++ ".ts"`, `S ++ ".tsx"`, `S ++ "/index.ts"`, and
    `S ++ "/index.tsx"` (and no sibling `.d.ts` / `.js` / `.jsx` ambiguity applies
    under Rule 4). Zero matches yield `missing_relative_module`; two or more
-   matches yield `ambiguous_relative_module`.
+   matches yield `ambiguous_relative_module`. When the one match is an index
+   module and `S/package.json` exists, resolution refuses with
+   `directory_package_manifest` (Rule 4).
 
 Given a uniquely resolved, `current` provider unit without `export *`:
 
@@ -239,9 +241,16 @@ from the enclosing covered definition when:
   maps `./foo.js` or `./foo` to `foo.ts` when an actual `foo.js`, `foo.jsx`, or
   `foo.d.ts` file sits beside it in the working copy; such a specifier stays
   unresolved (`shadowed_by_unindexed_sibling`) rather than risking a false fact.
+- **Directory `package.json` guard (added 2026-12-20, Plan 039 review):** a
+  directory import honors the `main` of `S/package.json` at runtime and its
+  `types` in the type checker before `S/index.ts`. `Bun 1.5.0` runs the `main`
+  target and `bun check 1.5.0` types against either field's target. The manifest
+  is not read, so its presence alone withholds a match on an index module
+  (`directory_package_manifest`). A file match (`S.ts`, `S.tsx`) wins over the
+  directory and is unaffected.
 - **Absent and competing candidate hints:** For every candidate path a relative
   specifier tests (`S.ts`, `S.tsx`, `S/index.ts`, `S/index.tsx`, plus competing
-  sibling paths), the importer records exact normalized root-relative path
+  sibling paths and `S/package.json`), the importer records exact normalized root-relative path
   reader hints in `Upkeep` (following the exact-path aspect model of
   [ADR 031](031_resolve_zig_container_qualified_and_typed_receiver_calls.md)
   Rule 4). Adding, removing, or moving a file at any candidate path wakes only

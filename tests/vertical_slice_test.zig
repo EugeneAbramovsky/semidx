@@ -12124,3 +12124,47 @@ test "TypeScript relative ES imports maintain exact-path upkeep and match a fres
     try expectTypeScriptMatchesFresh(&tree, "db.ts moved back");
     try expectTsRelationship(&tree, .calls, "run", "runSql", .{ "scripts/lib/db.ts", "runSql" }, "");
 }
+
+test "a package.json in an imported TypeScript directory withholds the index module and matches a fresh index (ADR 032 Rule 4)" {
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+    const pick = "export interface Row { id: number; }\nexport function pick(): number { return 1; }\n";
+    const target = [2][]const u8{ "scripts/lib/index.ts", "pick" };
+
+    try tree.write("scripts/cli.ts",
+        \\import { pick, type Row } from "./lib";
+        \\export function run(r: Row): number { return pick(); }
+        \\
+    );
+    try tree.write("scripts/lib/index.ts", pick);
+    // A manifest beside the importer names no imported directory.
+    try tree.write("scripts/package.json", "{}\n");
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "no manifest in lib");
+    try expectTsRelationship(&tree, .calls, "run", "pick", target, "");
+
+    // Adding the manifest reanalyzes the importer alone.
+    var before = tree.invocations();
+    try tree.write("scripts/lib/package.json", "{ \"main\": \"./main.ts\" }\n");
+    _ = try tree.rescan();
+    try testing.expectEqual(before + 1, tree.invocations());
+    try expectTypeScriptMatchesFresh(&tree, "lib/package.json added");
+    try expectTsRelationship(&tree, .calls, "run", "pick", null, "directory_package_manifest");
+    try expectTsRelationship(&tree, .references, "run", "Row", null, "directory_package_manifest");
+
+    before = tree.invocations();
+    try tree.remove("scripts/lib/package.json");
+    _ = try tree.rescan();
+    try testing.expectEqual(before + 1, tree.invocations());
+    try expectTypeScriptMatchesFresh(&tree, "lib/package.json removed");
+    try expectTsRelationship(&tree, .calls, "run", "pick", target, "");
+    try expectTsRelationship(&tree, .references, "run", "Row", .{ "scripts/lib/index.ts", "Row" }, "");
+
+    // A file match wins over the directory, so its manifest does not matter.
+    try tree.remove("scripts/lib/index.ts");
+    try tree.write("scripts/lib.ts", pick);
+    try tree.write("scripts/lib/package.json", "{ \"main\": \"./main.ts\" }\n");
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "lib.ts beside a lib directory with a manifest");
+    try expectTsRelationship(&tree, .calls, "run", "pick", .{ "scripts/lib.ts", "pick" }, "");
+}

@@ -62,7 +62,7 @@ documents that own history, rationale, and evidence.
   units under `src/`, `tests/`, and `fixtures/`. TypeScript discovers `.ts` and
   `.tsx` (excluding `.d.ts`) and records covered definitions, same-file bare
   value calls, explicit relative ES-import calls/type references, provider
-  dependencies, `.js`/`.jsx`/`.d.ts` sibling guards, and exact-path `Upkeep`
+  dependencies, `.js`/`.jsx`/`.d.ts` and `package.json` guards, and exact-path `Upkeep`
   under [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md).
 - Main commands: `zig build test-core`, `zig build test`,
   `zig fmt --check build.zig src tests`, `zig build run -- <files>`,
@@ -198,7 +198,7 @@ documents that own history, rationale, and evidence.
   snapshot-bound cursors, and context traversal to depth 3. These are consumer
   mechanics, not graph semantics; exact fields and limits belong to the
   [MCP reference](docs/mcp/local_preview.md#detail-levels-and-budgets).
-- `semidx_sync` (identity `semidx-source-state-v3`, skipped directories and `.js`/`.jsx`/`.d.ts` siblings included) keeps snapshot and identity paired on failure,
+- `semidx_sync` (identity `semidx-source-state-v3`, skipped directories and `.js`/`.jsx`/`.d.ts`/`package.json` neighbors included) keeps snapshot and identity paired on failure,
   rebuilds from the same scan after a failed reconciliation, and skips
   reconciliation when nothing changed (`src/mcp/sync.zig`);
   [Follow-up 028](docs/followups/028_java_new_package_refresh_allocation_failure.md)

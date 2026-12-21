@@ -81,7 +81,7 @@ output directories `dist` and `.next`
 bumped the encoding to `semidx-source-state-v3`
 ([ADR 014](../../docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
 D2 amendment) to hash the count and byte-sorted root-relative paths of observed
-unindexed `.js`, `.jsx`, and `.d.ts` sibling files after `omitted_directories`
+unindexed `.js`, `.jsx`, `.d.ts`, and `package.json` files after `omitted_directories`
 (zero in every case below). Both default-policy vectors in `identity.zig` were
 recomputed from the implementation.
 

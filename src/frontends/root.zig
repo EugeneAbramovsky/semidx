@@ -475,6 +475,7 @@ pub const Analyzer = struct {
                 .candidates => |cands| blk: {
                     for (cands.unit_paths) |p| try appendUniqueSlice(allocator, &hint_paths, p);
                     for (cands.sibling_paths) |p| try appendUniqueSlice(allocator, &hint_paths, p);
+                    if (cands.manifest_path) |p| try appendUniqueSlice(allocator, &hint_paths, p);
 
                     for (cands.sibling_paths) |sib| {
                         if (self.typescript_imports.hasSibling(sib)) {
@@ -498,16 +499,26 @@ pub const Analyzer = struct {
 
                     var matched_record: ?core.graph.SourceUnitRecord = null;
                     var match_count: usize = 0;
-                    for (cands.unit_paths) |cand| {
+                    var matched_index_unit = false;
+                    for (cands.unit_paths, 0..) |cand, position| {
                         const cid = graph.unitByPath(cand) orelse continue;
                         const rec = graph.unit(cid) orelse continue;
                         if (!rec.isLive() or rec.language != .typescript) continue;
                         match_count += 1;
                         matched_record = rec;
+                        matched_index_unit = position >= cands.first_index_unit;
                     }
 
                     if (match_count == 0) break :blk .missing_relative_module;
                     if (match_count > 1) break :blk .ambiguous_relative_module;
+                    if (matched_index_unit) if (cands.manifest_path) |manifest| {
+                        if (self.typescript_imports.hasSibling(manifest)) {
+                            break :blk .{ .directory_package_manifest = manifest };
+                        }
+                        if (self.typescript_imports.blockingGap(manifest)) |gap| {
+                            break :blk .{ .scan_incomplete = try std.fmt.allocPrint(allocator, "candidate `{s}` lies behind unindexed path `{s}`", .{ manifest, gap }) };
+                        }
+                    };
 
                     const rec = matched_record.?;
                     if (rec.id == unit.id) break :blk .self_import;

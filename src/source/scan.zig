@@ -120,8 +120,8 @@ pub const SourceScan = struct {
     /// a directory must still know that the walk did not look there, so the
     /// source-state identity hashes them (ADR 014 D2).
     omitted_directories: []const []const u8 = &.{},
-    /// Root-relative paths of unindexed `.js`, `.jsx`, and `.d.ts` files the
-    /// walk observed outside excluded directories, byte-sorted (ADR 032
+    /// Root-relative paths of unindexed `.js`, `.jsx`, `.d.ts`, and
+    /// `package.json` files the walk observed outside excluded directories, byte-sorted (ADR 032
     /// Rule 4). Hashed into the source-state identity so adding or removing a
     /// shadowing runtime or ambient sibling is observed by working-copy sync.
     typescript_siblings: []const []const u8 = &.{},

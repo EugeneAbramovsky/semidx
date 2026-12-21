@@ -425,8 +425,8 @@ pub const Index = struct {
         }
 
         // TypeScript relative ES imports must withhold facts when an unindexed
-        // `.js`, `.jsx`, or `.d.ts` sibling or scan gap sits at a candidate
-        // path (ADR 032 Rule 4); changes wake only importers probing that path.
+        // `.js`, `.jsx`, or `.d.ts` sibling, directory `package.json`, or scan
+        // gap sits at a candidate path (ADR 032 Rule 4); changes wake only importers probing that path.
         {
             var diag_paths: std.ArrayList([]const u8) = .empty;
             defer diag_paths.deinit(gpa);

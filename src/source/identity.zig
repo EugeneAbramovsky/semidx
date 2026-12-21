@@ -3,7 +3,7 @@
 //! Named `semidx-source-state-v3` ([ADR 014](../../docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
 //! D2). It identifies source discovery input — scan policy, the directories
 //! that policy kept the walk out of, observed non-unit TypeScript neighbor
-//! paths (`.js`, `.jsx`, `.d.ts`), unit paths, languages, and content, and
+//! paths (`.js`, `.jsx`, `.d.ts`, `package.json`), unit paths, languages, and content, and
 //! scan diagnostics — never graph semantics, and it
 //! never replaces `Snapshot.revision`, which keeps its own process-local
 //! ordering meaning. Two processes scanning the same visible source state under

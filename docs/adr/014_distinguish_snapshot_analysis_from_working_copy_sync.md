@@ -62,7 +62,7 @@ semidx-visible source state. The encoding is versioned and includes:
 - since `semidx-source-state-v2`, every directory that policy kept the walk out
   of, in byte order, as a length-prefixed root-relative path;
 - since `semidx-source-state-v3`, every unindexed TypeScript neighbor file
-  (`.js`, `.jsx`, and `.d.ts`) observed outside excluded directories, in byte
+  (`.js`, `.jsx`, `.d.ts`, and `package.json`) observed outside excluded directories, in byte
   order, as a length-prefixed root-relative path;
 - every scanned unit, in normalized path order, as a length-prefixed path,
   language tag, and existing 32-byte content digest; and
@@ -102,7 +102,10 @@ disk. Because those files are neither scanned units nor scan diagnostics,
 `semidx-source-state-v3` hashes the count and byte-sorted root-relative paths of
 observed `.js`, `.jsx`, and `.d.ts` files (`SourceScan.typescript_siblings`)
 immediately after `omitted_directories`, so creating or deleting a sibling file
-changes the working-copy identity and triggers synchronization.
+changes the working-copy identity and triggers synchronization. The same list
+also holds observed `package.json` paths, whose presence in an imported
+directory withholds its index module (ADR 032 Rule 4). They joined v3 before any
+release carried it, so the marker did not change.
 
 The identity is rendered as 64 lowercase hexadecimal characters. It identifies
 source discovery input, not graph semantics: the same identity under another

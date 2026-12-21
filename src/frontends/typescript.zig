@@ -60,7 +60,8 @@ pub const capabilities: contract.Capabilities = .{
         "or `.tsx` provider (explicit `.ts`/`.tsx`, ESM `.js`/`.jsx` -> " ++
         "`.ts`/`.tsx`, or unique extensionless `S.ts`/`S.tsx`/`S/index.ts`/" ++
         "`S/index.tsx` when unshadowed by an unindexed `.js`/`.jsx`/`.d.ts` " ++
-        "sibling or scan gap and free of `export *`); simple `type_identifier` " ++
+        "sibling, directory `package.json`, or scan gap and free of `export *`); " ++
+        "simple `type_identifier` " ++
         "and `class extends` `REFERENCES` locally and across relative `import` / " ++
         "`import type`; present providers declare dependencies and absent or " ++
         "competing candidates use exact-path `Upkeep` hints; receiver/method " ++
@@ -93,6 +94,8 @@ pub const SpecifierOutcome = union(enum) {
     missing_relative_module,
     ambiguous_relative_module,
     shadowed_by_unindexed_sibling: []const u8,
+    /// A `package.json` sits in the directory whose index module would match.
+    directory_package_manifest: []const u8,
     scan_incomplete: []const u8,
     self_import,
     rejected: []const u8,
@@ -127,6 +130,12 @@ pub const SpecifierPlan = union(enum) {
         unit_paths: []const []const u8,
         sibling_paths: []const []const u8,
         multi_candidate: bool,
+        /// `S/package.json` of the directory `S` the specifier may name. Its
+        /// `main` or `types` can redirect the import past the index module, so
+        /// its presence withholds every match at or after `first_index_unit`.
+        manifest_path: ?[]const u8 = null,
+        /// Position in `unit_paths` of the first directory index candidate.
+        first_index_unit: usize = 0,
     },
 };
 
@@ -174,6 +183,7 @@ pub fn planModuleSpecifier(
             .unit_paths = units,
             .sibling_paths = sibs,
             .multi_candidate = true,
+            .manifest_path = "package.json",
         } };
     }
 
@@ -255,6 +265,8 @@ pub fn planModuleSpecifier(
         .unit_paths = units,
         .sibling_paths = sibs,
         .multi_candidate = true,
+        .manifest_path = try std.fmt.allocPrint(allocator, "{s}/package.json", .{normalized}),
+        .first_index_unit = 2,
     } };
 }
 
@@ -1975,6 +1987,10 @@ fn resolveImportedCallable(
             .provider_established = false,
             .explanation = try builder.print("shadowed_by_unindexed_sibling: relative specifier `{s}` is shadowed by unindexed file `{s}`", .{ spec, sib }),
         } },
+        .directory_package_manifest => |manifest| .{ .unresolved = .{
+            .provider_established = false,
+            .explanation = try builder.print("directory_package_manifest: relative specifier `{s}` names a directory whose unread `{s}` may redirect it past the index module", .{ spec, manifest }),
+        } },
         .scan_incomplete => |why| .{ .unresolved = .{
             .provider_established = false,
             .explanation = try builder.print("scan_incomplete: relative specifier `{s}` could not be verified ({s})", .{ spec, why }),
@@ -2037,6 +2053,7 @@ fn resolveImportedType(
         .missing_relative_module => .{ .unresolved = try builder.print("missing_relative_module: no indexed TypeScript unit matches relative specifier `{s}`", .{spec}) },
         .ambiguous_relative_module => .{ .unresolved = try builder.print("ambiguous_relative_module: multiple indexed TypeScript units match relative specifier `{s}`", .{spec}) },
         .shadowed_by_unindexed_sibling => |sib| .{ .unresolved = try builder.print("shadowed_by_unindexed_sibling: relative specifier `{s}` is shadowed by unindexed file `{s}`", .{ spec, sib }) },
+        .directory_package_manifest => |manifest| .{ .unresolved = try builder.print("directory_package_manifest: relative specifier `{s}` names a directory whose unread `{s}` may redirect it past the index module", .{ spec, manifest }) },
         .scan_incomplete => |why| .{ .unresolved = try builder.print("scan_incomplete: relative specifier `{s}` could not be verified ({s})", .{ spec, why }) },
         .self_import => .{ .unresolved = try builder.print("relative specifier `{s}` resolves to the importing source unit itself", .{spec}) },
         .rejected => |why| .{ .unresolved = why },

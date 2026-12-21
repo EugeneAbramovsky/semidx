@@ -224,7 +224,8 @@ const Walk = struct {
     units_exhausted: bool,
     /// Root-relative paths of the directories the exclusion policy skipped.
     omitted: std.ArrayList([]const u8) = .empty,
-    /// Root-relative paths of unindexed `.js`, `.jsx`, and `.d.ts` files.
+    /// Root-relative paths of unindexed `.js`, `.jsx`, `.d.ts`, and
+    /// `package.json` files.
     typescript_siblings: std.ArrayList([]const u8) = .empty,
 
     fn deinit(self: *Walk) void {
@@ -305,8 +306,8 @@ const Walk = struct {
 
     fn takeFile(self: *Walk, dir: Io.Dir, name: []const u8) Allocator.Error!void {
         // A file no frontend covers is not a source unit. That is not a
-        // degradation and does not need saying. TypeScript `.js`, `.jsx`, and
-        // `.d.ts` neighbor paths are still noted so relative imports never
+        // degradation and does not need saying. TypeScript `.js`, `.jsx`,
+        // `.d.ts`, and `package.json` neighbor paths are still noted so relative imports never
         // resolve past them (ADR 032 Rule 4).
         const language = languages.forPath(name) orelse {
             if (languages.isTypeScriptSiblingPath(name)) {

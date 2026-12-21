@@ -13,7 +13,10 @@
 //!   fact, or turning a unique extensionless import into
 //!   `ambiguous_relative_module` when a second candidate appears);
 //! - adding or removing an unindexed `.js`, `.jsx`, or `.d.ts` sibling on disk
-//!   wakes only the importers that probed that exact sibling path; and
+//!   wakes only the importers that probed that exact sibling path;
+//! - a `package.json` in the directory an extensionless specifier may name is
+//!   tracked the same way, because its `main` or `types` can redirect the
+//!   import past the index module; and
 //! - scan gaps (omitted directories, scan diagnostics, or an exhausted unit
 //!   budget) prevent false uniqueness across unseen files and wake affected
 //!   importers when cleared.
@@ -66,8 +69,8 @@ pub const Imports = struct {
     readers: std.StringHashMapUnmanaged(std.ArrayList(model.SourceUnitId)),
     /// Each importer's keys, borrowed from `readers`.
     reads: std.AutoHashMapUnmanaged(model.SourceUnitId, std.ArrayList([]const u8)),
-    /// Owned root-relative paths of `.js`, `.jsx`, and `.d.ts` files observed
-    /// by the latest scan.
+    /// Owned root-relative paths of `.js`, `.jsx`, `.d.ts`, and `package.json`
+    /// files observed by the latest scan.
     siblings: std.StringHashMapUnmanaged(void),
     /// Owned root-relative paths of omitted directories and scan diagnostics
     /// from the latest scan.
