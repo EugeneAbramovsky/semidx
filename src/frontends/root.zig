@@ -7142,3 +7142,36 @@ test "TypeScript type references survive long unions, mapped `as` clauses, and i
     try testing.expect(!wide_cut);
     try testing.expect(deep_cut);
 }
+
+test "TypeScript records JSX component invocations as unresolved calls and skips intrinsic elements (ADR 032)" {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var graph = try core.Graph.init(testing.allocator, "fixtures");
+    defer graph.deinit();
+
+    const path = "ui/page.tsx";
+    const unit = try graph.addSourceUnit(path, .typescript,
+        \\import * as kit from "./kit";
+        \\function text() { return "x"; }
+        \\function View() { return null; }
+        \\export function Page() {
+        \\  return <><View /><div title={text()}><kit.Panel>x</kit.Panel></div><my-tag /></>;
+        \\}
+        \\
+    );
+    _ = try analyzer.indexUnit(&graph, unit);
+    var snapshot = try graph.publish();
+    defer snapshot.deinit();
+
+    const page = snapshot.findDefinition(path, "Page").?.id;
+    const reason = "JSX component invocations are not resolved";
+    try testing.expectEqualStrings(reason, unresolvedExplanationFor(&snapshot, .calls, page, "View").?);
+    try testing.expectEqualStrings(reason, unresolvedExplanationFor(&snapshot, .calls, page, "Panel").?);
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, page, snapshot.findDefinition(path, "View").?.id));
+    // Intrinsic elements and fragments name no component.
+    for ([_][]const u8{ "div", "my-tag", "" }) |name| {
+        try testing.expect(unresolvedExplanationFor(&snapshot, .calls, page, name) == null);
+    }
+    // An ordinary call inside an attribute still resolves.
+    try testing.expect(hasRelationshipFact(&snapshot, .calls, page, snapshot.findDefinition(path, "text").?.id));
+}

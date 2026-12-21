@@ -1775,6 +1775,8 @@ fn walkCallsInSubtree(
 
     if (std.mem.eql(u8, kind, "call_expression") or std.mem.eql(u8, kind, "new_expression")) {
         try recordCallExpression(builder, call_ctx, caller_index, node);
+    } else if (std.mem.eql(u8, kind, "jsx_opening_element") or std.mem.eql(u8, kind, "jsx_self_closing_element")) {
+        try recordJsxInvocation(builder, call_ctx.source, caller_index, node);
     }
 
     var children = node.namedChildren();
@@ -1978,6 +1980,37 @@ fn recordCallExpression(
     }
 
     try addUnresolvedCall(builder, caller_index, call_node, source, "", null, "computed or non-identifier callee expressions are not resolved");
+}
+
+/// `<View />` hands `View` to the JSX runtime, which this frontend does not
+/// resolve. Intrinsic elements (`<div>`, `<my-tag>`, `<svg:rect>`) and
+/// fragments name no component.
+fn recordJsxInvocation(
+    builder: *contract.BatchBuilder,
+    source: []const u8,
+    caller_index: u32,
+    element: ts.Node,
+) Allocator.Error!void {
+    const name_node = element.childByFieldName("name") orelse return;
+    const kind = name_node.kind();
+    var name: []const u8 = "";
+    if (std.mem.eql(u8, kind, "identifier")) {
+        name = name_node.text(source);
+        if (name.len == 0 or std.ascii.isLower(name[0]) or std.mem.indexOfScalar(u8, name, '-') != null) return;
+    } else if (std.mem.eql(u8, kind, "jsx_namespace_name")) {
+        return;
+    } else if (name_node.childByFieldName("property")) |property| {
+        name = property.text(source);
+    }
+    try addUnresolvedCall(
+        builder,
+        caller_index,
+        element,
+        source,
+        try builder.dupe(name),
+        null,
+        "JSX component invocations are not resolved",
+    );
 }
 
 fn addUnresolvedCall(
