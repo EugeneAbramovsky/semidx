@@ -382,7 +382,8 @@ test "hex rendering and parsing round-trip, and rejects the wrong shape" {
 
 test "two independently built equivalent scans over the same tree match" {
     const testing_io = testing.io;
-    var tmp = testing.tmpDir(.{});
+    // Linux lists a directory only through a handle opened for iteration.
+    var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     try tmp.dir.createDirPath(testing_io, "pkg");
     try tmp.dir.writeFile(testing_io, .{ .sub_path = "a.zig", .data = "pub fn a() void {}\n" });
