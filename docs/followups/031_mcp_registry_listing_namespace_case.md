@@ -1,10 +1,10 @@
 ---
 title: "MCP Registry listing and the namespace case"
 doc_type: "follow_up"
-lifecycle: "active"
-status: "open"
-agent_action: "use_as_input_for_future_plan_only"
-updated: "2026-12-06"
+lifecycle: "completed"
+status: "completed"
+agent_action: "historical_reference_only"
+updated: "2026-12-21"
 ---
 
 # MCP Registry Listing And The Namespace Case
@@ -63,3 +63,10 @@ and MCPB together from the next preview. It is not planned.
 - `mcp-publisher validate` accepts `server.json` before publication.
 - After publication, the registry API returns the entry with the npm package
   and version, and installing that version gives the release's binary digest.
+
+## Resolution
+
+Closed by [Plan 040](../plans/040_release_0_1_0.md). The registry lists
+`io.github.EugeneAbramovsky/semidx` `0.1.0` with the npm package `semidx` `0.1.0`,
+and installing that version gives the release's binary digest
+([evidence](../reports/040_release_0_1_0_progress.md#stage-4-publish-2026-12-20-and-2026-12-21)).

@@ -208,13 +208,10 @@ documents that own history, rationale, and evidence.
   aliases.
 - Product `0.1.0-preview.4` is tagged and pushed at `e095d95`, without a GitHub
   release; history belongs to the [release notes](docs/releases/v0.1.0-preview.4.md).
-- `0.1.0-preview.5` (macOS 15+ arm64, `3a29aef`) is published as a GitHub
-  prerelease, npm `semidx` and Homebrew `eugeneabramovsky/tap/semidx`, built by
-  `scripts/package-release.sh`; the MCP Registry listing waits for the next
-  release ([Follow-up 031](docs/followups/031_mcp_registry_listing_namespace_case.md)).
-- `0.1.0` is prepared, not published: `dev` reports it, and the candidate from
-  `d618152` is qualified on macOS 15.0 and waits for the operator's authorization
-  ([Plan 040](docs/plans/040_release_0_1_0.md)).
+- `0.1.0` (macOS 15+ arm64, `d618152`) is published as GitHub release `v0.1.0`, npm
+  `semidx` (`latest` and `preview`), Homebrew `eugeneabramovsky/tap/semidx`, and
+  MCP Registry `io.github.EugeneAbramovsky/semidx`, built by
+  `scripts/package-release.sh` ([Plan 040](docs/plans/040_release_0_1_0.md)).
 
 ## What Does Not Exist
 
@@ -332,7 +329,7 @@ documents that own history, rationale, and evidence.
 
 - Each plan's history lives in its progress log under [docs/reports/](docs/reports/),
   with preview notes in [docs/releases/](docs/releases/) (current:
-  [v0.1.0-preview.5](docs/releases/v0.1.0-preview.5.md)).
+  [v0.1.0](docs/releases/v0.1.0.md)).
 - Active follow-ups: [docs/followups/README.md](docs/followups/README.md).
 - Product direction: [docs/design/001_project_roadmap.md](docs/design/001_project_roadmap.md),
   [docs/design/002_product_adoption_strategy.md](docs/design/002_product_adoption_strategy.md).
