@@ -3521,6 +3521,83 @@ test "full semidx_health names the zig call rules, and a zig fact's full evidenc
     }
 }
 
+test "full semidx_health names the typescript rules and extensions, reports unavailable parser cleanly, and provenance names each rule" {
+    var arena_state = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(test_io, "scripts/lib");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "scripts/lib/db.ts", .data = "export interface Row { sql: string; }\nexport function runSql(r: Row): string { return r.sql; }\n" });
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "scripts/cli.ts", .data = "import { runSql, type Row } from \"./lib/db\";\nfunction localPad(s: string): string { return s; }\nexport function run(r: Row): string { return localPad(runSql(r)); }\n" });
+    const root = try tmp.dir.realPathFileAlloc(test_io, ".", arena);
+    var log: Writer.Allocating = .init(arena);
+    var server = try Server.init(testing.allocator, test_io, .{ .root = root }, &log.writer, null);
+    defer server.deinit();
+
+    const health = try callServerTool(&server, arena, "semidx_health", "{\"detail\":\"full\"}");
+    const languages = health.get("structuredContent").?.object.get("languages").?.array.items;
+    const ts_entry = for (languages) |entry| {
+        if (std.mem.eql(u8, entry.object.get("language").?.string, "typescript")) break entry.object;
+    } else return error.TestExpectedTypeScriptLanguage;
+    try testing.expect(ts_entry.get("parser").?.object.get("available").?.bool);
+    try testing.expect(std.mem.startsWith(u8, ts_entry.get("producer").?.object.get("version").?.string, "plan-039+"));
+    const exts = ts_entry.get("extensions").?.array.items;
+    try testing.expectEqual(@as(usize, 2), exts.len);
+    const note = ts_entry.get("coverage_note").?.string;
+    for ([_][]const u8{ "`.ts` (excluding `.d.ts`)", "`.tsx`", "same-file bare calls", "explicit relative ES imports", "exact-path `Upkeep` hints", "ADR 032" }) |fragment| {
+        if (std.mem.indexOf(u8, note, fragment) == null) {
+            std.debug.print("typescript coverage note lacks \"{s}\"\n", .{fragment});
+            return error.TestExpectedRuleInCoverageNote;
+        }
+    }
+
+    // Rule provenance in full evidence for cross-file call, local call, and cross-file type reference:
+    for ([_][3][]const u8{
+        .{ "runSql", "scripts/lib/db.ts", "explicit relative ES named-import call" },
+        .{ "localPad", "scripts/cli.ts", "same-file bare call" },
+        .{ "Row", "scripts/lib/db.ts", "explicit relative ES import type reference" },
+    }) |case| {
+        const arguments = try std.fmt.allocPrint(arena, "{{\"name\":\"{s}\",\"path\":\"{s}\",\"direction\":\"incoming\",\"detail\":\"full\"}}", .{ case[0], case[1] });
+        const result = try callServerTool(&server, arena, "semidx_references", arguments);
+        const relationships = result.get("structuredContent").?.object.get("relationships").?.array.items;
+        try testing.expect(relationships.len >= 1);
+        var matched = false;
+        for (relationships) |rel| {
+            const resolution = rel.object.get("resolution").?.object;
+            if (std.mem.eql(u8, resolution.get("category").?.string, "fact") and
+                std.mem.startsWith(u8, resolution.get("method").?.string, case[2]))
+            {
+                matched = true;
+            }
+        }
+        try testing.expect(matched);
+    }
+
+    // Unavailable parser configuration in `tools.health` reports `available: false` and the error string:
+    var ctx: tools.Context = .{ .arena = arena, .snapshot = &server.snapshot, .evidence_text = false };
+    var unavail_out: Writer.Allocating = .init(arena);
+    var unavail_s: Stringify = .{ .writer = &unavail_out.writer };
+    const unavail_langs = [_]tools.LanguageStatus{.{
+        .language = .typescript,
+        .extensions = &.{ ".ts", ".tsx" },
+        .capabilities = semidx.frontends.capabilitiesFor(.typescript),
+        .parser_error = "no typescript or tsx parser is available in this build",
+    }};
+    try tools.health(&ctx, &unavail_s, null, .{
+        .root = root,
+        .languages = &unavail_langs,
+        .last_scan = server.last_scan,
+        .recovery = .{ .rebuilds = 0, .rebuilt_index_unpublished = false, .needs_rebuild = false },
+        .outbound_projection = null,
+        .closed_roots = server.closed_roots.report,
+    });
+    const unavail_parsed = try std.json.parseFromSliceLeaky(std.json.Value, arena, unavail_out.written(), .{});
+    const unavail_ts = unavail_parsed.object.get("languages").?.array.items[0].object.get("parser").?.object;
+    try testing.expect(!unavail_ts.get("available").?.bool);
+    try testing.expect(std.mem.indexOf(u8, unavail_ts.get("error").?.string, "no typescript") != null);
+}
+
 test "full semidx_health reports each opt-in closed root of the published snapshot as closed or open with its reason" {
     var arena_state = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena_state.deinit();

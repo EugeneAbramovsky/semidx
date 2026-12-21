@@ -49,8 +49,11 @@ documents that own history, rationale, and evidence.
   [ADR 022](docs/adr/022_swift_member_calls_within_swiftpm_targets.md)
   ([Plan 025](docs/plans/025_swift_member_calls_within_swiftpm_targets.md), completed).
 - [ADR 028](docs/adr/028_clojure_aliased_calls_within_a_closed_source_root.md)
-  admits explicit Clojure alias calls in an opt-in closed source root, implemented by
-  [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md) Stage 2.
+  admits explicit Clojure alias calls in an opt-in closed source root
+  ([Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md) Stage 2).
+  [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md) admits the minimal
+  TypeScript frontend and explicit relative ES-import calls
+  ([Plan 039](docs/plans/039_minimal_typescript_frontend.md), completed).
 
 ## Implementation Reality
 
@@ -233,8 +236,11 @@ documents that own history, rationale, and evidence.
 - No published semantic contract version. Current core admissions are
   unversioned implementation guidance only.
 - No admitted shared-core `module` or `IMPORTS`.
-- Fixture coverage for Java, Clojure, Zig, Python, Elixir, Kotlin, and Swift is
-  scoped in the [preview capability matrix](docs/spec/capability_matrix.md).
+- Fixture coverage for Java, Clojure, Zig, Python, Elixir, Kotlin, Swift, and
+  TypeScript is scoped in the [preview capability matrix](docs/spec/capability_matrix.md).
+  No TypeScript receiver/method dispatch, `new C()`, JSX `<Comp />`, default
+  imports, re-exports, `tsconfig.json`/`package.json`, `.d.ts`/`.js`, or SQL
+  ([Idea 015](docs/ideas/015_cross_language_edges.md)).
 - Python intentional non-scope: runtime-mutating decorators, untyped value receivers, dynamic
   `importlib`/`__getattr__`, `.venv` packages. Open gap: `X | None` on `TypedDict`/`NamedTuple` ([Follow-up 027](docs/followups/027_python_union_annotations_on_typeddict_and_namedtuple.md)).
 - No Elixir framework/custom `use` (`Phoenix.*`, `Ecto.*`, `Plug.*`, `__using__/1`),
@@ -315,13 +321,11 @@ documents that own history, rationale, and evidence.
   and prioritize further coverage by gaps that repeatedly block real work.
 - [Plan 038](docs/plans/038_zig_container_and_typed_receiver_calls.md) is the
   next language coverage priority (Zig container and typed receiver calls).
-  [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md)
-  and [Plan 037](docs/plans/037_first_installable_mcp_preview.md) are closed.
-- Accepted [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md) and active
-  [Plan 039](docs/plans/039_minimal_typescript_frontend.md) (Stages 0–3 completed
-  in [progress log](docs/reports/039_minimal_typescript_frontend_progress.md)) add
-  a minimal TypeScript frontend. Stage 4 covers real-source polyglot replay,
-  MCP discovery, and plan closure. Standalone `.sql` is deferred to
+  [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md),
+  [Plan 037](docs/plans/037_first_installable_mcp_preview.md), and
+  [Plan 039](docs/plans/039_minimal_typescript_frontend.md) (TypeScript frontend,
+  [progress log](docs/reports/039_minimal_typescript_frontend_progress.md)) are
+  closed; standalone `.sql` waits for
   [Idea 015](docs/ideas/015_cross_language_edges.md).
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and

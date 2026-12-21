@@ -1,9 +1,9 @@
 ---
 title: "Minimal TypeScript frontend progress"
 doc_type: "progress_log"
-lifecycle: "active"
-status: "in_progress"
-agent_action: "reference_for_context"
+lifecycle: "completed"
+status: "completed"
+agent_action: "historical_reference_only"
 updated: "2026-12-20"
 ---
 
@@ -250,10 +250,96 @@ Status: **completed** (2026-12-20).
 - `zig build test-core -Dgrammars-dir=/nonexistent --summary all`: passed.
 - `zig build test --summary all` and `zig build test-mcp`: passed.
 
-## Next Stage Handoff (Stage 4)
+## Stage 4: Real-Source Polyglot Replay, MCP Discovery, And Closure
 
-- Update `typescript.capabilities.coverage_note` for `semidx_health`, run the
-  ReleaseSafe stdio replay of frozen cards `C1`–`C5` against `AISymphony`
-  (`1a6f308`), update `docs/spec/capability_matrix.md`, `SPEC.md`,
-  `docs/mcp/local_preview.md`, `README.md`, `docs/BACKLOG.md`, and `MEMORY.md`,
-  pass `zig build preview-gate`, and close Plan 039.
+Status: **completed** (2026-12-20).
+
+### MCP Discovery And Developer Harness Alignment
+
+- Updated `typescript.capabilities.coverage_note` in
+  `src/frontends/typescript.zig` so `semidx_health` (`detail: "full"`) exposes
+  all ADR 032 definition, same-file bare call, relative ES-import call, type
+  reference, sibling/gap refusal, and exact-path `Upkeep` rules before any
+  symbol query ([SPEC.md](../../SPEC.md#mcp-capability-discovery)).
+- Added `full semidx_health names the typescript rules and extensions, reports unavailable parser cleanly, and provenance names each rule`
+  in `src/mcp/root.zig`, verifying `semidx_health` in both default
+  (`available: true`, `.ts`/`.tsx` extensions, `plan-039+` producer version)
+  and unavailable-parser (`available: false` with error message) modes, plus
+  per-rule `resolution.method` provenance in `semidx_references` (`detail: "full"`).
+- Added `.typescript` arms to `src/designator_shape.zig` and
+  `src/claim_sample.zig` so all developer executables compile cleanly under
+  `zig build` and `zig build -Doptimize=ReleaseSafe`.
+
+### ReleaseSafe Polyglot Replay On `AISymphony` (`1a6f308`)
+
+Replayed over stdio (`2026-07-28` `_meta`, `Bun 1.5.0` driver) with ReleaseSafe
+`semidx-mcp` against the clean `AISymphony` archive at
+`1a6f308a6bb4590e64de710be3a3d5faa582b769`:
+
+| Metric | Stage 0 baseline (`904984a`) | Stage 4 (`Plan 039`) | Delta |
+| --- | --- | --- | --- |
+| `source_state_id` | `ebba8397...f3415f` (`v2`) | `52797d4f326abca112bea655b25416118edf587e0e4e63e6795dcf2fc95b938a` (`v3`) | TypeScript units + `dist`/`.next` policy + `.js`/`.jsx`/`.d.ts` sibling hash |
+| Indexed units (`current`) | `65` (`elixir: 65`, `typescript: 0`) | `96` (`elixir: 65`, `typescript: 31`; `0` `pending`, `0` `stale`) | `+31` `.ts` units (`26` under `scripts/`, `5` under `vscode/`) |
+| Definitions | `452` | `751` (`270` top-level TS + `29` TS class methods) | `+299` TypeScript definitions |
+| Recorded assertions | `3,469` (`fact: 1,947`, `unresolved: 1,522`, `approximate: 0`) | `6,840` (`fact: 3,469`, `unresolved: 3,371`, `approximate: 0`) | `+1,522` current `fact` assertions, `0` approximate |
+| Diagnostics | `analysis_failed: 0`, `analysis_unavailable: 0` | `analysis_failed: 0`, `analysis_unavailable: 0`, `unsupported_construct: 144` (`57` TS), `confirmed_absence: 14` (`2` TS) | Zero parse or availability failures |
+| Initial index (5 runs, s) | `0.056, 0.056, 0.056, 0.060, 0.057` | `0.256, 0.216, 0.225, 0.227, 0.226` | ~0.225 s warm over all 96 Elixir + TypeScript units |
+
+Frozen replay card outcomes:
+
+- **C1 (`scripts/history.ts:run` -> `scripts/lib/db.ts:runPsql`):** `found` in
+  **2 hops** (`150` inspected candidates) — `semidx_call_path` discovered a
+  direct shorter route `run` (`scripts/history.ts:206`) -> `runSql`
+  (`scripts/lib/db.ts:55`) -> `runPsql` (`scripts/lib/db.ts:39`), and segment
+  queries also confirmed the 4-file chain `run` (`history.ts:167`) -> `scope`
+  (`scripts/lib/history.ts:35`) -> `resolveProject`
+  (`scripts/lib/projects.ts:18`) -> `runSql` (`scripts/lib/db.ts:55`) ->
+  `runPsql`.
+- **C2 (`scripts/agent_chat.ts:main` -> `scripts/lib/db.ts:runPsql`):** `found`
+  in **4 hops** across 3 files (`118` inspected candidates): `main`
+  (`agent_chat.ts:85`) -> `sync` (`agent_chat.ts:48`) -> `flush`
+  (`scripts/lib/chat.ts:284`) -> `storeMessages` (`scripts/lib/db.ts:105`) ->
+  `runPsql`.
+- **C3 (`vscode/src/extension.ts:activate` -> `vscode/src/agents.ts:showExtension`):**
+  `found` in **2 hops** across 2 files (`69` inspected candidates): `activate`
+  (nested webview listener arrow at `extension.ts:166`) -> `manageAgents`
+  (`vscode/src/agents.ts:32`) -> `showExtension`.
+- **C4 (Type-space `REFERENCES`):** `showMessages` (`scripts/history.ts`) ->
+  `REFERENCES` fact to `Message` (`scripts/lib/history.ts`, via inline
+  `import { ..., type Message }`), and `normalizeMessage`
+  (`scripts/lib/chat.ts`) -> `REFERENCES` fact to `MessageEntry`
+  (`scripts/lib/chat.ts`).
+- **C5 (`vscode/src/extension.ts:activate` -> `Backend.start`):** `no_path`
+  (`117` inspected candidates), keeping receiver/method calls (`this.start()`,
+  `service.request()`, `vscode.window.createOutputChannel()`) unresolved with
+  zero false facts.
+- **Edit / sibling-shadow / `semidx_sync` / restore parity:** Creating an
+  unindexed `scripts/lib/projects.js` sibling triggered fail-closed preflight
+  (`semidx_preflight_out_of_date`) before `semidx_sync`; syncing updated
+  `source_state_id`, cut `run` -> `resolveProject` to `no_path`, and matched a
+  fresh `semidx-mcp` server across every TypeScript outgoing relationship and
+  entity count. Removing `projects.js`, dropping `export` on `resolveProject`,
+  syncing (`no_path`), restoring `projects.ts`, and syncing again restored the
+  original `source_state_id`, 2-hop `found` route, and full relationship parity
+  with a fresh process.
+
+### Call Coverage Score And Document Alignment
+
+- Computed TypeScript call coverage score at **5/10** (`Definitions: 2`,
+  `Same-file: 1`, `Cross-file: 2` for named/aliased and namespace relative ES
+  imports with value arguments, `Target selection: 0`, `Project context: 0`
+  because `tsconfig.json` and `package.json` are not read).
+- Aligned `docs/spec/capability_matrix.md`, `SPEC.md`,
+  `docs/mcp/local_preview.md`, `README.md`, `docs/BACKLOG.md`, `MEMORY.md`, and
+  `docs/plans/039_minimal_typescript_frontend.md`.
+
+### Residual Risks And Intentional Non-Scope
+
+- Receiver and method calls (`obj.m()`, `this.m()`, `super.m()`), `new C()`,
+  JSX `<Comp />` invocations, `export default` imports, barrel/named re-exports
+  (`export *`, `export { x } from`), `tsconfig.json` `paths`/`baseUrl`,
+  `package.json` `exports`/`imports`, `node_modules`, `.d.ts`/`.mts`/`.cts`,
+  and `.js`/`.jsx` remain intentionally unresolved or unsupported under
+  [ADR 032](../adr/032_add_minimal_typescript_frontend.md).
+- Standalone `.sql` and embedded host-language SQL strings remain deferred to
+  [Idea 015](../ideas/015_cross_language_edges.md).

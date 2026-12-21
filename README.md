@@ -43,7 +43,7 @@ On other platforms, [build from source](#build-from-source).
 
 ## Language Coverage
 
-Seven bundled languages, each with its own scope. The
+Eight bundled languages, each with its own scope. The
 [call coverage score](docs/spec/capability_matrix.md#call-coverage-scores)
 summarizes five capabilities for navigating calls. Language links give the
 exact scope, limitations, and evidence.
@@ -57,6 +57,7 @@ exact scope, limitations, and evidence.
 | [Zig](docs/spec/capability_matrix.md#zig) | **4/10** | Local bare calls and selected calls through relative `@import` aliases |
 | [Clojure](docs/spec/capability_matrix.md#clojure) | **3/10** default, **6/10** opt-in | Selected same-file calls and, with `--clojure-closed-root`, direct calls through explicit `:require` aliases |
 | [Elixir](docs/spec/capability_matrix.md#elixir) | **9/10** | Local, imported, delegated, and remote calls with arity-aware resolution in covered Mix scopes |
+| [TypeScript](docs/spec/capability_matrix.md#typescript) | **5/10** | Same-file bare calls and explicit relative ES-import calls across `.ts` and `.tsx` modules |
 
 ## What It Helps With
 

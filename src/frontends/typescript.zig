@@ -1,7 +1,7 @@
-//! TypeScript frontend (`.ts` and `.tsx`), Stages 1–3 under
+//! TypeScript frontend (`.ts` and `.tsx`) under
 //! [ADR 032](../../docs/adr/032_add_minimal_typescript_frontend.md).
 //!
-//! Covered in Stages 1–3:
+//! Covered:
 //! - definitions, `DEFINES` edges, `typescript.*` extension labels, overload
 //!   signature merging, and diagnostics (`analysis_failed`,
 //!   `unsupported_construct`, and `confirmed_absence`);
@@ -49,10 +49,24 @@ pub const capabilities: contract.Capabilities = .{
         "and their direct ordinary named methods (excluding constructors, " ++
         "getters/setters, fields, `#private` names, and computed property names), " ++
         "and top-level `interface`, `type` alias, and `enum` declarations across " ++
-        "`.ts` (excluding `.d.ts`) and `.tsx` units; same-file bare value `CALLS` " ++
-        "to unique immutable covered top-level callables where unshadowed and " ++
-        "untainted by `with`/`eval`, and same-file simple `REFERENCES` in type " ++
-        "annotations, `extends`/`implements`, and `type` aliases (Plan 039 Stage 2)",
+        "`.ts` (excluding `.d.ts`) and `.tsx` units (parsed with separate " ++
+        "`typescript` and `tsx` grammars; `dist` and `.next` excluded by scan " ++
+        "policy); `CALLS` in covered callable and method bodies under two rules: " ++
+        "(1) same-file bare calls to unique immutable covered top-level callables " ++
+        "where unshadowed and untainted by `with`/direct `eval`, keeping value " ++
+        "and type spaces separate; and (2) explicit relative ES imports (`./` and " ++
+        "`../` named, aliased, and `import * as ns` namespace calls) resolving " ++
+        "without `tsconfig.json` or `package.json` to a unique live current `.ts` " ++
+        "or `.tsx` provider (explicit `.ts`/`.tsx`, ESM `.js`/`.jsx` -> " ++
+        "`.ts`/`.tsx`, or unique extensionless `S.ts`/`S.tsx`/`S/index.ts`/" ++
+        "`S/index.tsx` when unshadowed by an unindexed `.js`/`.jsx`/`.d.ts` " ++
+        "sibling or scan gap and free of `export *`); simple `type_identifier` " ++
+        "and `class extends` `REFERENCES` locally and across relative `import` / " ++
+        "`import type`; present providers declare dependencies and absent or " ++
+        "competing candidates use exact-path `Upkeep` hints; receiver/method " ++
+        "dispatch, `new C()`, JSX `<Comp />`, default imports, re-exports, " ++
+        "dynamic `import()`, CommonJS `require()`, package specifiers, and `.d.ts` " ++
+        "or `.js` files stay unresolved or unsupported (ADR 032)",
 };
 
 pub const ExportedCallable = struct {

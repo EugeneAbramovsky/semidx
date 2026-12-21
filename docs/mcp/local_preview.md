@@ -4,7 +4,7 @@ doc_type: "reference"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-06"
+updated: "2026-12-20"
 ---
 
 # Local MCP Preview
@@ -340,7 +340,7 @@ defaults, and maxima the server validates.
 
 `freshness` is `current`, `stale`, or `any`. `resolution` is `any`, `fact`,
 `unresolved`, or `approximate`. `language` is `java`, `clojure`, `zig`,
-`python`, `elixir`, `kotlin`, or `swift`.
+`python`, `elixir`, `kotlin`, `swift`, or `typescript`.
 `detail` is `compact` or `full`. `direction` is `incoming`, `outgoing`, or
 `both`. `max_response_bytes` defaults to 32000 (max 2000000).
 `role` is the frontend's role for a definition: for Zig `function` or

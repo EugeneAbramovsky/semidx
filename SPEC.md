@@ -4,7 +4,7 @@ doc_type: "specification"
 lifecycle: "active"
 status: "draft"
 agent_action: "reference_for_context"
-updated: "2026-12-06"
+updated: "2026-12-20"
 ---
 
 # semidx Requirements
@@ -142,6 +142,7 @@ publishes a contract, and none admits a shared-core `module` or `IMPORTS`.
 | Minimal Swift frontend | [018](docs/adr/018_add_minimal_swift_frontend.md) | [021](docs/plans/021_minimal_swift_frontend.md) | [021](docs/reports/021_minimal_swift_frontend_progress.md) |
 | Swift member calls within SwiftPM targets | [022](docs/adr/022_swift_member_calls_within_swiftpm_targets.md) | [025](docs/plans/025_swift_member_calls_within_swiftpm_targets.md) | [025](docs/reports/025_swift_member_calls_within_swiftpm_targets_progress.md) |
 | Clojure alias calls within a closed source root (opt-in) | [028](docs/adr/028_clojure_aliased_calls_within_a_closed_source_root.md) | [034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md) | [034](docs/reports/034_cross_file_call_paths_for_all_preview_languages_progress.md) |
+| Minimal TypeScript frontend and relative ES-import calls | [032](docs/adr/032_add_minimal_typescript_frontend.md) | [039](docs/plans/039_minimal_typescript_frontend.md) | [039](docs/reports/039_minimal_typescript_frontend_progress.md) |
 
 A new slice adds one row here and states its coverage in the capability matrix.
 
