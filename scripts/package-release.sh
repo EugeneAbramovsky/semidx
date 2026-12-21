@@ -239,7 +239,7 @@ cat >"$npm_dir/package.json" <<EOF
 {
   "name": "semidx",
   "version": "$version",
-  "description": "Local MCP server over a semantic code graph: follow the call path before you change the code.",
+  "description": "Stop your coding agent from guessing who calls what. Local MCP server that traces call paths by file and line, and tells you when it can't prove one.",
   "license": "Apache-2.0",
   "homepage": "$repo_url#readme",
   "repository": {
@@ -249,7 +249,7 @@ cat >"$npm_dir/package.json" <<EOF
   "bugs": {
     "url": "$repo_url/issues"
   },
-  "keywords": ["mcp", "mcp-server", "code-graph", "call-graph", "semantic-index"],
+  "keywords": ["mcp", "mcp-server", "model-context-protocol", "claude-code", "ai-agents", "coding-agents", "ai-coding", "code-graph", "call-graph", "code-intelligence", "code-navigation", "code-analysis", "static-analysis", "tree-sitter", "local-first", "developer-tools"],
   "mcpName": "$registry_name",
   "bin": {
     "semidx-mcp": "bin/semidx-mcp"
@@ -266,19 +266,43 @@ EOF
 cat >"$npm_dir/README.md" <<EOF
 # semidx
 
-Local MCP server over a semantic code graph: follow the call path before you
-change the code.
+**Your coding agent guesses who calls what. semidx shows it the call path, file
+and line, and says so when it can't prove one.**
 
-This package installs the native \`semidx-mcp\` $version binary for macOS 15 or
-later on Apple silicon. Other platforms are refused at install time.
+semidx is a local MCP server for Claude Code and other MCP clients. A real
+answer, from Apache Dubbo, which declares 14 methods named \`route\`:
+
+\`\`\`text
+SingleRouterChain.route  →  RouterSnapshotSwitcher.setSnapshot     found, 3 calls
+
+  1  route              →  routeAndPrint        SingleRouterChain.java:150
+  2  routeAndPrint      →  logRouterSnapshot    SingleRouterChain.java:158
+  3  logRouterSnapshot  →  setSnapshot          SingleRouterChain.java:289
+\`\`\`
+
+When no path can be proven, semidx says so instead of guessing.
+
+## Quick Start
+
+You need a Mac with Apple silicon and macOS 15 or later. npm refuses the package
+on other platforms. Run this from the root of the repository you want to index:
 
 \`\`\`sh
 npm install -g semidx
 claude mcp add --transport stdio --scope local semidx -- "\$(command -v semidx-mcp)" --root "\$PWD"
 \`\`\`
 
-The server indexes the repository at \`--root\` and speaks MCP over stdio. See
-the [project README]($repo_url#readme) and the
+Start Claude Code there and ask about two functions of your own:
+
+> Use semidx to trace the calls from \`handleInvoice\` to \`parseCurrency\`, and
+> show the file and line of each step.
+
+Languages: Java, Kotlin, Swift, Python, Zig, Clojure, Elixir, and TypeScript,
+each with its own [scope and limits]($repo_url/blob/v$version/docs/spec/capability_matrix.md).
+
+This package installs the native \`semidx-mcp\` $version binary. The server needs
+no account or API key, and by default makes no network connections and returns
+no source text. Read more in the [project README]($repo_url#readme) and the
 [release notes]($repo_url/releases/tag/v$version).
 EOF
 npm pack "$npm_dir" --ignore-scripts --pack-destination "$out_dir" >"$work/npm-pack.log" 2>&1 ||
@@ -296,7 +320,7 @@ npm_sha=$(shasum -a 256 "$out_dir/$npm_tgz" | cut -d' ' -f1)
 write_formula() {
     cat <<EOF
 class Semidx < Formula
-  desc "Local MCP server that traces call paths through a semantic code graph"
+  desc "Local MCP server that traces call paths by file and line for coding agents"
   homepage "$repo_url"
   url "$1"
   version "$version"
@@ -327,7 +351,7 @@ cat >"$out_dir/server.json" <<EOF
   "\$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "$registry_name",
   "title": "semidx",
-  "description": "Local semantic code graph over MCP: follow the call path before you change the code.",
+  "description": "Stop your coding agent from guessing who calls what: local call paths by file and line.",
   "repository": {
     "url": "$repo_url",
     "source": "github"

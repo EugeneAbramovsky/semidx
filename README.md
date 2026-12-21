@@ -1,14 +1,48 @@
 # semidx
 
-**Follow the call path before you change the code.**
+**Your coding agent guesses who calls what. semidx shows it the call path, file
+and line, and says so when it can't prove one.**
 
-semidx keeps a local semantic graph of your repository's definitions and calls,
-and tells your coding agent which calls it established as facts and which it
-could not resolve.
+semidx is a local MCP server for Claude Code and other MCP clients. It reads
+your repository into a semantic code graph and answers one question well: can
+this function reach that one, and through which calls?
+
+[Quick start](#quick-start) · [Languages](#languages) ·
+[Limits](#know-the-limits) · [MCP reference](docs/mcp/local_preview.md)
+
+## See The Difference
+
+You are about to change `setSnapshot` in
+[Apache Dubbo](https://github.com/apache/dubbo). Which `route` method leads to
+it? The repository declares 14 methods with that name, and a text search finds
+them all.
+
+semidx finds the one with a path it can prove:
+
+```text
+SingleRouterChain.route  →  RouterSnapshotSwitcher.setSnapshot     found, 3 calls
+
+  1  route              →  routeAndPrint        SingleRouterChain.java:150
+  2  routeAndPrint      →  logRouterSnapshot    SingleRouterChain.java:158
+  3  logRouterSnapshot  →  setSnapshot          SingleRouterChain.java:289
+```
+
+When it can't prove a path, it doesn't make one up. It points at the line to
+read next:
+
+```text
+RouterChain.route  →  RouterSnapshotSwitcher.setSnapshot           no path proven
+
+  unresolved call    .route                     RouterChain.java:121
+  reason             the receiver's type could not be resolved
+```
+
+These are real answers for Dubbo at `df9c5e1`, laid out for reading.
+[How the search works](docs/mcp/local_preview.md#call-paths)
 
 ## Quick Start
 
-On macOS 15 or later with Apple silicon, run these two commands from the root
+You need a Mac with Apple silicon and macOS 15 or later. Run this from the root
 of the repository you want to index:
 
 ```sh
@@ -16,37 +50,37 @@ brew install eugeneabramovsky/tap/semidx
 claude mcp add --transport stdio --scope local semidx -- "$(command -v semidx-mcp)" --root "$PWD"
 ```
 
-Then start Claude Code in that repository and ask:
+Start Claude Code there and ask about two functions of your own:
 
 > Use semidx to trace the calls from `handleInvoice` to `parseCurrency`, and
 > show the file and line of each step.
 
-A real result: `semidx_call_path` between two methods of
-[apache/dubbo](https://github.com/apache/dubbo) at `df9c5e1` returns three
-steps.
+Prefer npm? `npm install -g semidx` installs the same binary. Archives with
+checksums are on the
+[releases page](https://github.com/EugeneAbramovsky/semidx/releases). On other
+platforms, [build from source](#build-from-source).
 
-| Step | Call | Call site |
-| --- | --- | --- |
-| 1 | `SingleRouterChain.route` → `routeAndPrint` | `SingleRouterChain.java:150` |
-| 2 | `routeAndPrint` → `logRouterSnapshot` | `SingleRouterChain.java:158` |
-| 3 | `logRouterSnapshot` → `RouterSnapshotSwitcher.setSnapshot` | `SingleRouterChain.java:289` |
+## Why Use It
 
-Each step is a call semidx established from the source, not a name match. When
-no such chain exists, semidx says so instead of guessing, and may point at an
-unresolved call it reached. See [Call Paths](docs/mcp/local_preview.md#call-paths)
-for how the search works and where this example comes from.
+- **Every step has an address.** You get the file and line of each call, so you
+  can check the answer instead of trusting it.
+- **"I don't know" is an answer.** Proven calls and unresolved ones are never
+  mixed. A matching name is not treated as a call.
+- **No answers from old code.** If files changed since the last sync, semidx
+  refuses to answer until the graph is updated.
+- **Your code stays local.** The server needs no account, API key, or
+  embeddings, and makes no network connections by default. Its results carry
+  names, paths, and line numbers, not source text. Your MCP client may still
+  send those results to its model.
+- **Quick to start.** It is one native binary. Dubbo's 4,050 Java files were
+  ready in about five seconds on an Apple M4.
 
-Other ways to install the same binary: `npm install -g semidx@preview`, or the
-archive from the
-[v0.1.0-preview.5 release](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.1.0-preview.5).
-On other platforms, [build from source](#build-from-source).
+## Languages
 
-## Language Coverage
-
-Eight bundled languages, each with its own scope. The
-[call coverage score](docs/spec/capability_matrix.md#call-coverage-scores)
-summarizes five capabilities for navigating calls. Language links give the
-exact scope, limitations, and evidence.
+Eight languages are built in. The
+[score](docs/spec/capability_matrix.md#call-coverage-scores) sums up how much of
+a language's calls semidx can follow. Each language name links to its exact scope
+and limits.
 
 | Language | Call coverage /10 | What works |
 | --- | --- | --- |
@@ -59,42 +93,51 @@ exact scope, limitations, and evidence.
 | [Elixir](docs/spec/capability_matrix.md#elixir) | **9/10** | Local, imported, delegated, and remote calls with arity-aware resolution in covered Mix scopes |
 | [TypeScript](docs/spec/capability_matrix.md#typescript) | **5/10** | Same-file bare calls and explicit relative ES-import calls across `.ts` and `.tsx` modules |
 
-## What It Helps With
+## Know The Limits
 
-Think of it as local semantic code indexing for AI agent code search and impact
-analysis, with provenance attached to every answer that matters.
+- **It proves less than exists.** Dynamic dispatch, reflection, callbacks, and
+  many typed calls stay unresolved. "No path proven" does not mean "safe to
+  change".
+- **A path is not a trace.** It shows calls written in the source, not what ran.
+- **It is not a search engine.** semidx looks definitions up by exact name. Keep
+  your text search for everything else.
+- **The graph lives in memory.** It is rebuilt at every start, and files are not
+  watched.
+- **The interface is young.** Tool names and result fields may change between
+  releases.
 
-The graph is the product. Text search, vector embeddings, RAG, MCP, editor
-features, and impact analysis are consumers of the graph, not substitutes for
-it. If semidx reports a relationship as a fact, that relationship was
-established by source ingestion, a language frontend, or exact graph resolution.
-If it cannot prove something, it keeps the answer unresolved, unsupported,
-stale, unavailable, or approximate instead of dressing a guess as knowledge.
+See the [release notes](docs/releases/v0.1.0.md) for what changed.
 
-semidx is aimed at developers who use coding agents on real repositories and
-want local, bounded, source-aware context:
+## Use It From An MCP Client
 
-- map files and top-level definitions before broad manual exploration;
-- find where a named definition is introduced;
-- inspect calls, references, and nearby graph context around a target;
-- distinguish facts from unresolved designators and unsupported constructs;
-- refresh after edits so an agent stops relying on stale context;
-- keep source text out of MCP results by default.
+Any MCP client that starts local stdio servers can run semidx. Use the absolute
+path that `command -v semidx-mcp` prints, and one server entry per repository:
 
-The first promise is not complete language understanding. The first promise is
-honest semantic context that is local, queryable, and explicit about its limits.
+```json
+{
+  "mcpServers": {
+    "semidx": {
+      "type": "stdio",
+      "command": "/opt/homebrew/bin/semidx-mcp",
+      "args": ["--root", "/path/to/your/repository"]
+    }
+  }
+}
+```
 
-## Current Preview
+A good first session follows this loop:
 
-semidx is a local MCP stdio preview called `semidx-mcp`, prebuilt for macOS 15
-or later on Apple silicon and buildable from source elsewhere.
+1. `semidx_sync` first, and again after every edit. Wait for it to finish before
+   the next call.
+2. `semidx_outline`, then `semidx_repo_map` with a `path_prefix`, to find your
+   way around.
+3. `semidx_find_definitions` to get the exact definition you mean.
+4. `semidx_call_path` between two definitions, or `semidx_context` and
+   `semidx_references` around one.
 
-This preview does not publish a stable semantic contract, broad language-support
-promise, remote service, persistence, file watching, or source-text output by
-default.
-
-See the [v0.1.0-preview.5 release notes](docs/releases/v0.1.0-preview.5.md) for
-what changed, the published digests, and the known limits.
+`semidx_health` reports languages, parsers, and diagnostics when something looks
+off. The [MCP reference](docs/mcp/local_preview.md) covers every tool, option,
+and result field.
 
 ## Build From Source
 
@@ -122,65 +165,8 @@ zig build run -- fixtures/vertical-slice/java/Greeter.java
 `zig build` reports missing prerequisites and the flags that point at custom
 locations, including `-Dgrammars-dir=` and `-Dtree-sitter-prefix=`.
 
-## Use It From An MCP Client
-
-Any stdio MCP client can start the installed `semidx-mcp` with
-`--root <repository>`. From a source build, build the preview server:
-
-```sh
-./scripts/setup-tree-sitter-grammars.sh
-./scripts/check-zig-version.sh
-zig build
-zig-out/bin/semidx-mcp --version
-```
-
-Register the installed `semidx-mcp`, or the stable launcher of a source build,
-with your MCP client using absolute paths:
-
-```json
-{
-  "mcpServers": {
-    "semidx": {
-      "type": "stdio",
-      "command": "/path/to/semidx/scripts/semidx-mcp.sh",
-      "args": ["--root", "/path/to/your/repository"]
-    }
-  }
-}
-```
-
-`--root` names the local repository you want the agent to inspect. It does not
-have to be the semidx checkout. One built semidx binary can serve many local
-repositories by registering one MCP server per root.
-
-For a first agent session, use this habit loop:
-
-1. `semidx_sync` first, every session and after every edit: it confirms (or
-   makes true) that the published snapshot matches the working copy before
-   anything else answers from it.
-2. `semidx_health`, only when a diagnostic summary is useful, to check the
-   root, snapshot revision, languages, parsers, and diagnostics.
-3. `semidx_outline` to see which directories and files hold units,
-   definitions, and diagnostics, without listing every definition.
-4. `semidx_repo_map` with a `path_prefix` to orient by files and top-level
-   definitions in the part that matters.
-5. `semidx_find_definitions` before opening likely definition files.
-6. `semidx_references` or `semidx_context` before editing a target.
-7. `semidx_sync` again after edits, before trusting later graph answers.
-
-`semidx_sync` and the calls after it are dependent, not independent: never run
-them in parallel. A graph-reading call made without a prior sync still fails
-closed on a stale working copy rather than answering from it; syncing first
-just means finding that out immediately instead of from a tool error.
-
-By default MCP results contain graph values only: paths, ranges, entity names,
-ids, relationships, resolution, freshness, producers, and diagnostics. semidx
-itself opens no network connection and returns no source text unless the server
-is started with the explicit `--allow-evidence-text` opt-in. A hosted MCP client
-may still send tool results to its service; semidx cannot control what the
-client does after receiving them.
-
-The full MCP reference is in [docs/mcp/local_preview.md](docs/mcp/local_preview.md).
+To use a source build from an MCP client, run `zig build` and register
+`scripts/semidx-mcp.sh` from your checkout as the command.
 
 ## How semidx Thinks
 

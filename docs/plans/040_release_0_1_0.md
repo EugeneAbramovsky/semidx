@@ -109,8 +109,9 @@ API returns the listing.
 
 ### Stage 5: Align And Close
 
-Point README, the [MCP reference](../mcp/local_preview.md), `MEMORY.md`, and the
-roadmap at the published release. Close Follow-up 031 with the registry
+Point the [MCP reference](../mcp/local_preview.md), `MEMORY.md`, and the roadmap
+at the published release. README already names no version in its install steps,
+so it holds before and after publication. Close Follow-up 031 with the registry
 evidence, and complete the plan and its log together.
 
 ## Verification

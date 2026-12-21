@@ -47,8 +47,8 @@ the MCP reference, and the capability matrix, and makes the npm package publish
 under `latest`. The first candidate was built from it. `829eae1` fixes the output
 finding below and is the current candidate; the first build is kept in
 `dist/0.1.0-superseded-a9ca140/`. The [release notes](../releases/v0.1.0.md) are
-a draft until publication. The install sections of README and the MCP reference
-still name preview.5, because it is what those addresses serve today.
+a draft until publication. The install section of the MCP reference still
+names preview.5, because it is what those addresses serve today.
 
 Built by `./scripts/package-release.sh --commit 829eae1` into `dist/0.1.0/`,
 which git ignores:
@@ -121,6 +121,27 @@ available.
   approved the fix, `File.writerStreaming` in `src/mcp/main.zig`. A smoke test
   covers `--version`, serving, and the stderr log, and failed for each writer
   until that writer was changed. The packaged binary keeps earlier output.
+
+### Public Texts, 2026-12-20
+
+The operator set the GitHub description and topics and asked for a new README and
+package texts. README now opens with the problem and a real answer instead of
+**Follow the call path before you change the code.** The npm description,
+keywords, and README, the Homebrew `desc`, and the registry description in
+`scripts/package-release.sh` say the same.
+
+The example was checked with the npm binary of the `829eae1` candidate on
+apache/dubbo at `df9c5e1`, against the Java source:
+
+| Claim | Observed |
+| --- | --- |
+| 14 methods named `route` | `semidx_find_definitions` total 14; one definition of `setSnapshot` |
+| One proven path | `SingleRouterChain.route` is `found` through lines 150, 158, and 289; the other 13 are `no_path` |
+| The unresolved call | `RouterChain.route` cites `.route` at `RouterChain.java:121`. The source calls `getSingleChain(...).route(...)` there, so the path exists and semidx did not prove it |
+| Ready in about five seconds | 4,050 Java units, from process start to the first `semidx_sync` answer: 5.3, 5.4, 4.9, and 4.8 s on an Apple M4 |
+
+These texts are part of the packages, so the release needs one more build after
+the operator accepts them. The analyzer sources do not change.
 
 ### Remaining
 
