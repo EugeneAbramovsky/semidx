@@ -213,7 +213,7 @@ documents that own history, rationale, and evidence.
   `scripts/package-release.sh`; the MCP Registry listing waits for the next
   release ([Follow-up 031](docs/followups/031_mcp_registry_listing_namespace_case.md)).
 - `0.1.0` is prepared, not published: `dev` reports it, and the candidate from
-  `a9ca140` waits for the clean macOS 15 check and the operator's authorization
+  `829eae1` waits for the clean macOS 15 check and the operator's authorization
   ([Plan 040](docs/plans/040_release_0_1_0.md)).
 
 ## What Does Not Exist

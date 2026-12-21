@@ -44,23 +44,25 @@ one.
 
 `a9ca140` sets the product version to `0.1.0` in `build.zig.zon`, the smoke test,
 the MCP reference, and the capability matrix, and makes the npm package publish
-under `latest`. The [release notes](../releases/v0.1.0.md) are a draft until
-publication. The install sections of README and the MCP reference still name
-preview.5, because it is what those addresses serve today.
+under `latest`. The first candidate was built from it. `829eae1` fixes the output
+finding below and is the current candidate; the first build is kept in
+`dist/0.1.0-superseded-a9ca140/`. The [release notes](../releases/v0.1.0.md) are
+a draft until publication. The install sections of README and the MCP reference
+still name preview.5, because it is what those addresses serve today.
 
-Built by `./scripts/package-release.sh --commit a9ca140` into `dist/0.1.0/`,
+Built by `./scripts/package-release.sh --commit 829eae1` into `dist/0.1.0/`,
 which git ignores:
 
 | Item | Value |
 | --- | --- |
-| Commit | `a9ca140b54c9868f1a99d758606e34386d9f4136` |
+| Commit | `829eae1c736aec481f743f096e7bdb6da4932177` |
 | Target | `aarch64-macos.15.0`, ReleaseSafe, binary `minos 15.0` |
 | Toolchain | Zig 0.17.1; tree-sitter 0.26.3, `minos 15.0` |
 | New grammar pin | typescript `f975a62` (`typescript` and `tsx`); the other seven are those of preview.5 |
 | Linked libraries | `/usr/lib/libSystem.B.dylib` |
-| `bin/semidx-mcp` SHA-256 | `b7b5d12ff27512d35134eb0d44e941bd02c6bbf1ab3c32e2617179a1301df342` |
-| `semidx-0.1.0-macos-arm64.tar.gz` SHA-256 | `b491081675159183f9404568c283f44aaa274dfae55f68523a9d96e33fe5412b` |
-| `semidx-0.1.0.tgz` SHA-256 | `18f227628c5e37d75a437a53a8b10fe0657e58fc0e96a9001026d45aae3cb1e7` |
+| `bin/semidx-mcp` SHA-256 | `ad40bd20324c195566608fcdda284f5b2fbf0c8de11688579d50254b6d89f547` |
+| `semidx-0.1.0-macos-arm64.tar.gz` SHA-256 | `c5244adc02d4b1e633e64eb927bc9f5f58b3aa7c218bbdc258b0d0231ab7c018` |
+| `semidx-0.1.0.tgz` SHA-256 | `8b590bb5dd2a09cae571b381da7b03871d7daeb346f7231e300fed323ec56cf2` |
 
 ## Stage 3: Qualify The Candidate, 2026-12-20
 
@@ -69,13 +71,15 @@ run is **not done** and waits for the operator's decision.
 
 ### Host Gates
 
-On a fresh clone at `a9ca140`, starting with an empty Zig cache:
+On a fresh clone at `829eae1`, starting with empty build caches. The first
+candidate passed the same gates.
 
 | Command | Result |
 | --- | --- |
 | `./scripts/check-zig-version.sh`, `zig fmt --check build.zig src tests` | exit 0 |
 | `zig build test-core -Dgrammars-dir=/nonexistent` | 6/6 steps, 119 of 120 tests passed, 1 skipped |
-| `zig build test test-mcp preview-gate` | 41/41 steps, 447 of 448 tests passed, 1 skipped, 48 `gate: hard pass`, no `gate: FAIL` |
+| `zig build test test-mcp` | 27/27 steps, 560 of 562 tests passed, 2 skipped |
+| `zig build preview-gate`, with nothing else running | 20/20 steps, 48 `gate: hard pass`, no `gate: FAIL` |
 | `zig build test-core -Doptimize=fast` | 6/6 steps, 120 of 120 tests passed |
 
 The skips are two different tests, and each ran in another lane. "The work bound
@@ -109,17 +113,21 @@ available.
 
 ### Finding
 
-- **P3, open, also in preview.5.** The binary writes stdout and stderr at an
-  offset it tracks itself (`File.writer`), not at the end of the stream. When the
-  shell gives it a regular file that already holds output, it overwrites the
+- **P3, fixed in `829eae1`, present in preview.5.** The binary wrote stdout and
+  stderr at an offset it tracked itself (`File.writer`), not at the end of the
+  stream. When the shell gave it a regular file that already held output, it overwrote the
   beginning: `(echo ...; semidx-mcp --version) > file`. Pipes, which MCP clients
-  use for stdio, and files opened for appending are not affected. The likely fix
-  is `File.writerStreaming` in `src/mcp/main.zig`. It needs a new candidate, so
-  it is left to the operator.
+  use for stdio, and files opened for appending were not affected. The operator
+  approved the fix, `File.writerStreaming` in `src/mcp/main.zig`. A smoke test
+  covers `--version`, serving, and the stderr log, and failed for each writer
+  until that writer was changed. The packaged binary keeps earlier output.
 
 ### Remaining
 
-1. Operator decision on the clean macOS 15.0 guest: `tart` is not installed on
-   the build host.
+1. Clean macOS 15.0 guest. The operator approved `tart`. It is not installed
+   yet: Homebrew asks to trust its dependency `softnet` from the tap
+   `openai/tools`, where the formula moved from `cirruslabs/cli`. The installed
+   Lima 2.0.3 has no macOS guest template. The host has 21 GiB free, and the
+   Apple restore image alone takes 14.7 GiB.
 2. Homebrew install check, in that guest or on the host.
 3. Stage 4 needs explicit authorization.
