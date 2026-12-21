@@ -1065,7 +1065,9 @@ pub fn analyze(
         }
     }
 
+    var too_deep = false;
     const type_ctx: TypeScope = .{
+        .too_deep = &too_deep,
         .source = source,
         .scan = &scan,
         .local_types = local_types.items,
@@ -1077,7 +1079,6 @@ pub fn analyze(
         try analyzeTypeOwnerReferences(gpa, builder, type_ctx, owner);
     }
 
-    var too_deep = false;
     for (callables.items) |callable| {
         try analyzeCallableTypeReferences(gpa, builder, type_ctx, callable);
         try analyzeCallableBodyCalls(
@@ -1110,6 +1111,8 @@ pub fn analyze(
 }
 
 const TypeScope = struct {
+    /// Set when a type nested past the traversal limit was cut.
+    too_deep: *bool,
     source: []const u8,
     scan: *const TopScan,
     local_types: []const LocalTarget,
@@ -1321,26 +1324,30 @@ fn walkTypeParametersConstraintsAndDefaults(
     }
 }
 
+/// Names every `infer U` below `root` introduces. The walk keeps its own stack,
+/// so a deep operand cannot hide a name and let a module type resolve in its
+/// place.
 fn collectInferTypeNames(
     gpa: Allocator,
-    node: ts.Node,
+    root: ts.Node,
     source: []const u8,
     out: *std.ArrayList([]const u8),
-    depth: u32,
 ) Allocator.Error!void {
-    if (depth >= max_traversal_depth) return;
-    if (std.mem.eql(u8, node.kind(), "infer_type")) {
+    var stack: std.ArrayList(ts.Node) = .empty;
+    defer stack.deinit(gpa);
+    try stack.append(gpa, root);
+    while (stack.pop()) |node| {
         var children = node.namedChildren();
-        while (children.next()) |c| {
-            if (std.mem.eql(u8, c.kind(), "type_identifier")) {
-                try out.append(gpa, c.text(source));
+        if (std.mem.eql(u8, node.kind(), "infer_type")) {
+            // The first type identifier is the variable; what follows is its
+            // `extends` constraint.
+            while (children.next()) |child| {
+                if (!std.mem.eql(u8, child.kind(), "type_identifier")) continue;
+                try out.append(gpa, child.text(source));
+                break;
             }
         }
-        return;
-    }
-    var children = node.namedChildren();
-    while (children.next()) |c| {
-        try collectInferTypeNames(gpa, c, source, out, depth + 1);
+        while (children.next()) |child| try stack.append(gpa, child);
     }
 }
 
@@ -1353,13 +1360,29 @@ fn walkTypeTree(
     type_params: *std.ArrayList([]const u8),
     depth: u32,
 ) Allocator.Error!void {
-    if (depth >= max_traversal_depth) return;
+    if (depth >= max_traversal_depth) {
+        scope.too_deep.* = true;
+        return;
+    }
     const kind = node.kind();
     if (isComment(kind) or std.mem.eql(u8, kind, "predefined_type") or std.mem.eql(u8, kind, "literal_type") or std.mem.eql(u8, kind, "this_type")) return;
     // Value query (`typeof x`) reads a value expression rather than a type declaration.
     if (std.mem.eql(u8, kind, "type_query")) return;
     // `infer U` introduces a local type variable rather than referencing an existing type.
-    if (std.mem.eql(u8, kind, "infer_type")) return;
+    // Only its optional constraint names existing types.
+    if (std.mem.eql(u8, kind, "infer_type")) {
+        var children = node.namedChildren();
+        while (children.next()) |child| {
+            if (std.mem.eql(u8, child.kind(), "type_identifier")) break;
+        }
+        while (children.next()) |child| {
+            try walkTypeTree(gpa, builder, scope, owner_index, child, type_params, depth + 1);
+        }
+        return;
+    }
+    if (std.mem.eql(u8, kind, "union_type") or std.mem.eql(u8, kind, "intersection_type")) {
+        return walkTypeOperands(gpa, builder, scope, owner_index, node, type_params, depth);
+    }
 
     if (std.mem.eql(u8, kind, "nested_type_identifier")) {
         const name_text: []const u8 = if (node.childByFieldName("name")) |n|
@@ -1431,7 +1454,7 @@ fn walkTypeTree(
 
     if (std.mem.eql(u8, kind, "conditional_type")) {
         if (node.childByFieldName("right")) |extends_rhs| {
-            try collectInferTypeNames(gpa, extends_rhs, scope.source, type_params, depth + 1);
+            try collectInferTypeNames(gpa, extends_rhs, scope.source, type_params);
         }
     }
 
@@ -1444,6 +1467,9 @@ fn walkTypeTree(
                 }
                 if (child.childByFieldName("type")) |in_type| {
                     try walkTypeTree(gpa, builder, scope, owner_index, in_type, type_params, depth + 1);
+                }
+                if (child.childByFieldName("alias")) |as_type| {
+                    try walkTypeTree(gpa, builder, scope, owner_index, as_type, type_params, depth + 1);
                 }
             } else {
                 try walkTypeTree(gpa, builder, scope, owner_index, child, type_params, depth + 1);
@@ -1466,6 +1492,42 @@ fn walkTypeTree(
     var children = node.namedChildren();
     while (children.next()) |child| {
         try walkTypeTree(gpa, builder, scope, owner_index, child, type_params, depth + 1);
+    }
+}
+
+/// Walks `A | B | C` as one level. The grammar nests each operator inside the
+/// left operand of the next, so a long flat union is a deep left spine.
+fn walkTypeOperands(
+    gpa: Allocator,
+    builder: *contract.BatchBuilder,
+    scope: TypeScope,
+    owner_index: u32,
+    node: ts.Node,
+    type_params: *std.ArrayList([]const u8),
+    depth: u32,
+) Allocator.Error!void {
+    const operator = node.kind();
+    var operands: std.ArrayList(ts.Node) = .empty;
+    defer operands.deinit(gpa);
+    var spine: ?ts.Node = node;
+    while (spine) |current| {
+        spine = null;
+        const first_operand = operands.items.len;
+        var children = current.namedChildren();
+        while (children.next()) |child| {
+            if (isComment(child.kind())) continue;
+            if (spine == null and operands.items.len == first_operand and std.mem.eql(u8, child.kind(), operator)) {
+                spine = child;
+                continue;
+            }
+            try operands.append(gpa, child);
+        }
+    }
+    // The spine was read from the last operand to the first.
+    var i = operands.items.len;
+    while (i > 0) {
+        i -= 1;
+        try walkTypeTree(gpa, builder, scope, owner_index, operands.items[i], type_params, depth + 1);
     }
 }
 
@@ -1672,13 +1734,15 @@ fn walkParameterDefaultCalls(
 ) Allocator.Error!void {
     var list = params.namedChildren();
     while (list.next()) |param| {
-        if (param.childByFieldName("value")) |default_val| {
+        // A destructuring pattern holds its own defaults and computed keys.
+        for ([_][]const u8{ "pattern", "value" }) |field| {
+            const evaluated = param.childByFieldName(field) orelse continue;
             try walkCallsInSubtree(
                 gpa,
                 builder,
                 call_ctx,
                 caller_index,
-                default_val,
+                evaluated,
                 uncovered,
                 too_deep,
                 1,

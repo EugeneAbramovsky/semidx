@@ -7053,3 +7053,92 @@ test "TypeScript refuses calls and extends through reassigned function and class
         snapshot.findDefinition(path, "labelled").?.id,
     ));
 }
+
+test "TypeScript records calls in destructured parameter defaults (ADR 032 Rule 1)" {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var graph = try core.Graph.init(testing.allocator, "fixtures");
+    defer graph.deinit();
+
+    const path = "scripts/defaults.ts";
+    const unit = try graph.addSourceUnit(path, .typescript,
+        \\function fallback() { return 1; }
+        \\export function destructured({ a = fallback() }: { a?: number }) { return a; }
+        \\export function shadowed({ fallback, a = fallback() }: { fallback: () => number; a?: number }) { return a; }
+        \\
+    );
+    _ = try analyzer.indexUnit(&graph, unit);
+    var snapshot = try graph.publish();
+    defer snapshot.deinit();
+
+    const fallback = snapshot.findDefinition(path, "fallback").?.id;
+    const shadowed = snapshot.findDefinition(path, "shadowed").?.id;
+    try testing.expect(hasRelationshipFact(&snapshot, .calls, snapshot.findDefinition(path, "destructured").?.id, fallback));
+    // The same pattern binds the name, which hides the module function.
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, shadowed, fallback));
+    try testing.expect(unresolvedExplanationFor(&snapshot, .calls, shadowed, "fallback") != null);
+}
+
+test "TypeScript type references survive long unions, mapped `as` clauses, and infer constraints, and a type cut at the depth limit is reported (ADR 032 Rule 3)" {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var graph = try core.Graph.init(testing.allocator, "fixtures");
+    defer graph.deinit();
+
+    const members = 200;
+    var wide: std.ArrayList(u8) = .empty;
+    defer wide.deinit(testing.allocator);
+    try wide.appendSlice(testing.allocator, "interface First { k: 0 }\ninterface U { k: 0 }\ntype Wide = First");
+    for (0..members) |_| try wide.appendSlice(testing.allocator, " | number");
+    // `infer U` sits at the far left of a union wider than the depth limit, so
+    // the `U` of the true branch must not reach the module interface.
+    try wide.appendSlice(testing.allocator, ";\ntype Pick2<T> = T extends (infer U)[]");
+    for (0..members) |_| try wide.appendSlice(testing.allocator, " | number");
+    try wide.appendSlice(testing.allocator,
+        \\ ? U : never;
+        \\type Rename<K> = K;
+        \\type Mapped = { [K in keyof First as Rename<K>]: K };
+        \\type Constrained<T> = T extends (infer V extends First) ? V : never;
+        \\
+    );
+    const wide_unit = try graph.addSourceUnit("types/wide.ts", .typescript, wide.items);
+    _ = try analyzer.indexUnit(&graph, wide_unit);
+
+    var deep: std.ArrayList(u8) = .empty;
+    defer deep.deinit(testing.allocator);
+    try deep.appendSlice(testing.allocator, "type Box<T> = T;\ntype Deep = ");
+    for (0..members) |_| try deep.appendSlice(testing.allocator, "Box<");
+    try deep.appendSlice(testing.allocator, "number");
+    for (0..members) |_| try deep.appendSlice(testing.allocator, ">");
+    try deep.appendSlice(testing.allocator, ";\n");
+    const deep_unit = try graph.addSourceUnit("types/deep.ts", .typescript, deep.items);
+    _ = try analyzer.indexUnit(&graph, deep_unit);
+
+    var snapshot = try graph.publish();
+    defer snapshot.deinit();
+    const first = snapshot.findDefinition("types/wide.ts", "First").?.id;
+    const module_u = snapshot.findDefinition("types/wide.ts", "U").?.id;
+    const rename = snapshot.findDefinition("types/wide.ts", "Rename").?.id;
+    const wide_id = snapshot.findDefinition("types/wide.ts", "Wide").?.id;
+    const pick = snapshot.findDefinition("types/wide.ts", "Pick2").?.id;
+    const mapped = snapshot.findDefinition("types/wide.ts", "Mapped").?.id;
+    const constrained = snapshot.findDefinition("types/wide.ts", "Constrained").?.id;
+
+    try testing.expect(hasRelationshipFact(&snapshot, .references, wide_id, first));
+    try testing.expect(!hasRelationshipFact(&snapshot, .references, pick, module_u));
+    try testing.expect(unresolvedExplanationFor(&snapshot, .references, pick, "U") != null);
+    try testing.expect(hasRelationshipFact(&snapshot, .references, mapped, first));
+    try testing.expect(hasRelationshipFact(&snapshot, .references, mapped, rename));
+    try testing.expect(hasRelationshipFact(&snapshot, .references, constrained, first));
+
+    var wide_cut = false;
+    var deep_cut = false;
+    for (snapshot.diagnostics) |diagnostic| {
+        if (diagnostic.kind != .unsupported_construct) continue;
+        if (std.mem.indexOf(u8, diagnostic.message, "nested deeper") == null) continue;
+        if (diagnostic.unit == wide_unit) wide_cut = true;
+        if (diagnostic.unit == deep_unit) deep_cut = true;
+    }
+    try testing.expect(!wide_cut);
+    try testing.expect(deep_cut);
+}
