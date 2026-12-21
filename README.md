@@ -97,8 +97,9 @@ platforms, [build from source](#build-from-source).
   embeddings, and makes no network connections by default. Its results carry
   names, paths, and line numbers, not source text. Your MCP client may still
   send those results to its model.
-- **Quick to start.** It is one native binary. Dubbo's 4,050 Java files were
-  ready in about five seconds on an Apple M4.
+- **Small and quick to start.** One native binary: a 2.7 MB download, 17 MB on
+  disk, nothing else to install. Dubbo's 4,050 Java files were ready in about
+  five seconds on an Apple M4.
 
 ## Languages
 
