@@ -346,8 +346,9 @@ in [`setup-tree-sitter-grammars.sh`](../../scripts/setup-tree-sitter-grammars.sh
   `npm install` has been run.
 - **Why `@types/*` and `node_modules/**/*.d.ts` are excluded from the graph:**
   Ambient type bundles (`@types/bun`, `@types/node`, DOM/Web `.d.ts` libraries)
-  declare large sets of bodyless external signatures. Ingesting them would flood `semidx_find_definitions` and `semidx_repo_map` with runtime
-  globals while adding zero project-internal call paths (calls such as
+  declare large sets of bodyless external signatures. Ingesting them would
+  flood `semidx_find_definitions` and `semidx_repo_map` with runtime globals
+  while adding zero project-internal call paths (calls such as
   `Bun.spawn` or `fs.readFileSync` terminate at external runtime bindings and
   remain `unresolved` with an explicit reason, matching how `semidx`
   excludes JDK `.jar` archives, Python `.venv`, and Mix `deps`).

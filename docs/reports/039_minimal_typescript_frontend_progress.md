@@ -317,11 +317,14 @@ Frozen replay card outcomes:
   unindexed `scripts/lib/projects.js` sibling triggered fail-closed preflight
   (`semidx_preflight_out_of_date`) before `semidx_sync`; syncing updated
   `source_state_id`, cut `run` -> `resolveProject` to `no_path`, and matched a
-  fresh `semidx-mcp` server across every TypeScript outgoing relationship and
-  entity count. Removing `projects.js`, dropping `export` on `resolveProject`,
+  fresh `semidx-mcp` server on entity counts, the unresolved count, and the
+  TypeScript `DEFINES` relationships. Removing `projects.js`, dropping `export` on `resolveProject`,
   syncing (`no_path`), restoring `projects.ts`, and syncing again restored the
-  original `source_state_id`, 2-hop `found` route, and full relationship parity
-  with a fresh process.
+  original `source_state_id`, 2-hop `found` route, and the same parity with a
+  fresh process. (Corrected 2026-12-20: this entry first claimed parity over
+  every relationship, but the driver queried context by file path, which returns
+  only the file's `DEFINES`. `CALLS` and `REFERENCES` parity rests on the Stage 3
+  edit-history test and the review below.)
 
 ### Call Coverage Score And Document Alignment
 
@@ -343,3 +346,63 @@ Frozen replay card outcomes:
   [ADR 032](../adr/032_add_minimal_typescript_frontend.md).
 - Standalone `.sql` and embedded host-language SQL strings remain deferred to
   [Idea 015](../ideas/015_cross_language_edges.md).
+
+## Standalone Review After Closure, 2026-12-20
+
+Reviewed revision: `b0fe29a`, plus the documentation left uncommitted after
+closure. Oracles: `Bun 1.5.0` at runtime and `bun check` of the same version.
+Each defect was reproduced over stdio with the ReleaseSafe `semidx-mcp` of that
+revision.
+
+### Findings
+
+| # | Finding | Evidence before the fix | Disposition |
+| --- | --- | --- | --- |
+| 1 | False `CALLS` and `REFERENCES` facts through a directory import whose `package.json` redirects it | `import { pick } from "./lib"` with `lib/index.ts` and `lib/package.json` `main: "./main.ts"`: a fact to `index.ts`, while Bun runs `main.ts` and `bun check` types against it. With `types` alone, only the type checker follows it | fixed, `d1e5c02` |
+| 2 | False facts to a reassigned `function` or `class` declaration | `target = () => "new"` after `function target()`: a fact to the declaration, while Bun calls the new function (`bun check` reports TS2630) | fixed, `fa500f7` |
+| 3 | False `REFERENCES` fact past `infer U` | `infer U` left of a union wider than 64 members was not collected, so `U` in the true branch resolved to a module type of that name | fixed, `dcc391c` |
+| 4 | Assertions dropped with no diagnostic | Calls in destructured parameter defaults, `as` clauses of mapped types, `infer` constraints, and operands of a flat union past the depth limit (63 of 81 recorded) | fixed, `dcc391c`; a type still cut at the limit is now reported |
+| 5 | JSX component invocations recorded nothing, although ADR 032 requires an unresolved `CALLS` | `<View />` produced no assertion | fixed, `bc1f2e7` |
+| 6 | The Stage 4 parity claim covered only `DEFINES` | The driver reads `semidx_context` by `path` | fixed, corrected above and in the capability matrix |
+| 7 | Two inaccurate statements in the uncommitted documentation: the designator of `Bun.spawn` was called intact, and the size of `@types/*` was unsupported | The recorded designator is `spawn` | fixed, `d78d745` |
+
+### Verification
+
+| Requirement | Failure risk | Lowest sufficient level | Boundary and negative case | Evidence |
+| --- | --- | --- | --- | --- |
+| Directory import guard | False fact, or an importer not woken | Edit history | A manifest beside the importer and a file match beside the directory stay resolved | `a package.json in an imported TypeScript directory withholds the index module and matches a fresh index` |
+| Mutable declarations | False fact, locally or through an import | Frontend integration | `f.displayName = ...` keeps the fact | `TypeScript refuses calls and extends through reassigned function and class declarations` |
+| Complete call and type walks | Silent omission or a shadowed name resolving | Frontend integration | A name bound by the same pattern hides the module function; a 200-level type is reported as cut | `TypeScript records calls in destructured parameter defaults`, `TypeScript type references survive long unions, ...` |
+| JSX | Silent omission, or an intrinsic element taken for a call | Frontend integration | `<div>`, `<my-tag>`, and fragments record nothing | `TypeScript records JSX component invocations as unresolved calls and skips intrinsic elements` |
+
+- The new assertions failed on `d78d745` and passed after the fixes. Each of the
+  four commits passed `zig build test` on its own.
+- On `bc1f2e7`: `zig fmt --check build.zig src tests`,
+  `zig build test-core -Dgrammars-dir=/nonexistent`, `zig build test` (26/26 steps),
+  `zig build test-mcp`, and `zig build preview-gate` passed.
+- Randomized parity over stdio: rewrite or delete one or two files of a small
+  root (candidate modules, `.js` and `.d.ts` siblings, `package.json` files,
+  `export *`, reassignments, and syntax errors), call `semidx_sync`, and compare
+  every outgoing relationship of every TypeScript definition, looked up by
+  entity id, with a fresh server. Three seeds of 60 steps on `b0fe29a` and three
+  of 50 on the fixed build found no mismatch.
+- On the frozen `AISymphony` archive (`1a6f308`) and on its current working copy,
+  the builds before and after the fixes reported the same `CALLS` and
+  `REFERENCES`: neither corpus contains an affected form.
+
+### Assessment
+
+Implementation: semantic correctness 2 and supported coverage 2 (tests above),
+incremental equivalence 2 (edit-history test and randomized parity), failure
+handling 1 (allocation failure was not re-exercised for the new walks). Fixes:
+root cause 2, before and after 2, neighboring counterexample 2, positive control
+2 (tests above).
+
+Decision: **accepted** at `bc1f2e7` after one fix cycle.
+
+### Residual Risk
+
+- A `package.json` without `main` or `types` also withholds an index module,
+  because the file is not read. This is a false negative by design.
+- An assignment is matched by name in every scope, so a local variable that is
+  assigned and shares a function's name withholds calls to that function.
