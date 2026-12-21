@@ -86,35 +86,21 @@ documents that own history, rationale, and evidence.
   frontend contract, graph, dependencies, reconcile, and index orchestration.
   `zig build test-core` must pass with `-Dgrammars-dir=/nonexistent`.
 - `src/frontend/tree_sitter.zig` is the only C ABI adapter.
-  `src/frontends/{java,clojure,zig,python,elixir,kotlin,swift,typescript}.zig` translate
-  language syntax into shared core assertions plus extension payloads.
-- `src/root.zig` assembles the `Index`; `src/main.zig` is a developer inspection
-  command whose output is not a contract.
-- Source-unit identity is not path identity. The source registry preserves a
-  unit across path-stable edits and exact single-file moves; a move plus content
-  change remains removal plus addition until stronger evidence exists.
-- Reconciliation is the write path for first build and every edit. Entity
-  identity comes from semantic evidence, never from byte ranges, frontend-local
-  ids, or tree-sitter node ids.
-- Assertions carry producer and resolution (`fact`, `unresolved`, or
-  `approximate`). Constructors reject unresolved targets presented as facts.
-- Freshness is independent of resolution. A failed analysis leaves previous
-  claims stale, not current and not silently withdrawn.
-- `Graph` is mutable; `Snapshot` is the immutable published state observed by
-  consumers. `publish` still walks the graph and is acceptable for edit batches,
-  not for per-query publication.
-- A designator — the target of every unresolved relationship — is a **structured
-  name** (`name`, plus `qualifier` only where the frontend knows the written
-  prefix names a scope); the written form stays in evidence text, off by default
-  ([ADR 010](docs/adr/010_designator_is_a_structured_name.md)).
-- `semidx_references` returns relationships **and** separate
-  `unresolved_mentions` (same-name unresolved claims in the target's language,
-  own limits and budget); a mention names no target and establishes nothing,
-  so [ADR 003](docs/adr/003_reject_name_match_assertions.md) stands.
-- A published snapshot derives its own read indexes in `publish` (id tables and
-  CSR adjacency by source, target, and designator name); they are rebuildable
-  projections, and an anchor they lack returns empty rather than scanning
+  `src/frontends/{java,clojure,zig,python,elixir,kotlin,swift,typescript}.zig`
+  translate syntax into shared core assertions and extension payloads;
+  `src/root.zig` assembles `Index`, and `src/main.zig` is a developer CLI.
+- Source-unit identity is not path identity: path-stable edits and exact
+  single-file moves preserve unit identity; move-plus-edit is removal + addition.
+- Reconciliation is the sole write path. Entity identity uses semantic evidence,
+  never byte ranges, frontend-local ids, or tree-sitter node ids.
+- Assertions carry producer, resolution (`fact`, `unresolved`, `approximate`),
+  and independent freshness (`current`, `stale`). `Graph` is mutable;
+  `Snapshot` is immutable and builds CSR adjacency indexes in `publish`
   ([Plan 011](docs/plans/011_external_scale_graph_query_indexes.md)).
+- Unresolved designators carry `name` plus `qualifier` only where the prefix
+  names a known scope ([ADR 010](docs/adr/010_designator_is_a_structured_name.md)).
+  `semidx_references` returns relationships and separate same-language
+  `unresolved_mentions` (never establishing edges, [ADR 003](docs/adr/003_reject_name_match_assertions.md)).
 - Java cross-unit facts need [ADR 004](docs/adr/004_allow_java_same_package_type_resolution.md)'s
   rule, a provider dependency, and [ADR 008](docs/adr/008_java_visibility_boundaries.md)'s
   source-root visibility; single-type imports resolve inside it, on-demand and
