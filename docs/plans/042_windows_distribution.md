@@ -116,7 +116,7 @@ DoD: all five steps are recorded with their results.
 ### Stage 4: Publish
 
 Start only on the operator's explicit authorization, which names the
-destinations. Follow Plan 041 Stage 4 with the additional platform package.
+destinations. Follow Plan 041 Stage 5 with the additional platform package.
 
 ### Stage 5: Align And Close
 
@@ -133,6 +133,7 @@ the backlog.
 | The server outlives its client | Close stdin, close the agent, and end the launcher; check for a remaining process |
 | `\r\n` breaks ranges or messages | A `\r\n` checkout and `\r\n` MCP messages give the same lines and answers |
 | Symlinks or junctions let a scan leave the root | The escape tests run with links enabled on the runner |
+| The update notice misses a replaced file | Windows locks a running `.exe`: record what `npm install -g` does under a running server, and document it |
 | The Linux and macOS builds regress | Their lanes and package checks from Plan 041 |
 
 ## Readiness

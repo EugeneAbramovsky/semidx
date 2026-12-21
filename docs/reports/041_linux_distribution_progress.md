@@ -35,6 +35,12 @@ downloads that broke during setup.
 These jobs build with the default target of an Ubuntu host, which uses glibc. The
 static musl binaries that the release will ship are Stage 1.
 
+## Plan Change, 2026-12-21
+
+The operator added update notices to `0.2.0`. They are the new Stage 2, and the
+later stages moved by one. The last documentation commit of Stage 0, `1137f7e`,
+also passed all six Linux jobs.
+
 ## Next
 
 Stage 1: write ADR 033, pin and build the tree-sitter runtime in `build.zig`,

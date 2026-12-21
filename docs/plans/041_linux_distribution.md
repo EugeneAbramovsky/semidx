@@ -32,11 +32,14 @@ report it.
   entry. macOS arm64 keeps shipping from the same candidate.
 - The tree-sitter runtime built from pinned source for every target.
 - Test and preview lanes on both Linux architectures in GitHub Actions.
+- Update notices: how to update, a reminder when a release build is old, and a
+  message when the installed file is no longer the running one.
 - Version `0.2.0`: a new platform is a feature.
 
 Outside this plan: Windows, Intel Macs, distribution packages (`deb`, `rpm`, AUR,
-Nix), a `curl | sh` installer, container images, code signing, and any change to
-what the graph or the tools report.
+Nix), a `curl | sh` installer, container images, code signing, checking for new
+versions over the network, a server that restarts itself, and any change to graph
+results.
 
 ## Evidence From A Trial Build, 2026-12-21
 
@@ -84,6 +87,22 @@ and any package.
   for npm users only; Homebrew and the archives run the native binary directly.
   ADR 033 records Node as a runtime of the npm package, not of the repository
   tooling.
+- **Update notices need no network.** semidx promises no network connection by
+  default, so it cannot know that a newer version exists. It says only what it
+  knows: how old a release build is, and that its file was replaced. The second
+  case is reported as a different installed version, not a newer one.
+- **The age reminder starts at 90 days and can be changed.**
+  `--update-reminder-days <n>` sets it and `0` turns it off. The first releases came
+  two weeks apart, so there is no steady rhythm to derive a value from. Three
+  months avoids a reminder between ordinary releases. Review the default when
+  there is one.
+- **The replaced file is found by the path the server was started with.** Homebrew
+  switches a symlink, and Linux resolves `/proc/self/exe` to the old file, so the
+  resolved path would miss the change. The server compares the identity of the
+  file behind the original path. If that path cannot be determined, the state is
+  `unknown` and there is no notice.
+- **The server never restarts itself.** It would lose the graph and the entity ids
+  an agent is using in the middle of its work.
 - **Plan 033 owns CI.** Its
   [Stages 0 and 1](033_test_suite_reliability.md#stage-1-add-ci) already specify
   the Linux x86-64 workflow. This plan executes them and adds
@@ -127,7 +146,26 @@ Stop rule: if the musl allocator makes readiness more than 1.5 times slower than
 continuing. The factor marks a difference a user would notice and measurement
 noise would not explain.
 
-### Stage 2: Packages
+### Stage 2: Update Notices
+
+1. Add an "Updating" section to README and the MCP reference: how to see and
+   install a new version through Homebrew and npm, GitHub release notifications,
+   and that an open session keeps the old server until it is restarted.
+2. Compile the commit time of the release into the binary. The packaging script
+   passes it; a source build has none and gives no age notice.
+3. Remember at startup which file the server was started from, and report in
+   `semidx_health` and `semidx_sync` when a different file is there now.
+4. Add both notices to `semidx_health` as structured fields with their state, the
+   reason, and the command or action that helps. Add `--update-reminder-days` to
+   `--help`, health, and the MCP reference, as
+   [SPEC](../../SPEC.md#mcp-capability-discovery) requires.
+
+DoD: tests cover a fresh build, an old build, a clock set before the build date,
+the disabled reminder, a source build, a replaced file, a switched symlink, and a
+removed file. On macOS and Linux, a real `brew upgrade` and `npm install -g` under
+a running server make the notice appear, and the server keeps answering correctly.
+
+### Stage 3: Packages
 
 1. Extend `scripts/package-release.sh` to build all targets from one commit:
    three archives with checksums, three platform packages, the main package, the
@@ -143,7 +181,7 @@ noise would not explain.
 DoD: every package holds the binary whose digest `BUILD_INFO.txt` records for its
 target, and `npm pack` of the main package contains no binary.
 
-### Stage 3: Qualify
+### Stage 4: Qualify
 
 Use clean Linux systems with no Zig and no compiler: Ubuntu 24.04 on x86-64 and
 arm64 in GitHub Actions, and Alpine on arm64. On each, install from the archive
@@ -153,7 +191,7 @@ TypeScript and Zig session of Plan 040 against each install. Repeat the macOS
 
 DoD: the verification table below is filled in the progress log.
 
-### Stage 4: Publish
+### Stage 5: Publish
 
 Start only on the operator's explicit authorization, which names the
 destinations. Follow Plan 040 Stage 4 with these differences:
@@ -167,7 +205,7 @@ destinations. Follow Plan 040 Stage 4 with these differences:
 Stop rule: if a platform package cannot be published, do not publish `semidx`.
 Its users would install a launcher without a binary.
 
-### Stage 5: Align And Close
+### Stage 6: Align And Close
 
 Update README, the MCP reference, the release notes, `MEMORY.md`, the roadmap, and
 the backlog. State in the capability matrix which platforms are verified.
@@ -183,14 +221,16 @@ the backlog. State in the capability matrix which platforms are verified.
 | npm installs without optional dependencies | `npm install --omit=optional` gives the launcher's message and exit 1 |
 | pnpm or npx resolve the platform package differently | Run the installed command through npm global, `npx`, and `pnpm` |
 | An upgrade from `0.1.0` breaks | Install `0.1.0`, upgrade to the candidate, compare version and digest |
+| A notice is wrong or noisy | Stage 2 tests; no notice in a fresh release build or a source build |
+| Checking the file slows or breaks answers | One file status call in `semidx_health` and `semidx_sync`; a failure gives `unknown`, never a tool error |
 | The macOS build regresses | Host lanes, `minos 15.0`, only `libSystem`, and the guest check |
 
 ## Readiness
 
-Checked against ADR 001, ADR 002, ADR 014, Plans 033, 036, 037, and 040,
-`MEMORY.md`, and the backlog. ADR 002 changes in Stage 1. The backlog condition is
+Checked against ADR 001, ADR 002, ADR 014, the capability discovery rules in
+`SPEC.md`, Plans 033, 036, 037, and 040, `MEMORY.md`, and the backlog. ADR 002 changes in Stage 1. The backlog condition is
 replaced by the decision above. No constitutional clause, semantic contract, or
 language coverage changes. The names `semidx-darwin-arm64`, `semidx-linux-x64`, and
 `semidx-linux-arm64` were free on npm on 2026-12-21.
 
-Needs the operator: npm confirmations in Stage 4, and authorization to publish.
+Needs the operator: npm confirmations in Stage 5, and authorization to publish.
