@@ -486,6 +486,11 @@ const TopScan = struct {
     exported_type_names: std.ArrayList([]const u8) = .empty,
     has_export_star: bool = false,
     has_with_or_eval: bool = false,
+    /// Every identifier written by an assignment, update, or `for (x of ...)`
+    /// anywhere in the unit, whatever scope it belongs to. `function` and
+    /// `class` declarations are mutable bindings, so a match means the
+    /// declaration may not be what a later call or `extends` reaches.
+    reassigned: std.StringHashMapUnmanaged(void) = .empty,
 
     fn deinit(self: *TopScan, gpa: Allocator) void {
         self.value_names.deinit(gpa);
@@ -499,6 +504,11 @@ const TopScan = struct {
         self.clause_exports.deinit(gpa);
         self.exported_value_names.deinit(gpa);
         self.exported_type_names.deinit(gpa);
+        self.reassigned.deinit(gpa);
+    }
+
+    fn isReassigned(self: *const TopScan, name: []const u8) bool {
+        return self.reassigned.contains(name);
     }
 
     fn valueCount(self: *const TopScan, name: []const u8) usize {
@@ -578,6 +588,7 @@ pub fn analyze(
     var scan: TopScan = .{};
     defer scan.deinit(gpa);
     try preScanTopLevel(gpa, root, source, &scan);
+    try collectReassignedNames(gpa, root, source, &scan.reassigned);
 
     var uncovered: Uncovered = .{};
     defer uncovered.deinit(gpa);
@@ -672,7 +683,8 @@ pub fn analyze(
                 labels_buf[n] = .{ .key = "typescript.generator", .value = "true" };
                 n += 1;
             }
-            if (scan.exportStatus(name, .value, export_kind, false)) |exp| {
+            const reassigned = scan.isReassigned(name);
+            if (scan.exportStatus(name, .value, export_kind, reassigned and export_kind != .default)) |exp| {
                 labels_buf[n] = .{ .key = "typescript.exported", .value = exp };
                 n += 1;
             }
@@ -689,7 +701,8 @@ pub fn analyze(
             );
             try addDefines(builder, evidence_node, name, index);
             definitions += 1;
-            try local_callables.append(gpa, .{ .name = name, .index = index });
+            // A reassigned declaration stays a definition but is no call target.
+            if (!reassigned) try local_callables.append(gpa, .{ .name = name, .index = index });
             try callables.append(gpa, .{ .index = index, .node = decl });
             continue;
         }
@@ -803,7 +816,7 @@ pub fn analyze(
                 labels_buf[n] = .{ .key = "typescript.decorated", .value = "true" };
                 n += 1;
             }
-            if (scan.exportStatus(name, .value_and_type, export_kind, decorated)) |exp| {
+            if (scan.exportStatus(name, .value_and_type, export_kind, decorated or (export_kind != .default and scan.isReassigned(name)))) |exp| {
                 labels_buf[n] = .{ .key = "typescript.exported", .value = exp };
                 n += 1;
             }
@@ -1171,6 +1184,10 @@ fn emitClassExtendsValueRef(
         const name = try builder.dupe(val.text(scope.source));
         if (countExact(type_params, name) > 0) {
             try addUnresolvedRef(builder, owner_index, val, scope.source, name, "the `extends` identifier matches an enclosing type parameter");
+            return;
+        }
+        if (scope.scan.isReassigned(name)) {
+            try addUnresolvedRef(builder, owner_index, val, scope.source, name, "the `extends` target is reassigned in this source unit");
             return;
         }
         if (scope.scan.valueCount(name) == 1 and scope.scan.typeCount(name) == 1) {
@@ -2306,6 +2323,67 @@ fn preScanTopLevel(gpa: Allocator, root: ts.Node, source: []const u8, scan: *Top
             if (has_val or !has_typ) try scan.exported_value_names.append(gpa, ce.exported_name);
             if (has_typ or !has_val) try scan.exported_type_names.append(gpa, ce.exported_name);
         }
+    }
+}
+
+/// Records the identifiers the unit writes to. The walk keeps its own stack, so
+/// no nesting depth can hide a write.
+fn collectReassignedNames(
+    gpa: Allocator,
+    root: ts.Node,
+    source: []const u8,
+    out: *std.StringHashMapUnmanaged(void),
+) Allocator.Error!void {
+    var stack: std.ArrayList(ts.Node) = .empty;
+    defer stack.deinit(gpa);
+    try stack.append(gpa, root);
+    while (stack.pop()) |node| {
+        const kind = node.kind();
+        if (isTypeOnlySubtree(kind)) continue;
+        const written: ?ts.Node = if (std.mem.eql(u8, kind, "assignment_expression") or std.mem.eql(u8, kind, "augmented_assignment_expression"))
+            node.childByFieldName("left")
+        else if (std.mem.eql(u8, kind, "update_expression"))
+            node.childByFieldName("argument")
+        else if (std.mem.eql(u8, kind, "for_in_statement") and node.childByFieldName("kind") == null)
+            node.childByFieldName("left")
+        else
+            null;
+        if (written) |target| try collectWrittenIdentifiers(gpa, target, source, out);
+        var children = node.namedChildren();
+        while (children.next()) |child| try stack.append(gpa, child);
+    }
+}
+
+/// The identifiers an assignment target binds. A member or subscript target
+/// (`f.displayName = ...`) writes a property, not the binding.
+fn collectWrittenIdentifiers(
+    gpa: Allocator,
+    target: ts.Node,
+    source: []const u8,
+    out: *std.StringHashMapUnmanaged(void),
+) Allocator.Error!void {
+    var stack: std.ArrayList(ts.Node) = .empty;
+    defer stack.deinit(gpa);
+    try stack.append(gpa, target);
+    while (stack.pop()) |node| {
+        const kind = node.kind();
+        if (isTypeOnlySubtree(kind) or
+            std.mem.eql(u8, kind, "member_expression") or
+            std.mem.eql(u8, kind, "subscript_expression")) continue;
+        if (std.mem.eql(u8, kind, "identifier") or std.mem.eql(u8, kind, "shorthand_property_identifier_pattern")) {
+            try out.put(gpa, node.text(source), {});
+            continue;
+        }
+        if (std.mem.eql(u8, kind, "pair_pattern")) {
+            if (node.childByFieldName("value")) |value| try stack.append(gpa, value);
+            continue;
+        }
+        if (std.mem.eql(u8, kind, "assignment_pattern") or std.mem.eql(u8, kind, "object_assignment_pattern")) {
+            if (node.childByFieldName("left")) |left| try stack.append(gpa, left);
+            continue;
+        }
+        var children = node.namedChildren();
+        while (children.next()) |child| try stack.append(gpa, child);
     }
 }
 

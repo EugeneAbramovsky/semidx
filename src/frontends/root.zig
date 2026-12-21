@@ -6996,3 +6996,60 @@ test "TypeScript Stage 3 resolves explicit relative ES imports and type referenc
     try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .calls, negatives_id, "escaped").?, "escapes the indexed root") != null);
     try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .calls, negatives_id, "import").?, "dynamic `import(...)`") != null);
 }
+
+test "TypeScript refuses calls and extends through reassigned function and class declarations (ADR 032 Rules 1 and 3)" {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var graph = try core.Graph.init(testing.allocator, "fixtures");
+    defer graph.deinit();
+
+    const path = "scripts/reassigned.ts";
+    const unit = try graph.addSourceUnit(path, .typescript,
+        \\export function swapped() { return "old"; }
+        \\function swappedByPattern() { return "old"; }
+        \\function labelled() { return 1; }
+        \\class Base {}
+        \\class Derived extends Base {}
+        \\labelled.displayName = "Labelled";
+        \\swapped = () => "new";
+        \\({ a: swappedByPattern } = { a: () => "new" });
+        \\Base = class {};
+        \\export function callsSwapped() { return swapped(); }
+        \\export function callsPattern() { return swappedByPattern(); }
+        \\export function callsLabelled() { return labelled(); }
+        \\
+    );
+    _ = try analyzer.indexUnit(&graph, unit);
+    const importer = try graph.addSourceUnit("scripts/importer.ts", .typescript,
+        \\import { swapped } from "./reassigned";
+        \\export function viaImport() { return swapped(); }
+        \\
+    );
+    _ = try analyzer.indexUnit(&graph, importer);
+    var snapshot = try graph.publish();
+    defer snapshot.deinit();
+
+    const swapped = snapshot.findDefinition(path, "swapped").?.id;
+    const by_pattern = snapshot.findDefinition(path, "swappedByPattern").?.id;
+    const calls_swapped = snapshot.findDefinition(path, "callsSwapped").?.id;
+    const calls_pattern = snapshot.findDefinition(path, "callsPattern").?.id;
+    const via_import = snapshot.findDefinition("scripts/importer.ts", "viaImport").?.id;
+    const derived = snapshot.findDefinition(path, "Derived").?.id;
+
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, calls_swapped, swapped));
+    try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .calls, calls_swapped, "swapped").?, "not an immutable covered callable") != null);
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, calls_pattern, by_pattern));
+    try testing.expect(unresolvedExplanationFor(&snapshot, .calls, calls_pattern, "swappedByPattern") != null);
+    // An importer reads the live binding, so it is refused as well.
+    try testing.expect(!hasRelationshipFact(&snapshot, .calls, via_import, swapped));
+    try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .calls, via_import, "swapped").?, "does not uniquely export") != null);
+    try testing.expect(!hasRelationshipFact(&snapshot, .references, derived, snapshot.findDefinition(path, "Base").?.id));
+    try testing.expect(std.mem.indexOf(u8, unresolvedExplanationFor(&snapshot, .references, derived, "Base").?, "reassigned") != null);
+    // Writing a property leaves the binding alone.
+    try testing.expect(hasRelationshipFact(
+        &snapshot,
+        .calls,
+        snapshot.findDefinition(path, "callsLabelled").?.id,
+        snapshot.findDefinition(path, "labelled").?.id,
+    ));
+}

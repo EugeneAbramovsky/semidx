@@ -158,7 +158,11 @@ top-level `function` definition `name` when all of the following hold:
    nor shadow a value call.
 4. That single module-level value binding is an undecorated covered top-level
    callable (`function` declaration or `const` arrow/function expression; `let`
-   and `var` callables may be reassigned and remain unresolved; `class` targets
+   and `var` callables may be reassigned and remain unresolved; a `function`
+   declaration is as mutable, so an assignment to its name anywhere in the unit,
+   in whatever scope, refuses the target and withholds
+   `typescript.exported = named` (added 2026-12-20, Plan 039 review), and the
+   same holds for a `class` declaration under Rule 3 `extends`; `class` targets
    require `new` in TypeScript and are not bare-call targets).
 
 ### Rule 2: Explicit Relative ES-Import Calls
