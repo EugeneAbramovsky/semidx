@@ -42,6 +42,7 @@ Other work after Plan 037:
 
 ## Entry Points
 
+- **Release 0.1.0.** [Plan 040](plans/040_release_0_1_0.md) covers the next public release and its MCP Registry listing.
 - **First installable MCP preview.** [Plan 037](plans/037_first_installable_mcp_preview.md) published `0.1.0-preview.5` for macOS arm64 through GitHub, npm and Homebrew and put the verified quick start at the top of README. [Follow-up 031](followups/031_mcp_registry_listing_namespace_case.md) tracks the MCP Registry listing.
 - **Cross-file coverage.** [Plan 034](plans/034_cross_file_call_paths_for_all_preview_languages.md) qualified one exact call path across files for each preview language. [Follow-up 030](followups/030_kotlin_closed_root_skipped_directories.md) tracks omitted directories in Kotlin closed roots.
 - **Zig impact analysis.** [Plan 038](plans/038_zig_container_and_typed_receiver_calls.md) (completed) resolved the container and typed receiver cases from [Follow-up 006](followups/006_zig_cross_unit_and_member_calls.md), with a real-source MCP replay and an exact-path provider recovery test.
