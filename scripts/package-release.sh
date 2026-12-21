@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build and package one macOS arm64 preview release of semidx-mcp.
+# Build and package one macOS arm64 release of semidx-mcp.
 #
 # Usage: scripts/package-release.sh [--commit <rev>] [--out <dir>]
 #
@@ -259,7 +259,7 @@ cat >"$npm_dir/package.json" <<EOF
   "cpu": ["arm64"],
   "publishConfig": {
     "access": "public",
-    "tag": "preview"
+    "tag": "latest"
   }
 }
 EOF
@@ -273,7 +273,7 @@ This package installs the native \`semidx-mcp\` $version binary for macOS 15 or
 later on Apple silicon. Other platforms are refused at install time.
 
 \`\`\`sh
-npm install -g semidx@preview
+npm install -g semidx
 claude mcp add --transport stdio --scope local semidx -- "\$(command -v semidx-mcp)" --root "\$PWD"
 \`\`\`
 
