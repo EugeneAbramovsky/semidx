@@ -3,9 +3,10 @@
 **Your coding agent guesses who calls what. semidx shows it the call path, file
 and line, and says so when it can't prove one.**
 
-semidx is a local MCP server for Claude Code and other MCP clients. It reads
-your repository into a semantic code graph and answers one question well: can
-this function reach that one, and through which calls?
+semidx is a local MCP server. It works with Antigravity, Claude Code, Codex,
+Cursor, and any other agent that runs local MCP servers. It reads your repository
+into a semantic code graph and answers one question well: can this function reach
+that one, and through which calls?
 
 [Quick start](#quick-start) · [Languages](#languages) ·
 [Limits](#know-the-limits) · [MCP reference](docs/mcp/local_preview.md)
@@ -42,15 +43,39 @@ These are real answers for Dubbo at `df9c5e1`, laid out for reading.
 
 ## Quick Start
 
-You need a Mac with Apple silicon and macOS 15 or later. Run this from the root
-of the repository you want to index:
+You need a Mac with Apple silicon and macOS 15 or later.
+
+**1. Install semidx.**
 
 ```sh
 brew install eugeneabramovsky/tap/semidx
-claude mcp add --transport stdio --scope local semidx -- "$(command -v semidx-mcp)" --root "$PWD"
 ```
 
-Start Claude Code there and ask about two functions of your own:
+**2. Connect your agent.** Run its command from the root of the repository you
+want to index.
+
+Antigravity:
+
+```sh
+agy mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"
+```
+
+Claude Code:
+
+```sh
+claude mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"
+```
+
+Codex:
+
+```sh
+codex mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"
+```
+
+Cursor and other clients take a [short JSON entry](#connect-any-mcp-client).
+
+**3. Ask.** Start your agent in that repository and name two functions of your
+own:
 
 > Use semidx to trace the calls from `handleInvoice` to `parseCurrency`, and
 > show the file and line of each step.
@@ -108,10 +133,11 @@ and limits.
 
 See the [release notes](docs/releases/v0.1.0.md) for what changed.
 
-## Use It From An MCP Client
+## Connect Any MCP Client
 
-Any MCP client that starts local stdio servers can run semidx. Use the absolute
-path that `command -v semidx-mcp` prints, and one server entry per repository:
+Any client that starts local stdio servers can run semidx. Many read an
+`mcpServers` map like this one; in Cursor it goes into `.cursor/mcp.json` in your
+repository. Use the absolute path that `command -v semidx-mcp` prints:
 
 ```json
 {
@@ -124,6 +150,11 @@ path that `command -v semidx-mcp` prints, and one server entry per repository:
   }
 }
 ```
+
+One server indexes one repository. The Claude Code command above applies only to
+the repository you ran it in. Codex and Antigravity save theirs for all projects,
+so give each repository its own server name, or use a project file instead:
+`.codex/config.toml` or `.agents/mcp_config.json`.
 
 A good first session follows this loop:
 

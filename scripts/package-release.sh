@@ -249,7 +249,7 @@ cat >"$npm_dir/package.json" <<EOF
   "bugs": {
     "url": "$repo_url/issues"
   },
-  "keywords": ["mcp", "mcp-server", "model-context-protocol", "claude-code", "ai-agents", "coding-agents", "ai-coding", "code-graph", "call-graph", "code-intelligence", "code-navigation", "code-analysis", "static-analysis", "tree-sitter", "local-first", "developer-tools"],
+  "keywords": ["mcp", "mcp-server", "model-context-protocol", "claude-code", "codex", "antigravity", "ai-agents", "coding-agents", "ai-coding", "code-graph", "call-graph", "code-intelligence", "code-navigation", "code-analysis", "static-analysis", "tree-sitter", "local-first", "developer-tools"],
   "mcpName": "$registry_name",
   "bin": {
     "semidx-mcp": "bin/semidx-mcp"
@@ -269,8 +269,10 @@ cat >"$npm_dir/README.md" <<EOF
 **Your coding agent guesses who calls what. semidx shows it the call path, file
 and line, and says so when it can't prove one.**
 
-semidx is a local MCP server for Claude Code and other MCP clients. A real
-answer, from Apache Dubbo, which declares 14 methods named \`route\`:
+semidx is a local MCP server. It works with Antigravity, Claude Code, Codex,
+Cursor, and any other agent that runs local MCP servers.
+
+A real answer, from Apache Dubbo, which declares 14 methods named \`route\`:
 
 \`\`\`text
 SingleRouterChain.route  →  RouterSnapshotSwitcher.setSnapshot     found, 3 calls
@@ -285,14 +287,37 @@ When no path can be proven, semidx says so instead of guessing.
 ## Quick Start
 
 You need a Mac with Apple silicon and macOS 15 or later. npm refuses the package
-on other platforms. Run this from the root of the repository you want to index:
+on other platforms.
 
 \`\`\`sh
 npm install -g semidx
-claude mcp add --transport stdio --scope local semidx -- "\$(command -v semidx-mcp)" --root "\$PWD"
 \`\`\`
 
-Start Claude Code there and ask about two functions of your own:
+Connect your agent. Run its command from the root of the repository you want to
+index.
+
+Antigravity:
+
+\`\`\`sh
+agy mcp add semidx -- "\$(command -v semidx-mcp)" --root "\$PWD"
+\`\`\`
+
+Claude Code:
+
+\`\`\`sh
+claude mcp add semidx -- "\$(command -v semidx-mcp)" --root "\$PWD"
+\`\`\`
+
+Codex:
+
+\`\`\`sh
+codex mcp add semidx -- "\$(command -v semidx-mcp)" --root "\$PWD"
+\`\`\`
+
+Cursor and other clients take a
+[short JSON entry]($repo_url#connect-any-mcp-client).
+
+Start your agent in that repository and name two functions of your own:
 
 > Use semidx to trace the calls from \`handleInvoice\` to \`parseCurrency\`, and
 > show the file and line of each step.

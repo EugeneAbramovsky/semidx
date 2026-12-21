@@ -140,6 +140,18 @@ apache/dubbo at `df9c5e1`, against the Java source:
 | The unresolved call | `RouterChain.route` cites `.route` at `RouterChain.java:121`. The source calls `getSingleChain(...).route(...)` there, so the path exists and semidx did not prove it |
 | Ready in about five seconds | 4,050 Java units, from process start to the first `semidx_sync` answer: 5.3, 5.4, 4.9, and 4.8 s on an Apple M4 |
 
+The operator then asked for texts that do not favor one client. Checked with
+temporary client configurations and the same binary, without calling a model:
+
+| Client | Evidence |
+| --- | --- |
+| Antigravity CLI 1.5.9 | `agy mcp add` wrote the entry and `agy mcp list` shows it enabled. The start was not observed in this check |
+| Claude Code 2.1.332 | `claude mcp add`, then `claude mcp list`: connected |
+| Codex CLI 0.179.0 | `codex mcp add`, then `mcpServerStatus/list` of its app server: nine semidx tools |
+| Cursor | Not installed here. The file and format come from its documentation |
+
+All three installed clients also run a source build of the server on this host.
+
 These texts are part of the packages, so the release needs one more build after
 the operator accepts them. The analyzer sources do not change.
 

@@ -171,15 +171,22 @@ Streams and exit status:
 ## Configure A Local Client
 
 Any MCP client that launches stdio servers from a command and arguments can
-start it. For Claude Code with an installed `semidx-mcp`, from the root of the
+start it. With an installed `semidx-mcp`, run one of these from the root of the
 repository to index:
 
 ```sh
-claude mcp add --transport stdio --scope local semidx -- "$(command -v semidx-mcp)" --root "$PWD"
+agy mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"      # Antigravity
+claude mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"   # Claude Code
+codex mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"    # Codex
 ```
 
-For clients that read an `mcpServers` map, such as a project `.mcp.json`, use
-the installed `semidx-mcp` or, from a source build, the stable launcher:
+Claude Code keeps the entry for that repository only. Codex and Antigravity keep
+it for all projects, so use a different server name per repository there, or a
+project file: `.codex/config.toml` (trusted projects) or
+`.agents/mcp_config.json`.
+
+For clients that read an `mcpServers` map, such as a project `.mcp.json` or
+Cursor's `.cursor/mcp.json`, use the installed `semidx-mcp` or, from a source build, the stable launcher:
 
 ```json
 {
