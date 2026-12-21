@@ -45,7 +45,7 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
 
     var stderr_buffer: [4096]u8 = undefined;
-    var stderr = std.Io.File.stderr().writer(io, &stderr_buffer);
+    var stderr = std.Io.File.stderr().writerStreaming(io, &stderr_buffer);
     const log = &stderr.interface;
 
     var options: mcp.Options = .{ .root = ".", .call_path = .{ .max_candidates = mcp.qualified_call_path_max_candidates } };
@@ -106,7 +106,7 @@ pub fn main(init: std.process.Init) !void {
             // Not serving, so stdout is free: a version belongs where scripts
             // read it.
             var stdout_buffer: [128]u8 = undefined;
-            var stdout = std.Io.File.stdout().writer(io, &stdout_buffer);
+            var stdout = std.Io.File.stdout().writerStreaming(io, &stdout_buffer);
             try stdout.interface.print("semidx-mcp {s}\n", .{mcp.protocol.product_version});
             try stdout.interface.flush();
             return;
@@ -161,7 +161,7 @@ pub fn main(init: std.process.Init) !void {
     defer gpa.free(stdin_buffer);
     var stdin = std.Io.File.stdin().reader(io, stdin_buffer);
     var stdout_buffer: [64 * 1024]u8 = undefined;
-    var stdout = std.Io.File.stdout().writer(io, &stdout_buffer);
+    var stdout = std.Io.File.stdout().writerStreaming(io, &stdout_buffer);
 
     try server.serve(&stdin.interface, &stdout.interface);
     try log.print("semidx-mcp: input closed; exiting\n", .{});
