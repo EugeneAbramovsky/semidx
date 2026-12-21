@@ -225,8 +225,9 @@ documents that own history, rationale, and evidence.
 - Fixture coverage for Java, Clojure, Zig, Python, Elixir, Kotlin, Swift, and
   TypeScript is scoped in the [preview capability matrix](docs/spec/capability_matrix.md).
   No TypeScript receiver/method dispatch, `new C()`, JSX `<Comp />`, default
-  imports, re-exports, `tsconfig.json`/`package.json`, `.d.ts`/`.js`, or SQL
-  ([Idea 015](docs/ideas/015_cross_language_edges.md)).
+  imports, re-exports, `tsconfig.json`/`package.json`, `.d.ts`/`@types/*`/`.js`
+  ([tooling boundary](docs/agent-policy/tooling.md#typescript-frontend-addendum)),
+  or SQL ([Idea 015](docs/ideas/015_cross_language_edges.md)).
 - Python intentional non-scope: runtime-mutating decorators, untyped value receivers, dynamic
   `importlib`/`__getattr__`, `.venv` packages. Open gap: `X | None` on `TypedDict`/`NamedTuple` ([Follow-up 027](docs/followups/027_python_union_annotations_on_typeddict_and_namedtuple.md)).
 - No Elixir framework/custom `use` (`Phoenix.*`, `Ecto.*`, `Plug.*`, `__using__/1`),

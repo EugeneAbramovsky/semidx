@@ -4,7 +4,7 @@ doc_type: "policy"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-06"
+updated: "2026-12-20"
 ---
 
 # Tooling Policy
@@ -325,3 +325,37 @@ can lag behind the language.
   has to end as `analysis_failed`, and the capability matrix names it. Check the ranges
   in `src/frontends/python_identifiers.zig` against that release's `unicodedata`.
 - Record the run in the progress log of the plan that owns Python coverage.
+
+## TypeScript Frontend Addendum
+
+The [TypeScript frontend](../../src/frontends/typescript.zig) parses `.ts` and
+`.tsx` source units through the pinned local `tree-sitter-typescript` C grammars
+in [`setup-tree-sitter-grammars.sh`](../../scripts/setup-tree-sitter-grammars.sh)
+([ADR 002](../adr/002_local_tree_sitter_parser_dependency.md),
+[ADR 032](../adr/032_add_minimal_typescript_frontend.md)). Neither `bun`,
+`node`, `tsc`, nor any npm package is a build, hook, or runtime prerequisite of
+`semidx` or `semidx-mcp`: this repository carries no `package.json`,
+`node_modules`, or `@types/*` dependency.
+
+- **Role boundary (`bun check` / `tsc` vs. `semidx`):** Checking runtime and
+  host-platform types (for example `bun check` with an exactly pinned
+  `@types/bun`, or `tsc --noEmit`) belongs to the indexed project's own
+  typecheck command. `semidx` solves a different problem: exact definition,
+  reference, and `semidx_call_path` navigation across the project's own `.ts`
+  and `.tsx` modules, including on a fresh checkout before `bun install` or
+  `npm install` has been run.
+- **Why `@types/*` and `node_modules/**/*.d.ts` are excluded from the graph:**
+  Ambient type bundles (`@types/bun`, `@types/node`, DOM/Web `.d.ts` libraries)
+  declare large sets of bodyless external signatures. Ingesting them would flood `semidx_find_definitions` and `semidx_repo_map` with runtime
+  globals while adding zero project-internal call paths (calls such as
+  `Bun.spawn` or `fs.readFileSync` terminate at external runtime bindings and
+  remain `unresolved` with an explicit reason, matching how `semidx`
+  excludes JDK `.jar` archives, Python `.venv`, and Mix `deps`).
+- **Oracle-only use of `Bun` and `tsc`:** Use a local `bun` runtime / `bun check`
+  (with pinned `@types/bun` where applicable) and `tsc` only as external
+  design-time and verification oracles in isolated scratch probes when
+  specifying or extending `frontend.typescript` rules (for example before
+  admitting a future local typed-receiver rule). Record the exact `bun` and
+  `tsc` versions in the owning plan's progress log, and keep all probe `.ts`
+  snippets out of indexed repository paths (or embedded in Markdown evidence) so
+  `semidx` never indexes synthetic probe files as project source.
