@@ -45,24 +45,24 @@ one.
 `a9ca140` sets the product version to `0.1.0` in `build.zig.zon`, the smoke test,
 the MCP reference, and the capability matrix, and makes the npm package publish
 under `latest`. The first candidate was built from it. `829eae1` fixes the output
-finding below and is the current candidate; the first build is kept in
-`dist/0.1.0-superseded-a9ca140/`. The [release notes](../releases/v0.1.0.md) are
+finding below, and `d618152` carries the public texts and is the current
+candidate. The earlier builds are kept in `dist/0.1.0-superseded-<commit>/`. The [release notes](../releases/v0.1.0.md) are
 a draft until publication. The install section of the MCP reference still
 names preview.5, because it is what those addresses serve today.
 
-Built by `./scripts/package-release.sh --commit 829eae1` into `dist/0.1.0/`,
+Built by `./scripts/package-release.sh --commit d618152` into `dist/0.1.0/`,
 which git ignores:
 
 | Item | Value |
 | --- | --- |
-| Commit | `829eae1c736aec481f743f096e7bdb6da4932177` |
+| Commit | `d61815226d47639b14177924b57ed5f0f3d91b8f` |
 | Target | `aarch64-macos.15.0`, ReleaseSafe, binary `minos 15.0` |
 | Toolchain | Zig 0.17.1; tree-sitter 0.26.3, `minos 15.0` |
 | New grammar pin | typescript `f975a62` (`typescript` and `tsx`); the other seven are those of preview.5 |
 | Linked libraries | `/usr/lib/libSystem.B.dylib` |
-| `bin/semidx-mcp` SHA-256 | `ad40bd20324c195566608fcdda284f5b2fbf0c8de11688579d50254b6d89f547` |
-| `semidx-0.1.0-macos-arm64.tar.gz` SHA-256 | `c5244adc02d4b1e633e64eb927bc9f5f58b3aa7c218bbdc258b0d0231ab7c018` |
-| `semidx-0.1.0.tgz` SHA-256 | `8b590bb5dd2a09cae571b381da7b03871d7daeb346f7231e300fed323ec56cf2` |
+| `bin/semidx-mcp` SHA-256 | `79881fa86e8cab695f7b508d544293df9c5ac8a545aa1dffd50dcfe58cc0bf06` |
+| `semidx-0.1.0-macos-arm64.tar.gz` SHA-256 | `7babec67728c719b24ac8fddd0fc3e453601ca96d3e8f4651439c41efd6363d3` |
+| `semidx-0.1.0.tgz` SHA-256 | `b3da45b4e60033c4408784bc2368076ed1249aacf7cb1a8074f6069bbb60f231` |
 
 ## Stage 3: Qualify The Candidate, 2026-12-20
 
@@ -71,8 +71,9 @@ run is **not done** and waits for the operator's decision.
 
 ### Host Gates
 
-On a fresh clone at `829eae1`, starting with empty build caches. The first
-candidate passed the same gates.
+On a fresh clone at `829eae1`, starting with empty build caches. `d618152`
+changes no file under `src`, `tests`, or `fixtures` and no build file, so the
+gates were not repeated for it. The package checks below were.
 
 | Command | Result |
 | --- | --- |
@@ -152,15 +153,13 @@ temporary client configurations and the same binary, without calling a model:
 
 All three installed clients also run a source build of the server on this host.
 
-These texts are part of the packages, so the release needs one more build after
-the operator accepts them. The analyzer sources do not change.
+The operator accepted the texts, and the candidate was built again from
+`d618152`, because they are part of the packages.
 
 ### Remaining
 
-1. Clean macOS 15.0 guest. The operator approved `tart`. It is not installed
-   yet: Homebrew asks to trust its dependency `softnet` from the tap
-   `openai/tools`, where the formula moved from `cirruslabs/cli`. The installed
-   Lima 2.0.3 has no macOS guest template. The host has 21 GiB free, and the
-   Apple restore image alone takes 14.7 GiB.
+1. Clean macOS 15.0 guest. With the operator's consent, `tart` 2.43.0 and its
+   dependency `softnet` 0.26.0 are installed from the tap `openai/tools`, where
+   the formula moved from `cirruslabs/cli`.
 2. Homebrew install check, in that guest or on the host.
 3. Stage 4 needs explicit authorization.
