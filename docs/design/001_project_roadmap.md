@@ -164,7 +164,8 @@ Not yet present:
 - HTTP transport.
 - Source-text MCP output by default.
 - General module, import, classpath, namespace, method, or field resolution;
-  Zig cross-unit calls beyond local relative `@import` aliases.
+  Zig cross-unit calls beyond local relative `@import` aliases and the struct
+  members they reach.
 
 ## Milestone Ladder
 

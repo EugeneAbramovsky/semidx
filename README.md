@@ -54,7 +54,7 @@ exact scope, limitations, and evidence.
 | [Kotlin](docs/spec/capability_matrix.md#kotlin) | **4/10** default, **7/10** opt-in | Selected same-type calls and, with `--kotlin-closed-root`, selected zero-argument top-level and typed-parameter calls |
 | [Swift](docs/spec/capability_matrix.md#swift) | **6/10** | Selected calls across files and extensions of one type within a conventional SwiftPM target |
 | [Python](docs/spec/capability_matrix.md#python) | **7/10** | Local and imported function and class calls within indexed modules and packages |
-| [Zig](docs/spec/capability_matrix.md#zig) | **4/10** | Local bare calls and selected calls through relative `@import` aliases |
+| [Zig](docs/spec/capability_matrix.md#zig) | **7/10** | Local bare calls, calls through relative `@import` aliases, and calls to struct functions by struct name or on a parameter with an explicit struct type |
 | [Clojure](docs/spec/capability_matrix.md#clojure) | **3/10** default, **6/10** opt-in | Selected same-file calls and, with `--clojure-closed-root`, direct calls through explicit `:require` aliases |
 | [Elixir](docs/spec/capability_matrix.md#elixir) | **9/10** | Local, imported, delegated, and remote calls with arity-aware resolution in covered Mix scopes |
 | [TypeScript](docs/spec/capability_matrix.md#typescript) | **5/10** | Same-file bare calls and explicit relative ES-import calls across `.ts` and `.tsx` modules |

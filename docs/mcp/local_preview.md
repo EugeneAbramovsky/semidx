@@ -815,12 +815,13 @@ Notifications, including malformed ones, are never answered.
   one top-level function of that name, and `alias.foo(...)` is a cross-unit
   `calls` fact only when `alias` is a top-level
   `const alias = @import("relative/path.zig")` naming one indexed Zig unit that
-  exports exactly one top-level `pub fn foo`. So `semidx_references` lists
-  callers of such a function from files that import it that way. Calls through
-  receivers or values (`self.handle()`), package imports (`std.…`), nested
-  namespaces, and container members stay unresolved designators. An importer of
-  a file that did not exist when it was analyzed is not reanalyzed when the
-  file appears; refresh after editing the importer. Calls under logical negation
+  exports exactly one top-level `pub fn foo`. `S.f(...)`, `alias.S.f(...)`, and
+  `p.f(...)` on a parameter with an explicit struct type such as `self: *S`
+  resolve to a direct member function of the top-level struct `S`
+  ([ADR 031](../adr/031_resolve_zig_container_qualified_and_typed_receiver_calls.md)).
+  So `semidx_references` lists those callers too. Calls through fields, locals,
+  `anytype`, package imports (`std.…`), and nested containers stay unresolved
+  designators. Calls under logical negation
   (`!helper()`) stay unresolved
   ([follow-up 001](../followups/001_zig_logical_negation_calls.md)), and a unit
   with an empty container body fails analysis

@@ -112,9 +112,10 @@ documents that own history, rationale, and evidence.
   body, a bare call resolves to the unit's one top-level function of that name,
   and `alias.foo(...)` resolves to the one `zig.export = callable` top-level
   `pub fn foo` of the unit a top-level `const alias = @import("relative.zig")`
-  names, with a provider dependency. Receivers, values, package imports, nested
-  namespaces, and container-member targets stay unresolved
-  ([capability matrix](docs/spec/capability_matrix.md#zig)).
+  names, with a provider dependency. [ADR 031](docs/adr/031_resolve_zig_container_qualified_and_typed_receiver_calls.md)
+  adds `S.f(...)`, `alias.S.f(...)`, and calls on parameters typed as a covered
+  struct, plus exact-path reads of absent imports ([Plan 038](docs/plans/038_zig_container_and_typed_receiver_calls.md),
+  completed; [capability matrix](docs/spec/capability_matrix.md#zig)).
 - Python (Level 4, [ADR 024](docs/adr/024_python_cross_unit_imports_closed_classes_and_module_calls.md), [ADR 025](docs/adr/025_python_mro_super_typed_receivers_and_reexports.md), [ADR 026](docs/adr/026_python_type_checking_generics_stubs_and_coverage.md)):
   `.pyi` as type evidence and `.py` as runtime evidence, PEP 420, `python_modules` + `python_hierarchy`
   (type evidence only; method calls stay unresolved as dynamic dispatch, ADR 025; the candidate pilot,
@@ -150,8 +151,7 @@ documents that own history, rationale, and evidence.
 - `Index.applyScan` registers every added unit before analyzing any, and
   `Upkeep` reanalyzes a unit that read a provider analyzed later in the same
   batch; scan renames and `Index.renameUnit` seed dependency propagation. So a
-  scan's graph does not depend on path order. `Index.addUnit` one unit at a time
-  still does for Zig importers added before their providers.
+  scan's graph does not depend on path order.
 - Reconciliation reports a renamed container's members as identity loss with a
   same-name replacement under the new container (`sameNameElsewhere`), for
   every frontend, instead of removal plus creation.
@@ -246,9 +246,8 @@ documents that own history, rationale, and evidence.
 - No Clojure lexical-scope model beyond the conservative same-unit rules, and no
   cross-unit Clojure resolution beyond the opt-in alias rule of ADR 028
   ([Follow-up 008](docs/followups/008_clojure_lexical_scope_coverage.md)).
-- No Zig package imports, namespace/container/member lookup beyond ADR 006's
-  implemented subset, receiver dispatch, fields, locals, comptime semantics,
-  generics, or nested-container semantics.
+- No Zig package imports, lookup beyond ADR 006 and ADR 031, calls through
+  fields or locals, comptime semantics, generics, or nested containers.
 - No executable conformance suite yet; conformance remains documented scenario
   material unless a requirement adopts a specific check.
 
@@ -293,8 +292,8 @@ documents that own history, rationale, and evidence.
   ([020](docs/followups/020_java_external_supertype_leaves_the_chain_open.md));
   definition renames are identity loss; a file moved and changed in one rescan
   loses identity; dependency invalidation is intentionally coarse and
-  transitive; a Zig importer of a relative file that did not exist when it was
-  analyzed is not reanalyzed when it appears (unresolved, never false); unit ids
+  transitive; a parse cancelled by the 8 MiB budget leaves the next unit of that
+  language misread, reachable only through `semidx-dev` ([Plan 038 F1](docs/reports/038_zig_container_and_typed_receiver_calls_progress.md#findings)); unit ids
   and interned strings are not reclaimed while the graph lives;
   `Snapshot` string borrowing and default-current query discipline are
   conventions rather than type-enforced boundaries.
@@ -306,10 +305,9 @@ documents that own history, rationale, and evidence.
   [Plan 032](docs/plans/032_bounded_call_paths_for_impact_analysis.md).
   Follow [the adoption strategy](docs/design/002_product_adoption_strategy.md)
   and prioritize further coverage by gaps that repeatedly block real work.
-- [Plan 038](docs/plans/038_zig_container_and_typed_receiver_calls.md) is the
-  next language coverage priority (Zig container and typed receiver calls).
-  [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md),
-  [Plan 037](docs/plans/037_first_installable_mcp_preview.md), and
+- [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md),
+  [Plan 037](docs/plans/037_first_installable_mcp_preview.md),
+  [Plan 038](docs/plans/038_zig_container_and_typed_receiver_calls.md), and
   [Plan 039](docs/plans/039_minimal_typescript_frontend.md) (TypeScript frontend,
   [progress log](docs/reports/039_minimal_typescript_frontend_progress.md)) are
   closed; standalone `.sql` waits for

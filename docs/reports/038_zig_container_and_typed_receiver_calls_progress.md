@@ -1,10 +1,10 @@
 ---
 title: "Zig container and typed receiver calls progress"
 doc_type: "progress_log"
-lifecycle: "active"
-status: "in_progress"
-agent_action: "reference_for_context"
-updated: "2026-12-06"
+lifecycle: "completed"
+status: "completed"
+agent_action: "historical_reference_only"
+updated: "2026-12-20"
 ---
 
 # 038: Zig Container And Typed Receiver Calls Progress
@@ -284,8 +284,7 @@ frontend runs, so no rule can produce a fact (code reading, not a test).
 
 ## Stage 3: Replay And Close
 
-Status: **replay completed; final review blocked closure**. See the review
-below for the required fixes and verification.
+Status: **completed**, 2026-12-20, after one review fix cycle.
 
 Binary: `zig build install -Doptimize=ReleaseSafe -p <scratch>` at `1bad47f`,
 `semidx-mcp 0.1.0-preview.5`, default configuration. Root: the same
@@ -518,3 +517,43 @@ importers empties both maps.
 
 Fix cycle 1 is complete and awaits the follow-up review. F1 remains open
 outside Plan 038.
+
+## Follow-Up Review And Closure, 2026-12-20
+
+Reviewed revision: the fixes of `7a992f5`, and the Zig frontend as it stands at
+`0cfa879`, where Plan 039 had changed shared code around it. This review did
+not write the fixes.
+
+| Finding | Before | After | Outcome |
+| --- | --- | --- | --- |
+| F2 | With `zig.zig` and `root.zig` from `9604500` under the `7a992f5` tests, both quoted-name tests fail | The three rules leave `f` beside `@"f"` unresolved, same-file and imported, and a nested `@"S"` makes the receiver type ambiguous. Zig 0.17.1 rejects both duplicates (`duplicate struct member name 'f'`). The neighboring unique `g`, also written `@"g"`, stays a fact | fixed |
+| F3 | With the `9604500` `replace` under the `7a992f5` test, the allocation-failure test fails | It passes | fixed |
+| F1 | Not re-examined | Not changed | open outside this plan. The MCP scan omits files at or above 4 MiB, so the installed server does not reach the 8 MiB parse budget |
+
+Further checks on the ReleaseSafe stdio binary:
+
+- C1 to C3 `found` with the frozen call sites and C4 `no_path` on the `f8b63fd`
+  copy, and all five edit-history steps equal a fresh process.
+- Randomized parity: rewrite or delete one or two of five small Zig units
+  (visibility, quoted names, receiver shapes, `usingnamespace`, absent imports,
+  syntax errors), sync, and compare every outgoing relationship with a fresh
+  process. Three seeds of 60 steps, 1,036 call facts compared, no mismatch.
+- The lanes on this code are recorded in the
+  [Plan 039 review](039_minimal_typescript_frontend_progress.md#verification-2).
+
+| Criterion | Score | Evidence |
+| --- | ---: | --- |
+| Semantic correctness | 2 | F2 probes with the compiler as oracle, and the frozen cards |
+| Supported coverage | 2 | C1 to C3, and unique names under all three rules |
+| Incremental equivalence | 2 | Edit history and randomized parity |
+| Failure handling | 2 | F3 allocation-failure test |
+| Fix: root cause, before and after, counterexample, positive control | 2 each | Table above |
+
+Decision: **accepted** after one completed fix cycle.
+
+Closure: the capability matrix, MCP reference, README score, `MEMORY.md`,
+Follow-up 006, the backlog, and the roadmap state the implemented subset. The
+recomputed score is 7/10, the plan's target: definitions 2, same-file 2 (bare,
+struct-qualified, and receiver calls), cross-file 2 (alias, imported struct, and
+imported receiver type, with value arguments), target selection 1 (receiver type
+and argument count), project context 0.

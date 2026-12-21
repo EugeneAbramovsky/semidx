@@ -4,7 +4,7 @@ doc_type: "follow_up"
 lifecycle: "active"
 status: "open"
 agent_action: "use_as_input_for_future_plan_only"
-updated: "2026-12-06"
+updated: "2026-12-20"
 ---
 
 # Zig Cross-Unit And Member Call Resolution
@@ -48,6 +48,11 @@ implementation plan may apply.
   No false fact results. [ADR 031](../adr/031_resolve_zig_container_qualified_and_typed_receiver_calls.md)
   counts only declarations for its own rules; the ADR 006 rules are left
   unchanged by Plan 038.
+- **2026-12-20, Plan 038 closed.** Container-qualified calls, typed-receiver
+  calls, and the missing-provider-file false negative are resolved under
+  ADR 031. Still open: receivers through fields, locals, and value chains,
+  enum, union, opaque and nested owners, `@This()` aliases, `anytype`, package
+  imports, and the shared field name above.
 
 ## Behavior Found In Plan 004
 
