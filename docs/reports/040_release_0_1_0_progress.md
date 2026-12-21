@@ -66,8 +66,8 @@ which git ignores:
 
 ## Stage 3: Qualify The Candidate, 2026-12-20
 
-Status: host checks complete except the Homebrew install. The macOS 15.0 guest
-run is **not done** and waits for the operator's decision.
+Status: complete for candidate `d618152`, on the host and on the advertised
+minimum macOS.
 
 ### Host Gates
 
@@ -98,7 +98,7 @@ test is skipped in the ordinary MCP lane and passed in `preview-gate`.
 | `npx` with the tarball | runs `semidx-mcp` although the package is named `semidx`, so no second `bin` entry is needed |
 | Registry identity | `mcpName` and `server.json` `name` are both `io.github.EugeneAbramovsky/semidx`; all three versions are `0.1.0` |
 | `server.json` | differs from the preview.5 manifest, which the publisher tool accepted as valid, only in `name` and the versions; the name matches the pattern of the 2025-12-11 schema. A full schema validation was not run: no validator is installed, and `mcp-publisher validate` belongs to Stage 4 |
-| Homebrew formula | Ruby syntax OK; differs from the published formula only in `url`, `version`, and `sha256`. **Not installed:** this would change the operator's Homebrew |
+| Homebrew formula | Ruby syntax OK; differs from the published formula only in `url`, `version`, and `sha256`. Installed in the guest below, not on the host |
 
 ### Stdio And Call Paths
 
@@ -111,6 +111,32 @@ available.
 | Original | `start.ts:3`, `lib/middle.ts:3` | `start.zig:3`, `lib/server.zig:3` |
 | Chain broken, synced | `no_path` | `no_path` |
 | Restored, synced | same as original | same as original |
+
+### Clean macOS 15.0 Guest
+
+A `tart` 2.43.0 guest created from Apple's
+`UniversalMac_15.0_24A335_Restore.ipsw`, whose SHA-1
+`24fb273caae55fe9f878f8b3edc32e1be119379a` matched. With the operator's consent,
+`tart` and its dependency `softnet` 0.26.0 were installed from the tap
+`openai/tools`, where the formula moved from `cirruslabs/cli`. The operator
+completed Setup Assistant by hand. The guest reports macOS 15.0, build
+`24A335`, arm64, and had no Zig, tree-sitter, Node, npm, Homebrew, or Command
+Line Tools before the archive check.
+
+| Flow | Result |
+| --- | --- |
+| Archive | checksum OK; `semidx-mcp 0.1.0`; digest `79881fa8…c0bf06` |
+| Homebrew 7.0.21 | release formula with only `url` pointed at the local archive; `brew install` and `brew test` exit 0; same version and digest; only `semidx` installed |
+| npm 11.21.3, Node 26.15.1 from Homebrew | `npm install -g` of the local tarball; same version and digest; the `linux`/`x64` probe exits 1 with `EBADPLATFORM` |
+
+Each installed binary then served the TypeScript and Zig session of the host
+check: both paths found, `no_path` after the chain was broken, the same paths
+after it was restored, exit 0, and only protocol messages on stdout.
+
+The archive binary with `com.apple.quarantine` set was killed (exit 137) and the
+desktop showed "semidx-mcp Not Opened". After `xattr -d com.apple.quarantine` it
+printed its version. The release notes describe this case. The Homebrew and npm
+installs carried no quarantine attribute.
 
 ### Finding
 
@@ -158,8 +184,5 @@ The operator accepted the texts, and the candidate was built again from
 
 ### Remaining
 
-1. Clean macOS 15.0 guest. With the operator's consent, `tart` 2.43.0 and its
-   dependency `softnet` 0.26.0 are installed from the tap `openai/tools`, where
-   the formula moved from `cirruslabs/cli`.
-2. Homebrew install check, in that guest or on the host.
-3. Stage 4 needs explicit authorization.
+Stage 4 needs the operator's explicit authorization, which names the
+destinations.
