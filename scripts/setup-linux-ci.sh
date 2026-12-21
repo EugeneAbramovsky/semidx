@@ -79,7 +79,12 @@ fi
 [[ -z "$ZIG_ONLY" ]] || exit 0
 
 git init -q "$OUT_DIR/tree-sitter-source"
-git -C "$OUT_DIR/tree-sitter-source" fetch -q --depth 1 "$RUNTIME_REPO" "$RUNTIME_REF"
+for attempt in 1 2 3; do
+  if git -C "$OUT_DIR/tree-sitter-source" fetch -q --depth 1 "$RUNTIME_REPO" "$RUNTIME_REF"; then break; fi
+  echo "warning: download attempt $attempt of 3 failed: $RUNTIME_REPO" >&2
+  [[ "$attempt" -lt 3 ]] || exit 1
+  sleep $((attempt * 5))
+done
 git -C "$OUT_DIR/tree-sitter-source" checkout -q --detach FETCH_HEAD
 PREFIX="$OUT_DIR/tree-sitter"
 mkdir -p "$PREFIX/include" "$PREFIX/lib"

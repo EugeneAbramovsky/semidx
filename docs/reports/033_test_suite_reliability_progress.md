@@ -36,3 +36,11 @@ Status: in progress.
   directory without iteration rights. macOS lists such a directory and Linux
   aborts with `BADF`. Reproduced on Alpine 3.23.2 arm64; the suite passes there
   with the fix. The server itself opens directories correctly.
+- Finding, fixed: in the first run
+  ([50831775848](https://github.com/EugeneAbramovsky/semidx/actions/runs/50831775848),
+  `e6f86e9`) two of the four jobs that prepare parser inputs failed before any
+  test, because Zig could not fetch a dependency of the binding generator from
+  codeberg.org (`ProtocolError`). `setup-tree-sitter-grammars.sh` now fetches in a
+  separate step and tries each download three times with a visible warning. No
+  build or test is repeated. A cold setup gives the same grammar commits, and an
+  unreachable repository still fails the script with exit 1.

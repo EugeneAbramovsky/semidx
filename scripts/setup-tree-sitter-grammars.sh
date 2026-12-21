@@ -72,6 +72,19 @@ check_grammars_match_build
 
 mkdir -p "$GRAMMARS_DIR" "$MANAGED_BIN_DIR"
 
+# A download can break halfway. Try it three times and say so; everything that is
+# not a download runs once.
+retry_download() {
+  local attempt
+  for attempt in 1 2 3; do
+    if "$@"; then return 0; fi
+    echo "warning: download attempt $attempt of 3 failed: $*" >&2
+    sleep $((attempt * 5))
+  done
+  echo "error: could not complete the download: $*" >&2
+  return 1
+}
+
 sync_checkout() {
   local name="$1"
   local repo="$2"
@@ -84,13 +97,14 @@ sync_checkout() {
     if [[ "$ref" =~ ^[0-9a-f]{40}$ ]] && git -C "$dir" cat-file -e "$ref^{commit}" 2>/dev/null; then
       :
     else
-      git -C "$dir" fetch --tags --force --prune origin >/dev/null
+      retry_download git -C "$dir" fetch --tags --force --prune origin >/dev/null
     fi
   else
-    git clone --filter=blob:none "$repo" "$dir" >/dev/null
+    retry_download git clone --no-checkout --filter=blob:none "$repo" "$dir" >/dev/null
   fi
 
-  git -C "$dir" checkout --detach "$ref" >/dev/null
+  # A partial clone downloads the files of the commit here.
+  retry_download git -C "$dir" checkout --detach "$ref" >/dev/null
 }
 
 for grammar in "${PRODUCT_GRAMMARS[@]}"; do
@@ -117,6 +131,7 @@ if [[ ! -x "$TRANSLATE_C_PREFIX/bin/translate-c" ||
       ! -f "$TRANSLATE_C_PREFIX/lib/helpers.zig" ||
       ! -f "$TRANSLATE_C_PREFIX/include/stdint.h" ]]; then
   sync_checkout ".translate-c-source" "$TRANSLATE_C_REPO" "$TRANSLATE_C_REF"
+  retry_download zig build --fetch --build-file "$GRAMMARS_DIR/.translate-c-source/build.zig"
   zig build --build-file "$GRAMMARS_DIR/.translate-c-source/build.zig" \
     --prefix "$TRANSLATE_C_PREFIX" -Doptimize=fast
 fi
