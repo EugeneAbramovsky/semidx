@@ -4,7 +4,7 @@ doc_type: "reference"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-20"
+updated: "2026-12-21"
 ---
 
 # Local MCP Preview
@@ -65,21 +65,22 @@ You must not infer:
 
 ## Install
 
-`0.1.0-preview.5` is prebuilt for macOS 15 or later on Apple silicon. Every
+`0.1.0` is prebuilt for macOS 15 or later on Apple silicon. Every
 channel installs the same `semidx-mcp` binary, which links only system
 libraries and needs no Zig, tree-sitter or Node at run time:
 
 | Channel | Command |
 | --- | --- |
 | Homebrew | `brew install eugeneabramovsky/tap/semidx` |
-| npm | `npm install -g semidx@preview` |
-| GitHub Release | `semidx-0.1.0-preview.5-macos-arm64.tar.gz` and its `.sha256` from the [`v0.1.0-preview.5` release](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.1.0-preview.5) |
+| npm | `npm install -g semidx` |
+| GitHub Release | `semidx-0.1.0-macos-arm64.tar.gz` and its `.sha256` from the [`v0.1.0` release](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.1.0) |
+| MCP Registry | `io.github.EugeneAbramovsky/semidx`, which points at the npm package |
 
-`semidx-mcp --version` prints `semidx-mcp 0.1.0-preview.5`. npm refuses the
+`semidx-mcp --version` prints `semidx-mcp 0.1.0`. npm refuses the
 package on other platforms with `EBADPLATFORM`. The binary is ad hoc signed
 and not notarized: an archive downloaded with a web browser can be refused
 by Gatekeeper until its quarantine attribute is removed. The
-[release notes](../releases/v0.1.0-preview.5.md) give the digests and the
+[release notes](../releases/v0.1.0.md) give the digests and the
 remedy. On any other platform, build from source; this release verifies
 only the macOS arm64 binary.
 

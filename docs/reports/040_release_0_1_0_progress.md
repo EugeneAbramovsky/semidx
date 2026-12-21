@@ -1,10 +1,10 @@
 ---
 title: "Release 0.1.0 progress"
 doc_type: "progress_log"
-lifecycle: "active"
-status: "in_progress"
-agent_action: "reference_for_context"
-updated: "2026-12-20"
+lifecycle: "completed"
+status: "completed"
+agent_action: "historical_reference_only"
+updated: "2026-12-21"
 ---
 
 # 040: Release 0.1.0 Progress
@@ -182,7 +182,37 @@ All three installed clients also run a source build of the server on this host.
 The operator accepted the texts, and the candidate was built again from
 `d618152`, because they are part of the packages.
 
-### Remaining
+## Stage 4: Publish, 2026-12-20 And 2026-12-21
 
-Stage 4 needs the operator's explicit authorization, which names the
-destinations.
+Status: complete. The operator authorized all four channels.
+
+`dev` was pushed as `ae01d0e` and merged into `main` as `b099e57`, whose tree
+equals `dev`. The annotated tag `v0.1.0` points at `d618152`, the commit the
+packages were built from. Its README lacks only the line with the download size,
+added in `ae01d0e`.
+
+Public installs ran on the macOS 15.0 guest from the public addresses. Each
+binary has the candidate digest `79881fa8…c0bf06` and passed the TypeScript and
+Zig session of Stage 3.
+
+| Channel | Publication | Public check |
+| --- | --- | --- |
+| GitHub | [`v0.1.0`](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.1.0), latest, not a prerelease | The archive downloaded without authentication equals the candidate byte for byte |
+| Homebrew | `homebrew-tap` commit `299165c` | `brew install eugeneabramovsky/tap/semidx`, `brew test` exit 0 |
+| npm | `semidx@0.1.0` by `eugene.abramovsky`; `latest` and `preview` both name it | `dist.shasum` `4a15c0e4…96e6c0` equals the candidate tarball; `npm install -g semidx@0.1.0` with a new cache |
+| MCP Registry | `io.github.EugeneAbramovsky/semidx` `0.1.0`, published 2026-12-21T08:02:52Z | The public API returns it as active and latest, with the npm package `semidx` `0.1.0` |
+
+`npm publish` and `npm dist-tag add` each asked for a browser confirmation. Without
+a terminal npm fails with `EOTP` and hides the link, so both ran in a
+pseudo-terminal. The registry token from preview.5 had expired and needed a new
+`mcp-publisher login github`.
+
+## Stage 5: Align And Close, 2026-12-21
+
+Status: complete. The MCP reference, `MEMORY.md`, the roadmap, the backlog, and
+the release notes name `0.1.0` as the published release.
+[Follow-up 031](../followups/031_mcp_registry_listing_namespace_case.md) is
+closed.
+
+Not verified: Cursor, which is not installed on the build host, and an install
+started from the registry listing by a client.

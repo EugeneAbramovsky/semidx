@@ -57,10 +57,10 @@ comparative claims.
 As of 2026-11-28, the Zig dogfood frontend, its Plan 006 widening, the local
 MCP preview, and minimal Python and Elixir frontends are implemented and
 reviewed. The local MCP previews `v0.1.0-preview.1` through `v0.1.0-preview.4`
-are tagged and pushed to `origin`. Since 2026-12-06 the current preview is
-`v0.1.0-preview.5`, the first one installable without building it: a prebuilt
-macOS 15+ arm64 binary through a GitHub prerelease, npm and Homebrew
-([release notes](../releases/v0.1.0-preview.5.md)).
+are tagged and pushed to `origin`. `v0.1.0-preview.5` was the first one
+installable without building it. Since 2026-12-21 the current release is
+`v0.1.0`: a prebuilt macOS 15+ arm64 binary through GitHub, npm, Homebrew and
+the MCP Registry ([release notes](../releases/v0.1.0.md)).
 
 On `dev`, [Plan 016](../plans/016_trustworthy_working_copy_sync.md) additionally
 delivered content-derived source-state identity, idempotent `semidx_sync`, and
@@ -180,7 +180,7 @@ coverage and memory work need not wait for a stable product or persistence.
 | M2: Repository-scale local graph | Done | Move from hand-picked files to repository scans and incremental maintenance. | Scan/edit/remove paths preserve consistent graph state and bounded affected-region work. |
 | M3: First cross-unit semantic value | Done | Establish one language-correct cross-unit fact without admitting modules/imports prematurely. | Java same-package type references resolve under the narrow rule. |
 | M4: Dogfood language and local MCP preview | Done | Make semidx useful to its own development loop and to local agents. | Zig dogfood works; `semidx-mcp` answers graph-backed tools over stdio with source text off by default. |
-| M5: Preview release | Done | Make one source-built semidx usable against many local repository roots. | `v0.1.0-preview.1` through `v0.1.0-preview.4` are tagged and pushed, without a stable semantic contract promise; `v0.1.0-preview.5` also ships a prebuilt macOS arm64 binary through GitHub, npm and Homebrew. |
+| M5: Preview release | Done | Make one source-built semidx usable against many local repository roots. | `v0.1.0-preview.1` through `v0.1.0-preview.4` are tagged and pushed, without a stable semantic contract promise; `v0.1.0-preview.5` also ships a prebuilt macOS arm64 binary through GitHub, npm and Homebrew, and `v0.1.0` adds the MCP Registry. |
 | M6: Stable local CLI/MCP product | Later | Stabilize the local user-facing product surface. | `v0.1.0` is cut with documented CLI/MCP behavior, install path, version reporting, and support boundaries. |
 | M7: Published semantic contract | Later | Version the semantic model exposed to consumers. | SPEC/CORE publish contract versioning, schema shape, capability matrix, and migration rules. |
 | M8: Deeper semantic coverage | Later | Expand exact graph value without collapsing unsupported or unresolved states. Planned language frontends: TypeScript ([ADR 032](../adr/032_add_minimal_typescript_frontend.md), [Plan 039](../plans/039_minimal_typescript_frontend.md)) and C#; standalone SQL is deferred to cross-language schema boundaries ([Idea 015](../ideas/015_cross_language_edges.md)); planned structured config/IaC formats include HCL/Terraform ([Idea 001](../ideas/001_document_config_graph_frontend.md)) — each requires its own ADR, pinned grammar setup, and staged plan. | New language or relationship coverage lands through focused plans, ADRs where needed, and conformance evidence. |

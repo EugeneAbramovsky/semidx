@@ -18,6 +18,9 @@ promote_when: "The operator wants a registry listing before the next preview, or
 
 ## Problem
 
+The npm route described below has worked since `0.1.0`, which the registry lists.
+What remains of this idea is shipping an MCPB bundle beside npm.
+
 `0.1.0-preview.5` has no MCP Registry listing
 ([Follow-up 031](../followups/031_mcp_registry_listing_namespace_case.md)).
 The registry refused the npm package because its `mcpName` is
