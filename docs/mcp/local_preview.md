@@ -129,7 +129,7 @@ From the root of a semidx checkout:
 ./scripts/check-zig-version.sh
 ./scripts/setup-tree-sitter-grammars.sh   # prepares the pinned sources and translate-c locally
 zig build                                  # installs zig-out/bin/semidx-mcp
-zig-out/bin/semidx-mcp --version           # semidx-mcp 0.1.0
+zig-out/bin/semidx-mcp --version           # semidx-mcp 0.2.0
 zig build test-mcp                         # optional: unit tests and the stdio smoke test
 zig build dogfood                          # optional: habit loop and refresh recovery on a copy of this repository
 zig build preview-gate                     # optional: the habit loop gate, dogfood plus a small fixture profile
@@ -410,7 +410,7 @@ diagnose a mismatch rather than being blocked by one. `semidx_sync` and
 `semidx_refresh` report the post-operation state, always `"in_sync"`, since a
 completed sync is itself the comparison.
 
-The product version (`0.1.0`) is reported by `--version`, in
+The product version (`0.2.0`) is reported by `--version`, in
 `serverInfo.version`, and as `product_version` in `semidx_health`. It versions
 the binary and its behavior; it is not a semantic contract version.
 
