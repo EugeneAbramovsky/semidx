@@ -90,20 +90,18 @@ The preview also builds from source. Prerequisites:
 
 - The exact Zig version in [`.zigversion`](../../.zigversion).
   Run `./scripts/check-zig-version.sh` before building.
-- `git` and network access once, to prepare the pinned grammars and binding
-  generator.
-- A tree-sitter runtime providing `tree_sitter/api.h` and `libtree-sitter.a`.
-  `zig build` looks under `/opt/homebrew/opt/tree-sitter`, `/opt/homebrew`,
-  `/usr/local`, and `/usr`. On macOS,
-  `brew install tree-sitter` provides both files (verified with 0.26.3). For any
-  other install prefix pass `-Dtree-sitter-prefix=<prefix>` or set
-  `SEMIDX_TREE_SITTER_PREFIX`.
+- `git` and network access once, to prepare the pinned grammars, the pinned
+  tree-sitter runtime, and the binding generator.
+
+`zig build` compiles the runtime for the build target. To link an installed one
+instead, pass `-Dtree-sitter-prefix=<prefix>` or set `SEMIDX_TREE_SITTER_PREFIX`;
+the prefix must hold `include/tree_sitter/api.h` and `lib/libtree-sitter.a`.
 
 From the root of a semidx checkout:
 
 ```sh
 ./scripts/check-zig-version.sh
-./scripts/setup-tree-sitter-grammars.sh   # prepares grammars and translate-c locally
+./scripts/setup-tree-sitter-grammars.sh   # prepares the pinned sources and translate-c locally
 zig build                                  # installs zig-out/bin/semidx-mcp
 zig-out/bin/semidx-mcp --version           # semidx-mcp 0.1.0
 zig build test-mcp                         # optional: unit tests and the stdio smoke test

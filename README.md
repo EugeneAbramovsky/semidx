@@ -183,10 +183,8 @@ The parser-free shared core can be checked without grammar setup:
 zig build test-core
 ```
 
-The full preview also needs pinned tree-sitter grammar sources and a local
-tree-sitter runtime that provides `tree_sitter/api.h` and `libtree-sitter.a`.
-The setup script prepares the pinned grammars and C-header translator.
-Builds and index runs use local inputs.
+The full build also needs the pinned tree-sitter sources. The setup script
+downloads them once. Builds and index runs use only these local inputs.
 
 ```sh
 ./scripts/setup-tree-sitter-grammars.sh

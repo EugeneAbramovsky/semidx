@@ -78,3 +78,32 @@ jobs:
         run: ./scripts/setup-linux-ci.sh "$RUNNER_TEMP/semidx"
       - name: Run the habit loop gate
         run: zig build preview-gate --summary all
+
+  # The other jobs use the host's C library. A release ships this binary.
+  static:
+    name: Static binary (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-linux-musl
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the toolchain and parser inputs
+        run: ./scripts/setup-linux-ci.sh "$RUNNER_TEMP/semidx"
+      - name: Build
+        run: zig build install -Doptimize=ReleaseSafe -Dstrip=true -Dtarget=${{ matrix.target }} --summary all
+      - name: Expect a static, stripped executable without libraries
+        run: |
+          file zig-out/bin/semidx-mcp | tee file.txt
+          grep -F "statically linked, stripped" file.txt
+          zig-out/bin/semidx-mcp --version
+      - name: Run the MCP lane with it
+        run: zig build test-mcp -Doptimize=ReleaseSafe -Dstrip=true -Dtarget=${{ matrix.target }} --summary all

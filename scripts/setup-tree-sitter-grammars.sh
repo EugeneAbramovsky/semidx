@@ -6,6 +6,9 @@ GRAMMARS_DIR="${SEMIDX_TREE_SITTER_GRAMMARS_DIR:-$ROOT_DIR/.tree-sitter-grammars
 MANAGED_BIN_DIR="${SEMIDX_TREE_SITTER_MANAGED_BIN_DIR:-$GRAMMARS_DIR/bin}"
 MANAGED_TREE_SITTER_CLI="$MANAGED_BIN_DIR/tree-sitter"
 TREE_SITTER_CLI_SOURCE="${SEMIDX_TREE_SITTER_CLI_PATH:-}"
+RUNTIME_REPO="${SEMIDX_TREE_SITTER_RUNTIME_REPO:-https://github.com/tree-sitter/tree-sitter.git}"
+# v0.26.3
+RUNTIME_REF="${SEMIDX_TREE_SITTER_RUNTIME_REF:-cd4b6e2ef996d4baca12caadb78dffc8b55bc869}"
 TRANSLATE_C_REPO="https://codeberg.org/ziglang/translate-c.git"
 TRANSLATE_C_REF="$(cat "$ROOT_DIR/scripts/tree-sitter-translate-c.rev")"
 ZIG_VERSION="$(cat "$ROOT_DIR/.zigversion")"
@@ -107,6 +110,9 @@ sync_checkout() {
   retry_download git -C "$dir" checkout --detach "$ref" >/dev/null
 }
 
+# The runtime that `build.zig` compiles beside the grammars.
+sync_checkout "tree-sitter-runtime" "$RUNTIME_REPO" "$RUNTIME_REF"
+
 for grammar in "${PRODUCT_GRAMMARS[@]}"; do
   case "$grammar" in
     tree-sitter-clojure) sync_checkout "$grammar" "$CLOJURE_REPO" "$CLOJURE_REF" ;;
@@ -190,6 +196,8 @@ echo "tree_sitter_elixir_grammar=$ELIXIR_PATH"
 echo "tree_sitter_kotlin_grammar=$KOTLIN_PATH"
 echo "tree_sitter_swift_grammar=$SWIFT_PATH"
 echo "tree_sitter_typescript_grammar=$TYPESCRIPT_PATH"
+echo "tree_sitter_runtime=$GRAMMARS_DIR/tree-sitter-runtime"
+echo "tree_sitter_runtime_ref=$RUNTIME_REF"
 echo "tree_sitter_clojure_ref=$CLOJURE_REF"
 echo "tree_sitter_java_ref=$JAVA_REF"
 echo "tree_sitter_zig_ref=$ZIG_REF"

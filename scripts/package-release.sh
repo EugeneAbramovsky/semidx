@@ -5,12 +5,11 @@
 #
 # The build reads only the committed tree of <rev> (default HEAD), exported
 # with `git archive`, so uncommitted files cannot reach the artifact. Parser
-# inputs are the local pinned grammar checkouts and the tree-sitter runtime
-# prefix, as for any build (ADR 002); nothing is fetched.
+# inputs are the local pinned grammar and tree-sitter runtime checkouts, as for
+# any build (ADR 002); nothing is fetched.
 #
 # Environment:
 #   SEMIDX_TREE_SITTER_GRAMMARS_DIR  grammar checkouts (default: <repo>/.tree-sitter-grammars)
-#   SEMIDX_TREE_SITTER_PREFIX        tree-sitter runtime prefix (default: /opt/homebrew/opt/tree-sitter)
 #
 # Output, under <dir> (default: <repo>/dist/<version>):
 #   semidx-<version>-macos-arm64.tar.gz         the release archive
@@ -22,7 +21,7 @@
 #   BUILD_INFO.txt                              inputs and digests of this build
 #
 # Requires git, zig (the exact `.zigversion`), shasum, bsdtar, gzip, otool,
-# vtool, lipo, codesign, ar and npm. A missing tool or a mismatched input
+# vtool, lipo, codesign and npm. A missing tool or a mismatched input
 # fails the run.
 
 set -eu
@@ -42,7 +41,7 @@ need() {
     command -v "$1" >/dev/null 2>&1 || fail "required tool not found: $1"
 }
 
-for tool in git zig shasum bsdtar gzip otool vtool lipo codesign npm ar; do need "$tool"; done
+for tool in git zig shasum bsdtar gzip otool vtool lipo codesign npm; do need "$tool"; done
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd -P)
@@ -70,12 +69,14 @@ actual_zig=$(zig version)
 [ "$pinned_zig" = "$actual_zig" ] || fail "zig $actual_zig does not match .zigversion $pinned_zig at $commit"
 
 grammars_dir=${SEMIDX_TREE_SITTER_GRAMMARS_DIR:-$repo_root/.tree-sitter-grammars}
-ts_prefix=${SEMIDX_TREE_SITTER_PREFIX:-/opt/homebrew/opt/tree-sitter}
+ts_source="$grammars_dir/tree-sitter-runtime"
 [ -d "$grammars_dir" ] || fail "grammar directory not found: $grammars_dir (run scripts/setup-tree-sitter-grammars.sh)"
-[ -f "$ts_prefix/lib/libtree-sitter.a" ] || fail "no lib/libtree-sitter.a under $ts_prefix"
-[ -f "$ts_prefix/LICENSE" ] || fail "no LICENSE under $ts_prefix"
-ts_prefix_real=$(CDPATH= cd -- "$ts_prefix" && pwd -P)
-ts_version=$(basename "$ts_prefix_real")
+[ -f "$ts_source/LICENSE" ] || fail "no tree-sitter runtime checkout: $ts_source (run scripts/setup-tree-sitter-grammars.sh)"
+[ -f "$ts_source/lib/src/unicode/LICENSE" ] || fail "no Unicode license in $ts_source"
+ts_version=$(sed -n 's/^VERSION := //p' "$ts_source/Makefile")
+[ -n "$ts_version" ] || fail "no VERSION in $ts_source/Makefile"
+# A prefix from the environment would replace the pinned runtime in the build.
+unset SEMIDX_TREE_SITTER_PREFIX
 zig_license="$(dirname "$(command -v zig)")/LICENSE"
 [ -f "$zig_license" ] || fail "no LICENSE next to the zig binary: $zig_license"
 
@@ -99,6 +100,11 @@ pinned() {
     sed -n "s/^$1=\"\${[A-Z_]*:-\([^}]*\)}\"\$/\1/p" "$setup_script"
 }
 
+ts_ref=$(pinned RUNTIME_REF)
+[ -n "$ts_ref" ] || fail "no pinned RUNTIME_REF in the setup script at $commit"
+[ "$(git -C "$ts_source" rev-parse HEAD)" = "$ts_ref" ] || fail "the tree-sitter runtime is not at the pinned $ts_ref"
+[ -z "$(git -C "$ts_source" status --porcelain)" ] || fail "the tree-sitter runtime has local changes"
+
 grammars="clojure java zig python elixir kotlin swift typescript"
 for lang in $grammars; do
     upper=$(echo "$lang" | tr '[:lower:]' '[:upper:]')
@@ -115,18 +121,6 @@ for lang in $grammars; do
     [ -z "$(git -C "$dir" status --porcelain)" ] || fail "tree-sitter-$lang has local changes"
 done
 
-# The linked runtime must not require a newer macOS than the release claims.
-mkdir "$work/ts-objects"
-(cd "$work/ts-objects" && ar x "$ts_prefix/lib/libtree-sitter.a")
-ts_minos=$(vtool -show-build "$work"/ts-objects/*.o | sed -n 's/^ *minos //p' | sort -u)
-[ "$(echo "$ts_minos" | wc -l | tr -d ' ')" = "1" ] || fail "libtree-sitter.a objects disagree on minos: $ts_minos"
-# An empty or malformed value would pass the comparison below.
-printf '%s\n' "$ts_minos" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$' ||
-    fail "libtree-sitter.a objects carry no valid minos: '$ts_minos'"
-newer=$(printf '%s\n%s\n' "$ts_minos" "$min_macos" | awk -F. '
-    NR == 1 { a = $1 * 1000 + $2 } NR == 2 { b = $1 * 1000 + $2 } END { print (a > b) ? "yes" : "no" }')
-[ "$newer" = "no" ] || fail "libtree-sitter.a needs macOS $ts_minos, newer than $min_macos"
-
 # --- Build -----------------------------------------------------------------
 
 mkdir "$work/src"
@@ -137,7 +131,6 @@ git -C "$repo_root" archive --format=tar "$commit" | (cd "$work/src" && bsdtar -
         -Doptimize=ReleaseSafe \
         -Dtarget="$target_triple" \
         -Dgrammars-dir="$grammars_dir" \
-        -Dtree-sitter-prefix="$ts_prefix" \
         --prefix "$work/zig-out" \
         --cache-dir "$work/cache"
 )
@@ -179,7 +172,13 @@ notices="$work/THIRD_PARTY_NOTICES.md"
     echo "Source: https://github.com/tree-sitter/tree-sitter"
     echo
     echo '```text'
-    cat "$ts_prefix/LICENSE"
+    cat "$ts_source/LICENSE"
+    echo '```'
+    echo
+    echo "### Unicode data files in the runtime"
+    echo
+    echo '```text'
+    cat "$ts_source/lib/src/unicode/LICENSE"
     echo '```'
     for lang in $grammars; do
         upper=$(echo "$lang" | tr '[:lower:]' '[:upper:]')
@@ -417,7 +416,7 @@ EOF
     echo "target: $target_triple (ReleaseSafe)"
     echo "binary minos: $bin_minos"
     echo "zig: $actual_zig"
-    echo "tree-sitter runtime: $ts_version ($ts_prefix_real, minos $ts_minos)"
+    echo "tree-sitter runtime: $ts_version ($ts_ref)"
     for lang in $grammars; do
         upper=$(echo "$lang" | tr '[:lower:]' '[:upper:]')
         echo "tree-sitter-$lang: $(pinned "${upper}_REF")"

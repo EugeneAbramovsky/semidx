@@ -6,6 +6,11 @@
 const std = @import("std");
 const mcp = @import("semidx_mcp");
 
+/// A stripped build cannot name functions in a crash report. It still prints
+/// their addresses, which lead to the functions in an unstripped build of the
+/// same commit (ADR 033).
+pub const std_options: std.Options = .{ .allow_stack_tracing = true };
+
 const usage =
     \\usage: semidx-mcp [--root <dir>] [--kotlin-closed-root <dir>]... [--clojure-closed-root <dir>]
     \\                  [--allow-evidence-text] [--call-path-max-candidates <n>] [--version]

@@ -3,14 +3,12 @@
 #
 # Usage: scripts/setup-linux-ci.sh <dir> [--zig-only]
 #
-# Downloads the Zig release named in .zigversion and checks it against the
-# digest pinned below, builds the tree-sitter runtime from its pinned commit
-# into <dir>/tree-sitter, and runs scripts/setup-tree-sitter-grammars.sh. This
-# is the only step of a verification run that uses the network. `--zig-only`
-# stops after Zig: the shared core needs no parser input.
+# Downloads the Zig release named in .zigversion into <dir>, checks it against
+# the digest pinned below, and runs scripts/setup-tree-sitter-grammars.sh. This is
+# the only step of a verification run that uses the network. `--zig-only` stops
+# after Zig: the shared core needs no parser input.
 #
-# Prints the environment the build needs. In GitHub Actions it also writes it to
-# GITHUB_ENV and GITHUB_PATH.
+# Prints where Zig is. In GitHub Actions it also adds it to GITHUB_PATH.
 #
 # Requires curl, git, sha256sum, shuf, tar and xz.
 set -euo pipefail
@@ -37,10 +35,6 @@ case "$ZIG_VERSION/$MACHINE" in
   0.17.1/aarch64) ZIG_SHA256=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795 ;;
   *) echo "error: no pinned digest for Zig $ZIG_VERSION on $MACHINE" >&2; exit 1 ;;
 esac
-
-# tree-sitter v0.26.3, the runtime version the macOS release links.
-RUNTIME_REPO="https://github.com/tree-sitter/tree-sitter.git"
-RUNTIME_REF="cd4b6e2ef996d4baca12caadb78dffc8b55bc869"
 
 ZIG_NAME="zig-$MACHINE-linux-$ZIG_VERSION"
 ZIG_ARCHIVE="$OUT_DIR/$ZIG_NAME.tar.xz"
@@ -78,25 +72,4 @@ if [[ -n "${GITHUB_PATH:-}" ]]; then
 fi
 [[ -z "$ZIG_ONLY" ]] || exit 0
 
-git init -q "$OUT_DIR/tree-sitter-source"
-for attempt in 1 2 3; do
-  if git -C "$OUT_DIR/tree-sitter-source" fetch -q --depth 1 "$RUNTIME_REPO" "$RUNTIME_REF"; then break; fi
-  echo "warning: download attempt $attempt of 3 failed: $RUNTIME_REPO" >&2
-  [[ "$attempt" -lt 3 ]] || exit 1
-  sleep $((attempt * 5))
-done
-git -C "$OUT_DIR/tree-sitter-source" checkout -q --detach FETCH_HEAD
-PREFIX="$OUT_DIR/tree-sitter"
-mkdir -p "$PREFIX/include" "$PREFIX/lib"
-cp -R "$OUT_DIR/tree-sitter-source/lib/include/tree_sitter" "$PREFIX/include/"
-zig cc -O2 -std=c11 -D_POSIX_C_SOURCE=200112L -D_DEFAULT_SOURCE \
-  -I "$OUT_DIR/tree-sitter-source/lib/include" -I "$OUT_DIR/tree-sitter-source/lib/src" \
-  -c "$OUT_DIR/tree-sitter-source/lib/src/lib.c" -o "$OUT_DIR/tree-sitter-runtime.o"
-zig ar rcs "$PREFIX/lib/libtree-sitter.a" "$OUT_DIR/tree-sitter-runtime.o"
-
 "$ROOT_DIR/scripts/setup-tree-sitter-grammars.sh"
-
-echo "export SEMIDX_TREE_SITTER_PREFIX=$PREFIX"
-if [[ -n "${GITHUB_ENV:-}" ]]; then
-  echo "SEMIDX_TREE_SITTER_PREFIX=$PREFIX" >> "$GITHUB_ENV"
-fi

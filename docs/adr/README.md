@@ -52,3 +52,4 @@ The status column repeats each record's frontmatter `status`;
 | [030](030_on_demand_language_packages.md) | proposed | Discover And Activate Language Analyzer Packages On Demand |
 | [031](031_resolve_zig_container_qualified_and_typed_receiver_calls.md) | accepted | Resolve Zig Container-Qualified And Typed Receiver Calls |
 | [032](032_add_minimal_typescript_frontend.md) | accepted | Add A Minimal TypeScript Frontend |
+| [033](033_distribute_static_binaries_for_several_platforms.md) | accepted | Distribute Static Binaries For Several Platforms |

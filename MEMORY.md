@@ -78,9 +78,11 @@ documents that own history, rationale, and evidence.
   printed observations only. It is not a release and not part of
   `zig build test`.
 - Full build prerequisites are local. `./scripts/setup-tree-sitter-grammars.sh`
-  prepares the pinned grammars and `translate-c` for the pinned compiler.
-  The build generates bindings from the tree-sitter installation selected
-  according to [ADR 002](docs/adr/002_local_tree_sitter_parser_dependency.md).
+  prepares the pinned grammars, the pinned tree-sitter runtime source, and
+  `translate-c` for the pinned compiler. `build.zig` compiles the runtime for the
+  target and generates bindings from its header, unless `-Dtree-sitter-prefix`
+  names an installed one ([ADR 002](docs/adr/002_local_tree_sitter_parser_dependency.md),
+  [ADR 033](docs/adr/033_distribute_static_binaries_for_several_platforms.md)).
   `build.zig.zon` declares no fetched dependencies.
 - `src/core/` is parser-free Zig core: model, strings, source registry,
   frontend contract, graph, dependencies, reconcile, and index orchestration.
