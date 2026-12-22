@@ -1,36 +1,44 @@
 #!/bin/sh
-# Build and package one macOS arm64 release of semidx-mcp.
+# Build and package one release of semidx-mcp for every supported platform.
 #
 # Usage: scripts/package-release.sh [--commit <rev>] [--out <dir>]
 #
 # The build reads only the committed tree of <rev> (default HEAD), exported
 # with `git archive`, so uncommitted files cannot reach the artifact. Parser
 # inputs are the local pinned grammar and tree-sitter runtime checkouts, as for
-# any build (ADR 002); nothing is fetched.
+# any build (ADR 002, ADR 033); nothing is fetched.
 #
 # Environment:
 #   SEMIDX_TREE_SITTER_GRAMMARS_DIR  grammar checkouts (default: <repo>/.tree-sitter-grammars)
 #
-# Output, under <dir> (default: <repo>/dist/<version>):
-#   semidx-<version>-macos-arm64.tar.gz         the release archive
-#   semidx-<version>-macos-arm64.tar.gz.sha256  its SHA-256, in `shasum` format
-#   semidx-<version>.tgz                        the npm package with the same binary
-#   semidx.rb                                   the Homebrew formula for the release URL
-#   semidx.local.rb                             the same formula reading the local archive
+# Output, under <dir> (default: <repo>/dist/<version>), for each <platform> of
+# macos-arm64, linux-x64 and linux-arm64:
+#   semidx-<version>-<platform>.tar.gz          the release archive
+#   semidx-<version>-<platform>.tar.gz.sha256   its SHA-256, in `shasum` format
+#   semidx-<os>-<cpu>-<version>.tgz             the npm package holding its binary
+# and once:
+#   semidx-<version>.tgz                        the npm package with the launcher
+#   semidx.rb                                   the Homebrew formula for the release URLs
+#   semidx.local.rb                             the same formula reading the local archives
 #   server.json                                 the MCP Registry manifest
 #   BUILD_INFO.txt                              inputs and digests of this build
 #
-# Requires git, zig (the exact `.zigversion`), shasum, bsdtar, gzip, otool,
-# vtool, lipo, codesign and npm. A missing tool or a mismatched input
+# A Linux binary cannot run on the build host, so it is checked statically here;
+# running it belongs to the release qualification.
+#
+# Requires git, zig (the exact `.zigversion`), shasum, bsdtar, gzip, file,
+# otool, vtool, lipo, codesign and npm. A missing tool or a mismatched input
 # fails the run.
 
 set -eu
 
 repo_url="https://github.com/EugeneAbramovsky/semidx"
 registry_name="io.github.EugeneAbramovsky/semidx"
-target_triple="aarch64-macos.15.0"
 min_macos="15.0"
 homebrew_macos="sequoia"
+# <platform>:<zig target>:<npm os>:<npm cpu>. The Linux binaries are static and
+# carry no debug information (ADR 033).
+platforms="macos-arm64:aarch64-macos.15.0:darwin:arm64 linux-x64:x86_64-linux-musl:linux:x64 linux-arm64:aarch64-linux-musl:linux:arm64"
 
 fail() {
     echo "package-release: $*" >&2
@@ -41,7 +49,7 @@ need() {
     command -v "$1" >/dev/null 2>&1 || fail "required tool not found: $1"
 }
 
-for tool in git zig shasum bsdtar gzip otool vtool lipo codesign npm; do need "$tool"; done
+for tool in git zig shasum bsdtar gzip file otool vtool lipo codesign npm; do need "$tool"; done
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd -P)
@@ -52,7 +60,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --commit) [ $# -ge 2 ] || fail "--commit needs a revision"; rev=$2; shift 2 ;;
         --out) [ $# -ge 2 ] || fail "--out needs a directory"; out_dir=$2; shift 2 ;;
-        -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) fail "unknown argument: $1" ;;
     esac
 done
@@ -90,6 +98,16 @@ out_dir=$(CDPATH= cd -- "$out_dir" && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/semidx-package.XXXXXX")
 trap 'rm -rf "$work"' EXIT INT TERM
 
+# The fields of one entry of $platforms.
+split_platform() {
+    platform=${1%%:*}
+    rest=${1#*:}
+    target=${rest%%:*}
+    rest=${rest#*:}
+    npm_os=${rest%%:*}
+    npm_cpu=${rest#*:}
+}
+
 # --- Parser inputs ---------------------------------------------------------
 
 setup_script="$work/setup-tree-sitter-grammars.sh"
@@ -125,31 +143,59 @@ done
 
 mkdir "$work/src"
 git -C "$repo_root" archive --format=tar "$commit" | (cd "$work/src" && bsdtar -xf -)
-(
-    cd "$work/src"
-    zig build install \
-        -Doptimize=ReleaseSafe \
-        -Dtarget="$target_triple" \
-        -Drelease-time="$commit_time" \
-        -Dgrammars-dir="$grammars_dir" \
-        --prefix "$work/zig-out" \
-        --cache-dir "$work/cache"
-)
-binary="$work/zig-out/bin/semidx-mcp"
-[ -x "$binary" ] || fail "build produced no semidx-mcp"
+launcher="$work/src/packaging/npm/semidx-mcp.js"
+[ -f "$launcher" ] || fail "no npm launcher at packaging/npm/semidx-mcp.js in $commit"
 
-# --- Check the binary ------------------------------------------------------
+for entry in $platforms; do
+    split_platform "$entry"
+    strip=false
+    [ "$npm_os" = "linux" ] && strip=true
+    (
+        cd "$work/src"
+        zig build install \
+            -Doptimize=ReleaseSafe \
+            -Dtarget="$target" \
+            -Dstrip="$strip" \
+            -Drelease-time="$commit_time" \
+            -Dgrammars-dir="$grammars_dir" \
+            --prefix "$work/out-$platform" \
+            --cache-dir "$work/cache"
+    ) || fail "the build for $target failed"
+    [ -x "$work/out-$platform/bin/semidx-mcp" ] || fail "the build for $target produced no semidx-mcp"
+done
 
-[ "$(lipo -archs "$binary")" = "arm64" ] || fail "semidx-mcp is not arm64-only: $(lipo -archs "$binary")"
-bin_minos=$(vtool -show-build "$binary" | sed -n 's/^ *minos //p')
-[ "$bin_minos" = "$min_macos" ] || fail "semidx-mcp minos is $bin_minos, expected $min_macos"
-otool -L "$binary" | tail -n +2 | awk '{ print $1 }' >"$work/dylibs"
-if grep -v '^/usr/lib/' "$work/dylibs" >/dev/null; then
-    fail "semidx-mcp links a library outside /usr/lib: $(grep -v '^/usr/lib/' "$work/dylibs" | tr '\n' ' ')"
-fi
-codesign --verify "$binary" || fail "semidx-mcp has no valid code signature"
-reported=$("$binary" --version)
-[ "$reported" = "semidx-mcp $version" ] || fail "semidx-mcp --version reports '$reported', expected 'semidx-mcp $version'"
+# --- Check the binaries ----------------------------------------------------
+
+check_macos() {
+    [ "$(lipo -archs "$1")" = "arm64" ] || fail "semidx-mcp is not arm64-only: $(lipo -archs "$1")"
+    bin_minos=$(vtool -show-build "$1" | sed -n 's/^ *minos //p')
+    [ "$bin_minos" = "$min_macos" ] || fail "semidx-mcp minos is $bin_minos, expected $min_macos"
+    otool -L "$1" | tail -n +2 | awk '{ print $1 }' >"$work/dylibs"
+    if grep -v '^/usr/lib/' "$work/dylibs" >/dev/null; then
+        fail "semidx-mcp links a library outside /usr/lib: $(grep -v '^/usr/lib/' "$work/dylibs" | tr '\n' ' ')"
+    fi
+    codesign --verify "$1" || fail "semidx-mcp has no valid code signature"
+    reported=$("$1" --version)
+    [ "$reported" = "semidx-mcp $version" ] || fail "semidx-mcp --version reports '$reported', expected 'semidx-mcp $version'"
+}
+
+check_linux() {
+    described=$(file -b "$1")
+    case "$described" in
+        "ELF 64-bit LSB executable, $2,"*"statically linked"*stripped*) ;;
+        *) fail "$1 is not a static, stripped $2 executable: $described" ;;
+    esac
+}
+
+for entry in $platforms; do
+    split_platform "$entry"
+    case "$platform" in
+        macos-arm64) check_macos "$work/out-$platform/bin/semidx-mcp" ;;
+        linux-x64) check_linux "$work/out-$platform/bin/semidx-mcp" "x86-64" ;;
+        linux-arm64) check_linux "$work/out-$platform/bin/semidx-mcp" "ARM aarch64" ;;
+        *) fail "no binary check for $platform" ;;
+    esac
+done
 
 # --- Notices ---------------------------------------------------------------
 
@@ -205,36 +251,101 @@ notices="$work/THIRD_PARTY_NOTICES.md"
     done
 } >"$notices"
 
-# --- Release archive -------------------------------------------------------
+# --- Release archives and platform packages --------------------------------
 
-name="semidx-$version-macos-arm64"
-archive="$name.tar.gz"
-stage="$work/stage/$name"
-mkdir -p "$stage/bin"
-cp "$binary" "$stage/bin/semidx-mcp"
-chmod 0755 "$stage/bin/semidx-mcp"
-cp "$work/src/LICENSE" "$stage/LICENSE"
-cp "$notices" "$stage/THIRD_PARTY_NOTICES.md"
-chmod 0644 "$stage/LICENSE" "$stage/THIRD_PARTY_NOTICES.md"
-# Every entry carries the commit time, a fixed owner and a fixed order.
+# Every archive entry carries the commit time, a fixed owner and a fixed order.
 stamp=$(date -r "$commit_time" +%Y%m%d%H%M.%S)
-find "$work/stage" -exec touch -h -t "$stamp" {} +
-(
-    cd "$work/stage"
-    COPYFILE_DISABLE=1 bsdtar --format=ustar --uid 0 --gid 0 --uname "" --gname "" \
-        --no-xattrs --no-mac-metadata --no-recursion -cf - \
-        "$name" "$name/bin" "$name/bin/semidx-mcp" "$name/LICENSE" "$name/THIRD_PARTY_NOTICES.md"
-) | gzip -9n >"$out_dir/$archive"
-(cd "$out_dir" && shasum -a 256 "$archive" >"$archive.sha256")
-archive_sha=$(cut -d' ' -f1 "$out_dir/$archive.sha256")
-binary_sha=$(shasum -a 256 "$stage/bin/semidx-mcp" | cut -d' ' -f1)
+
+pack() {
+    npm pack "$1" --ignore-scripts --pack-destination "$out_dir" >"$work/npm-pack.log" 2>&1 ||
+        { cat "$work/npm-pack.log" >&2; fail "npm pack of $1 failed"; }
+}
+
+: >"$work/digests"
+for entry in $platforms; do
+    split_platform "$entry"
+    name="semidx-$version-$platform"
+    archive="$name.tar.gz"
+    stage="$work/stage-$platform/$name"
+    mkdir -p "$stage/bin"
+    cp "$work/out-$platform/bin/semidx-mcp" "$stage/bin/semidx-mcp"
+    chmod 0755 "$stage/bin/semidx-mcp"
+    cp "$work/src/LICENSE" "$stage/LICENSE"
+    cp "$notices" "$stage/THIRD_PARTY_NOTICES.md"
+    chmod 0644 "$stage/LICENSE" "$stage/THIRD_PARTY_NOTICES.md"
+    find "$work/stage-$platform" -exec touch -h -t "$stamp" {} +
+    (
+        cd "$work/stage-$platform"
+        COPYFILE_DISABLE=1 bsdtar --format=ustar --uid 0 --gid 0 --uname "" --gname "" \
+            --no-xattrs --no-mac-metadata --no-recursion -cf - \
+            "$name" "$name/bin" "$name/bin/semidx-mcp" "$name/LICENSE" "$name/THIRD_PARTY_NOTICES.md"
+    ) | gzip -9n >"$out_dir/$archive"
+    (cd "$out_dir" && shasum -a 256 "$archive" >"$archive.sha256")
+    archive_sha=$(cut -d' ' -f1 "$out_dir/$archive.sha256")
+    binary_sha=$(shasum -a 256 "$stage/bin/semidx-mcp" | cut -d' ' -f1)
+
+    package="semidx-$npm_os-$npm_cpu"
+    package_dir="$work/npm-$platform"
+    mkdir -p "$package_dir/bin"
+    cp "$stage/bin/semidx-mcp" "$package_dir/bin/semidx-mcp"
+    cp "$stage/LICENSE" "$stage/THIRD_PARTY_NOTICES.md" "$package_dir/"
+    cat >"$package_dir/package.json" <<EOF
+{
+  "name": "$package",
+  "version": "$version",
+  "description": "The semidx-mcp binary for $platform. Install the package semidx, which uses it.",
+  "license": "Apache-2.0",
+  "homepage": "$repo_url#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+$repo_url.git"
+  },
+  "files": ["bin/semidx-mcp", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md"],
+  "os": ["$npm_os"],
+  "cpu": ["$npm_cpu"],
+  "preferUnplugged": true,
+  "publishConfig": {
+    "access": "public",
+    "tag": "latest"
+  }
+}
+EOF
+    cat >"$package_dir/README.md" <<EOF
+# $package
+
+The native \`semidx-mcp\` $version binary for $platform. Install
+[\`semidx\`](https://www.npmjs.com/package/semidx) instead: it installs this
+package on $platform and starts the binary.
+EOF
+    pack "$package_dir"
+    package_tgz="$package-$version.tgz"
+    [ -f "$out_dir/$package_tgz" ] || fail "npm pack did not produce $package_tgz"
+    mkdir "$work/check-$platform"
+    bsdtar -xzf "$out_dir/$package_tgz" -C "$work/check-$platform"
+    packed_sha=$(shasum -a 256 "$work/check-$platform/package/bin/semidx-mcp" | cut -d' ' -f1)
+    [ "$packed_sha" = "$binary_sha" ] || fail "$package_tgz holds another binary than $archive"
+    package_sha=$(shasum -a 256 "$out_dir/$package_tgz" | cut -d' ' -f1)
+    echo "$platform $binary_sha $archive $archive_sha $package_tgz $package_sha" >>"$work/digests"
+done
+
+# The digest of one platform's archive, for the formula.
+archive_sha_of() {
+    awk -v p="$1" '$1 == p { print $4 }' "$work/digests"
+}
 
 # --- npm package -----------------------------------------------------------
 
 npm_dir="$work/npm"
 mkdir -p "$npm_dir/bin"
-cp "$stage/bin/semidx-mcp" "$npm_dir/bin/semidx-mcp"
-cp "$stage/LICENSE" "$stage/THIRD_PARTY_NOTICES.md" "$npm_dir/"
+cp "$launcher" "$npm_dir/bin/semidx-mcp.js"
+chmod 0755 "$npm_dir/bin/semidx-mcp.js"
+cp "$work/src/LICENSE" "$notices" "$npm_dir/"
+optional=""
+for entry in $platforms; do
+    split_platform "$entry"
+    optional="$optional${optional:+,}
+    \"semidx-$npm_os-$npm_cpu\": \"$version\""
+done
 cat >"$npm_dir/package.json" <<EOF
 {
   "name": "semidx",
@@ -252,11 +363,14 @@ cat >"$npm_dir/package.json" <<EOF
   "keywords": ["mcp", "mcp-server", "model-context-protocol", "claude-code", "codex", "antigravity", "ai-agents", "coding-agents", "ai-coding", "code-graph", "call-graph", "code-intelligence", "code-navigation", "code-analysis", "static-analysis", "tree-sitter", "local-first", "developer-tools"],
   "mcpName": "$registry_name",
   "bin": {
-    "semidx-mcp": "bin/semidx-mcp"
+    "semidx-mcp": "bin/semidx-mcp.js"
   },
-  "files": ["bin/semidx-mcp", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md"],
-  "os": ["darwin"],
-  "cpu": ["arm64"],
+  "files": ["bin/semidx-mcp.js", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md"],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {$optional
+  },
   "publishConfig": {
     "access": "public",
     "tag": "latest"
@@ -286,8 +400,8 @@ When no path can be proven, semidx says so instead of guessing.
 
 ## Quick Start
 
-You need a Mac with Apple silicon and macOS 15 or later. npm refuses the package
-on other platforms.
+You need macOS 15 or later on Apple silicon, or Linux on x86-64 or arm64. On
+other platforms the command says so and points to building from source.
 
 \`\`\`sh
 npm install -g semidx
@@ -325,35 +439,49 @@ Start your agent in that repository and name two functions of your own:
 Languages: Java, Kotlin, Swift, Python, Zig, Clojure, Elixir, and TypeScript,
 each with its own [scope and limits]($repo_url/blob/v$version/docs/spec/capability_matrix.md).
 
-This package installs the native \`semidx-mcp\` $version binary. The server needs
-no account or API key, and by default makes no network connections and returns
-no source text. Read more in the [project README]($repo_url#readme) and the
+This package installs the native \`semidx-mcp\` $version binary for your platform
+and a small Node launcher that starts it. The server needs no account or API
+key, and by default makes no network connections and returns no source text.
+Read more in the [project README]($repo_url#readme) and the
 [release notes]($repo_url/releases/tag/v$version).
 EOF
-npm pack "$npm_dir" --ignore-scripts --pack-destination "$out_dir" >"$work/npm-pack.log" 2>&1 ||
-    { cat "$work/npm-pack.log" >&2; fail "npm pack failed"; }
+pack "$npm_dir"
 npm_tgz="semidx-$version.tgz"
 [ -f "$out_dir/$npm_tgz" ] || fail "npm pack did not produce $npm_tgz"
 mkdir "$work/npm-check"
 bsdtar -xzf "$out_dir/$npm_tgz" -C "$work/npm-check"
-npm_binary_sha=$(shasum -a 256 "$work/npm-check/package/bin/semidx-mcp" | cut -d' ' -f1)
-[ "$npm_binary_sha" = "$binary_sha" ] || fail "npm package binary differs from the archive binary"
+[ -z "$(find "$work/npm-check/package" -name semidx-mcp -type f)" ] || fail "$npm_tgz holds a native binary"
+cmp -s "$work/npm-check/package/bin/semidx-mcp.js" "$launcher" || fail "$npm_tgz holds another launcher"
 npm_sha=$(shasum -a 256 "$out_dir/$npm_tgz" | cut -d' ' -f1)
 
 # --- Homebrew formula ------------------------------------------------------
 
+# $1 is the base address of the archives, without a trailing slash.
 write_formula() {
     cat <<EOF
 class Semidx < Formula
   desc "Local MCP server that traces call paths by file and line for coding agents"
   homepage "$repo_url"
-  url "$1"
   version "$version"
-  sha256 "$archive_sha"
   license "Apache-2.0"
 
-  depends_on arch: :arm64
-  depends_on macos: :$homebrew_macos
+  on_macos do
+    depends_on arch: :arm64
+    depends_on macos: :$homebrew_macos
+    url "$1/semidx-$version-macos-arm64.tar.gz"
+    sha256 "$(archive_sha_of macos-arm64)"
+  end
+
+  on_linux do
+    on_intel do
+      url "$1/semidx-$version-linux-x64.tar.gz"
+      sha256 "$(archive_sha_of linux-x64)"
+    end
+    on_arm do
+      url "$1/semidx-$version-linux-arm64.tar.gz"
+      sha256 "$(archive_sha_of linux-arm64)"
+    end
+  end
 
   def install
     bin.install "bin/semidx-mcp"
@@ -366,8 +494,8 @@ class Semidx < Formula
 end
 EOF
 }
-write_formula "$repo_url/releases/download/v$version/$archive" >"$out_dir/semidx.rb"
-write_formula "file://$out_dir/$archive" >"$out_dir/semidx.local.rb"
+write_formula "$repo_url/releases/download/v$version" >"$out_dir/semidx.rb"
+write_formula "file://$out_dir" >"$out_dir/semidx.local.rb"
 
 # --- MCP Registry manifest -------------------------------------------------
 
@@ -415,17 +543,22 @@ EOF
     echo "version: $version"
     echo "commit: $commit"
     echo "release time: $commit_time ($(date -u -r "$commit_time" +%Y-%m-%dT%H:%M:%SZ))"
-    echo "target: $target_triple (ReleaseSafe)"
-    echo "binary minos: $bin_minos"
     echo "zig: $actual_zig"
     echo "tree-sitter runtime: $ts_version ($ts_ref)"
     for lang in $grammars; do
         upper=$(echo "$lang" | tr '[:lower:]' '[:upper:]')
         echo "tree-sitter-$lang: $(pinned "${upper}_REF")"
     done
-    echo "linked libraries: $(tr '\n' ' ' <"$work/dylibs")"
-    echo "sha256 bin/semidx-mcp: $binary_sha"
-    echo "sha256 $archive: $archive_sha"
+    for entry in $platforms; do
+        split_platform "$entry"
+        echo "$platform: $target, ReleaseSafe; $(file -b "$work/out-$platform/bin/semidx-mcp" | cut -d, -f1-2)"
+    done
+    echo "macos-arm64 minos: $bin_minos; linked libraries: $(tr '\n' ' ' <"$work/dylibs")"
+    while read -r platform binary_sha archive archive_sha package_tgz package_sha; do
+        echo "sha256 $platform bin/semidx-mcp: $binary_sha"
+        echo "sha256 $archive: $archive_sha"
+        echo "sha256 $package_tgz: $package_sha"
+    done <"$work/digests"
     echo "sha256 $npm_tgz: $npm_sha"
 } >"$out_dir/BUILD_INFO.txt"
 
