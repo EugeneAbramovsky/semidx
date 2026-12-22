@@ -261,7 +261,45 @@ distilled from its release notes. It owns the change list; the
 and checksums and link to it, as the documentation policy now states. Stage 6
 dates the `0.2.0` section.
 
+## Stage 5: Publish, 2026-12-21 And 2026-12-22
+
+Status: complete. The operator authorized all four channels.
+
+`dev` was merged into `main` as `90eea2c`, whose tree equals `dev` at `f60b000`.
+The annotated tag `v0.2.0` points at `db52ab8`, the commit the packages were
+built from.
+
+| Channel | Publication | Public check |
+| --- | --- | --- |
+| GitHub | [`v0.2.0`](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.2.0), latest, not a prerelease, published 2026-12-22T07:46:16Z, with three archives and their checksums | Each archive downloaded without authentication equals the candidate byte for byte |
+| Homebrew | `homebrew-tap` commit `7a5980f` | Linux x86-64 and arm64 on GitHub's hosts and Ubuntu arm64 in Lima: `brew install`, `brew test`, session. macOS 15.0 guest: `brew upgrade` from the published `0.1.0` under a running `0.1.0` server, which kept answering |
+| npm | `semidx-darwin-arm64`, `semidx-linux-x64`, `semidx-linux-arm64`, then `semidx`, all `0.2.0` by `eugene.abramovsky`; `latest` and `preview` name `0.2.0` | Each registry `dist.shasum` equals its candidate tarball. `npm install -g semidx` and `npx semidx@0.2.0` on the macOS guest, Alpine arm64, Ubuntu arm64 (Node 18), and Ubuntu x86-64 (Rosetta) |
+| MCP Registry | `io.github.EugeneAbramovsky/semidx` `0.2.0`, published 2026-12-22T08:09:05Z | The public API returns it as active and latest, with the npm package `semidx` `0.2.0`; `0.1.0` stays listed |
+
+Every public install has the candidate digest of its platform and passed the
+TypeScript and Zig session.
+
+**Real x86-64.** A temporary workflow (`a853b1c`, removed in `8ead41c`) ran on
+GitHub's hosts: an AMD EPYC 7763 for x86-64 and a Neoverse-N2 for arm64. It
+downloaded the published archives, checked them against their `.sha256`, ran the
+session, and installed from the public tap. Both binaries had the candidate
+digests ([run 51003946241](https://github.com/EugeneAbramovsky/semidx/actions/runs/51003946241)).
+
+Notes:
+
+- npm publications now pass through a processing step. Each new version
+  appeared one to four minutes after `npm publish` returned. Each of the four
+  packages also lists a version `0.0.0-stage` that npm created during
+  processing, not this project; `semidx` gained one too. It was left alone.
+- The npm login and the registry token had expired. `npm login --auth-type=web`
+  failed inside a pseudo-terminal without a browser and succeeded in a visible
+  Terminal window. The three platform packages and the `preview` tag each asked
+  for a browser confirmation; `semidx` was accepted without one, within minutes
+  of the others.
+- The macOS guest prints Homebrew's Tier 2 notice for macOS 15.0, as in Stage 4.
+
 ## Next
 
-Stage 5 needs the operator's authorization naming the destinations, and the
-release notes for `0.2.0` first.
+Stage 6: align README, the MCP reference, the release notes, `MEMORY.md`, the
+roadmap, the backlog, and the capability matrix with the published release, and
+date the `0.2.0` section of `CHANGELOG.md`.
