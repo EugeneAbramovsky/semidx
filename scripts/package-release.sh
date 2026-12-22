@@ -360,7 +360,7 @@ cat >"$npm_dir/package.json" <<EOF
   "bugs": {
     "url": "$repo_url/issues"
   },
-  "keywords": ["mcp", "mcp-server", "model-context-protocol", "claude-code", "codex", "antigravity", "ai-agents", "coding-agents", "ai-coding", "code-graph", "call-graph", "code-intelligence", "code-navigation", "code-analysis", "static-analysis", "tree-sitter", "local-first", "developer-tools"],
+  "keywords": ["mcp", "mcp-server", "model-context-protocol", "claude-code", "codex", "antigravity", "ai-agents", "coding-agents", "ai-coding", "code-graph", "call-graph", "code-intelligence", "code-navigation", "code-analysis", "static-analysis", "typescript", "java", "kotlin", "python", "swift", "zig", "elixir", "clojure", "tree-sitter", "local-first", "developer-tools"],
   "mcpName": "$registry_name",
   "bin": {
     "semidx-mcp": "bin/semidx-mcp.js"
