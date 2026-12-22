@@ -29,6 +29,8 @@ pub const server_title = "semidx local MCP preview";
 /// The product version, from `build.zig.zon`. It versions the binary and its
 /// behavior, never the semantic contract, which stays unpublished.
 pub const product_version = @import("semidx_version").product_version;
+/// The commit time of a release build, or null for a source build.
+pub const release_time: ?i64 = @import("semidx_version").release_time;
 
 /// Messages longer than this are refused rather than buffered without bound.
 pub const max_message_bytes: usize = 1 << 20;

@@ -101,6 +101,18 @@ platforms, [build from source](#build-from-source).
   disk, nothing else to install. Dubbo's 4,050 Java files were ready in about
   five seconds on an Apple M4.
 
+## Updating
+
+`brew upgrade semidx` or `npm install -g semidx@latest` installs a new release;
+`brew outdated` and `npm outdated -g` show whether there is one, and the
+GitHub page can notify you of releases (Watch, then Custom, then Releases).
+
+semidx itself never goes online. A server that is already running keeps the old
+version until the agent restarts it, and says so: `semidx_health` and
+`semidx_sync` report that a different `semidx-mcp` is installed. A release
+build also reminds you, in `semidx_health`, to look for a newer release once it
+is 90 days old (`--update-reminder-days` changes that, and `0` turns it off).
+
 ## Languages
 
 Eight languages are built in. The

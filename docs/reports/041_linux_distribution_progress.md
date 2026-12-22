@@ -41,9 +41,60 @@ The operator added update notices to `0.2.0`. They are the new Stage 2, and the
 later stages moved by one. The last documentation commit of Stage 0, `1137f7e`,
 also passed all six Linux jobs.
 
+## Stage 1: Runtime And Binaries, 2026-12-21
+
+Status: done locally in `3f96027`. The x86-64 measurement is waiting for a push.
+
+- [ADR 033](../adr/033_distribute_static_binaries_for_several_platforms.md) records
+  the decisions. `build.zig` compiles the runtime from the checkout pinned in
+  `setup-tree-sitter-grammars.sh` (`cd4b6e2`, 0.26.3). An explicit prefix still
+  links an installed runtime; an incomplete one fails, and so does a missing
+  checkout. The macOS full lane and `preview-gate` pass with the compiled runtime.
+- Release builds for `x86_64-linux-musl`, `aarch64-linux-musl`, and
+  `aarch64-macos.15.0` with `-Dstrip=true`: 17.0, 16.4, and 16.2 MB, 2.7, 2.6, and
+  2.5 MB compressed. The macOS binary keeps `minos 15.0` and only `libSystem`.
+- The complete Dubbo graph (`semidx-dev`: 4,050 files, 29,531 definitions,
+  245,975 assertions) and every claim of every definition
+  (`semidx-claim-sample --size 100000000`) are byte-identical on Alpine arm64 and
+  macOS arm64: SHA-256 `9b659455…bc85c` and `e26e071f…b8283b`.
+- Allocators on Alpine arm64, ten runs each to the first `semidx_sync` answer on
+  Dubbo: 4.73 to 4.93 s with musl's allocator, 4.44 to 4.78 s with
+  `smp_allocator`, about 5 % apart. Far from the stop factor of 1.5, so the musl
+  allocator stays.
+- A stripped binary printed only "stack tracing is disabled" on a crash. With
+  `allow_stack_tracing` set in `src/mcp/main.zig` it prints addresses. A forced
+  `SIGSEGV` showed them 4 to 12 bytes from those of an unstripped build of the same
+  source, enough to find the function.
+- Finding, fixed: the runtime includes Unicode data files under their own license,
+  and the third-party notices of `0.1.0` and `0.1.0-preview.5` did not list it.
+  `package-release.sh` now does, and fails without it.
+- `setup-linux-ci.sh` no longer builds the runtime, and a new `static` job builds
+  and tests the stripped musl binaries.
+
+## Stage 2: Update Notices, 2026-12-21
+
+Status: done locally.
+
+- `src/mcp/updates.zig` finds the file the server was started from by its start
+  path, resolved against `PATH` for a bare name, and accepts it only if it is the
+  running executable. `semidx_health` reports `updates.running_binary` and
+  `updates.release`; `semidx_sync` adds `running_binary` when it is `replaced` or
+  `missing`. `--update-reminder-days` (default 90, `0` off) is in `--help`, and the
+  packaging script passes the commit time as `-Drelease-time`.
+- Unit tests: source build, fresh and old builds, the threshold day, a clock
+  before the release, a disabled reminder, UTC dates, a file replaced by rename, a
+  switched symlink, a removed file, an unknown start, and locating by path and by
+  `PATH`. A server test covers health and sync before and after a replacement,
+  and the smoke test checks the real process started by its path.
+- Real process: `semidx-mcp` started by name through a symlink on `PATH`, built
+  with a release time 100 days back. Health showed `current` and the reminder.
+  After the symlink was switched to another file, health and sync showed
+  `replaced` with the restart action, and later answers were unchanged.
+- Lanes on macOS: full and MCP pass; `preview-gate` 48 hard passes, no failure.
+- Not done yet: a real `brew upgrade` and `npm install -g` under a running server,
+  which need the new packages of Stage 3, and the same checks on Linux.
+
 ## Next
 
-Stage 1: write ADR 033, pin and build the tree-sitter runtime in `build.zig`,
-strip the release binaries, and compare Dubbo results across platforms.
-`setup-linux-ci.sh` builds the runtime itself for now. Remove that part when
-`build.zig` does it.
+Push the local commits, then read the x86-64 results of the temporary
+measurement workflow, record them, and remove that workflow. Then Stage 3.

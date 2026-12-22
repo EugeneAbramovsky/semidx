@@ -265,6 +265,10 @@ pub fn build(b: *std.Build) void {
     // imports the assembled index and nothing below it.
     const version_options = b.addOptions();
     version_options.addOption([]const u8, "product_version", manifest.version);
+    // Set by scripts/package-release.sh to the commit time of the release. A
+    // source build has none and gives no age reminder (Plan 041 Stage 2).
+    const release_time = b.option(i64, "release-time", "Release time of this build in seconds since 1970, for the update reminder (default: none)");
+    version_options.addOption(?i64, "release_time", release_time);
     // Without a repository root the dogfood tests in the MCP module skip; only
     // `zig build dogfood` sets one.
     const dogfood_failure_points = b.option(

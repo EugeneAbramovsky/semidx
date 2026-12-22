@@ -13,7 +13,8 @@ pub const std_options: std.Options = .{ .allow_stack_tracing = true };
 
 const usage =
     \\usage: semidx-mcp [--root <dir>] [--kotlin-closed-root <dir>]... [--clojure-closed-root <dir>]
-    \\                  [--allow-evidence-text] [--call-path-max-candidates <n>] [--version]
+    \\                  [--allow-evidence-text] [--call-path-max-candidates <n>]
+    \\                  [--update-reminder-days <n>] [--version]
     \\                  [--enable-jev-ranking --jev-endpoint <https-url>
     \\                   --jev-model <versioned-id> --jev-send <categories>]
     \\
@@ -30,6 +31,9 @@ const usage =
     \\  --call-path-max-candidates <n>
     \\                                lower the candidate budget of semidx_call_path; at
     \\                                least 1 and at most the qualified default
+    \\  --update-reminder-days <n>    days after its release at which a release build suggests
+    \\                                looking for a newer one, reported in semidx_health; 0 turns
+    \\                                the reminder off (default 90). semidx never checks online
     \\  --version                     print the product version to stdout and exit
     \\
     \\Optional Jev ranking projection (ADR 013; off by default, no outbound
@@ -72,7 +76,8 @@ pub fn main(init: std.process.Init) !void {
 
     var arguments = init.minimal.args.iterate();
     defer arguments.deinit();
-    _ = arguments.skip();
+    // The path the server was started with, for the replaced-binary notice.
+    const argv0 = arguments.next() orelse "";
     while (arguments.next()) |argument| {
         if (std.mem.eql(u8, argument, "--root")) {
             const root = arguments.next() orelse return fail(log, "--root needs a directory");
@@ -97,6 +102,10 @@ pub fn main(init: std.process.Init) !void {
                 return fail(log, null);
             }
             options.call_path = .{ .max_candidates = budget };
+        } else if (std.mem.eql(u8, argument, "--update-reminder-days")) {
+            const value = arguments.next() orelse return fail(log, "--update-reminder-days needs a number");
+            options.update_reminder_days = std.fmt.parseInt(u32, value, 10) catch
+                return fail(log, "--update-reminder-days needs a whole number of days");
         } else if (std.mem.eql(u8, argument, "--allow-evidence-text")) {
             options.evidence_text = true;
         } else if (std.mem.eql(u8, argument, "--enable-jev-ranking")) {
@@ -136,6 +145,16 @@ pub fn main(init: std.process.Init) !void {
             return fail(log, mcp.jev_consent.describe(err));
         };
         jev_api_key = key;
+    }
+
+    options.launch = try mcp.updates.locate(gpa, io, argv0, init.environ_map.get("PATH"));
+    defer switch (options.launch) {
+        .known => |known| gpa.free(known.path),
+        .unknown => {},
+    };
+    if (options.launch == .unknown) {
+        try log.print("semidx-mcp: an installed update will not be noticed: {s}\n", .{options.launch.unknown});
+        try log.flush();
     }
 
     var server = mcp.Server.init(gpa, io, options, log, jev_api_key) catch |err| {

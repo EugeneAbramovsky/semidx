@@ -76,13 +76,39 @@ libraries and needs no Zig, tree-sitter or Node at run time:
 | GitHub Release | `semidx-0.1.0-macos-arm64.tar.gz` and its `.sha256` from the [`v0.1.0` release](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.1.0) |
 | MCP Registry | `io.github.EugeneAbramovsky/semidx`, which points at the npm package |
 
-`semidx-mcp --version` prints `semidx-mcp 0.1.0`. npm refuses the
+`semidx-mcp --version` prints `semidx-mcp 0.1.0`. [Updates](#updates) says how
+to find and install a newer release. npm refuses the
 package on other platforms with `EBADPLATFORM`. The binary is ad hoc signed
 and not notarized: an archive downloaded with a web browser can be refused
 by Gatekeeper until its quarantine attribute is removed. The
 [release notes](../releases/v0.1.0.md) give the digests and the
 remedy. On any other platform, build from source; this release verifies
 only the macOS arm64 binary.
+
+## Updates
+
+semidx makes no network connection, so it cannot know that a newer release
+exists. Homebrew (`brew outdated semidx`, `brew upgrade semidx`), npm
+(`npm outdated -g semidx`, `npm install -g semidx@latest`), and release
+notifications on GitHub can.
+
+Installing a new version does not change a server that is already running: it
+keeps the old binary until its client starts it again. Every new session starts
+the installed version. `semidx_health` reports both things the server can know
+offline, under `updates`:
+
+- `running_binary`: whether the file the server was started from, by the path it
+  was started with, is still the one running. `state` is `current`, `replaced`
+  (another file is installed there, for example after `brew upgrade`), `missing`,
+  or `unknown` with a `reason` (the start path could not be determined). For
+  `replaced` and `missing` it adds a `message` and an `action`: restart the agent
+  or reconnect the server. `semidx_sync` adds the same object only in those two
+  states.
+- `release`: `released_at` and `age_days` of a release build, `reminder_days`, and
+  `reminder`, which is true from `reminder_days` days after the release and then
+  carries an `action`. A source build, or a clock set before the release, gives
+  null values and a `reason`. `--update-reminder-days <n>` sets the threshold
+  (default 90); `0` turns the reminder off.
 
 ## Build
 
@@ -333,7 +359,7 @@ defaults, and maxima the server validates.
 
 | Tool | Arguments (defaults) | Returns |
 | --- | --- | --- |
-| `semidx_health` | `detail` (`compact` or `full`) | Product version, root, snapshot revision, refresh recovery state (`recovery`: rebuild count, a rebuilt index awaiting publication, a rebuild still needed), unit counts by analysis state and language, entity and assertion counts, per-language parser availability and declared coverage, diagnostic counts, the last scan outcome, and whether evidence text is enabled. `full` adds `closed_roots`: for `kotlin` and `clojure`, whether the opt-in is `enabled` and each configured root of the published snapshot as `closed` or `open`. An open root carries a `reason` (`root_unavailable`, `unit_budget`, `scan_diagnostic`, `omitted_directory`, `java_input`, `pending_or_stale_unit` or `unclosed_unit`, first applicable in that order) and, when one is known, the byte-least root-relative `reason_path` behind it. A change on disk shows only after `semidx_sync` publishes it. |
+| `semidx_health` | `detail` (`compact` or `full`) | Product version, root, snapshot revision, refresh recovery state (`recovery`: rebuild count, a rebuilt index awaiting publication, a rebuild still needed), unit counts by analysis state and language, entity and assertion counts, per-language parser availability and declared coverage, diagnostic counts, the last scan outcome, whether evidence text is enabled, and `updates` (see [Updates](#updates)). `full` adds `closed_roots`: for `kotlin` and `clojure`, whether the opt-in is `enabled` and each configured root of the published snapshot as `closed` or `open`. An open root carries a `reason` (`root_unavailable`, `unit_budget`, `scan_diagnostic`, `omitted_directory`, `java_input`, `pending_or_stale_unit` or `unclosed_unit`, first applicable in that order) and, when one is known, the byte-least root-relative `reason_path` behind it. A change on disk shows only after `semidx_sync` publishes it. |
 | `semidx_outline` | `path_prefix` (a directory; omitted for the root), `language`, `limit` (100, max 1000 entries), `max_response_bytes`, `cursor` | The directories and files directly under `path_prefix`, sorted by name, with counts and no definitions. See [Outline](#outline). |
 | `semidx_repo_map` | `path_prefix`, `language`, `limit` (100, max 1000 files), `definitions_per_file` (50, max 500), `detail` (`compact`), `max_response_bytes`, `cursor` | Units sorted by path, each with its analysis state, diagnostic counts, and top-level definitions (definitions with an empty container path), plus the number of nested definitions. `path_prefix` is a plain string prefix of unit paths. `compact` gives each unit's `id`, `path`, `language`, and `analysis`, and each definition's `id`, `role`, `name`, `freshness`, and `range` lines; `full` gives the unit's revisions and entity id and each definition as an entity with its `evidence`. |
 | `semidx_find_definitions` | `name`, `path`, `language`, `role`, `freshness` (`current`), `resolution` (`any`), `limit` (50, max 500), `max_response_bytes`, `cursor` | Definitions matching every given filter, each with its existence claim's resolution, producer, and freshness. `snapshot.token` binds the returned ids to this snapshot and process for `semidx_call_path`. |

@@ -130,6 +130,7 @@ git -C "$repo_root" archive --format=tar "$commit" | (cd "$work/src" && bsdtar -
     zig build install \
         -Doptimize=ReleaseSafe \
         -Dtarget="$target_triple" \
+        -Drelease-time="$commit_time" \
         -Dgrammars-dir="$grammars_dir" \
         --prefix "$work/zig-out" \
         --cache-dir "$work/cache"
@@ -413,6 +414,7 @@ EOF
 {
     echo "version: $version"
     echo "commit: $commit"
+    echo "release time: $commit_time ($(date -u -r "$commit_time" +%Y-%m-%dT%H:%M:%SZ))"
     echo "target: $target_triple (ReleaseSafe)"
     echo "binary minos: $bin_minos"
     echo "zig: $actual_zig"

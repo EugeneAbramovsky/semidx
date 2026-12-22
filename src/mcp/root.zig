@@ -25,6 +25,7 @@ pub const jev_consent = @import("jev_consent.zig");
 pub const jev = @import("jev.zig");
 pub const sync = @import("sync.zig");
 pub const call_path = @import("call_path.zig");
+pub const updates = @import("updates.zig");
 
 const model = semidx.model;
 
@@ -54,6 +55,12 @@ pub const Options = struct {
     /// not offer it (Plan 032). Null hides the tool from discovery and
     /// invocation, and leaves `snapshot.token` out of every result.
     call_path: ?tools.CallPathLimits = null,
+    /// The file this process was started from, for the replaced-binary notice.
+    launch: updates.Launch = .{ .unknown = "the server was not started by semidx-mcp" },
+    /// `--update-reminder-days`; 0 turns the age reminder off.
+    update_reminder_days: u32 = updates.default_reminder_days,
+    /// The release time the age reminder counts from. Tests replace it.
+    release_time: ?i64 = protocol.release_time,
 };
 
 const instructions = "semidx answers from an in-memory semantic graph of the configured root. " ++
@@ -521,6 +528,17 @@ pub const Server = struct {
                 .destination_origin = consent.origin,
                 .model = consent.model,
             } else null,
+            .updates = self.updateStatus(),
+        };
+    }
+
+    fn updateStatus(self: *Server) tools.UpdateStatus {
+        return .{
+            .launch = self.options.launch,
+            .binary = updates.check(self.io, self.options.launch),
+            .release_time = self.options.release_time,
+            .now_s = Io.Timestamp.now(self.io, .real).toSeconds(),
+            .reminder_days = self.options.update_reminder_days,
         };
     }
 
@@ -598,6 +616,12 @@ pub const Server = struct {
         try tools.writeUnitCounts(ctx, s);
         try s.objectField("diagnostics");
         try tools.writeDiagnosticCounts(ctx, s, null);
+        // Only news: a server whose file is unchanged says nothing here.
+        const update_status = self.updateStatus();
+        if (update_status.binary == .replaced or update_status.binary == .missing) {
+            try s.objectField("running_binary");
+            try tools.writeRunningBinary(s, update_status);
+        }
         try s.endObject();
     }
 
@@ -3258,6 +3282,7 @@ test {
     _ = stdio;
     _ = tools;
     _ = call_path;
+    _ = updates;
 }
 
 /// The value of one extension label on a serialized definition.
@@ -3341,6 +3366,11 @@ test "the java class-shape and modifier labels reach a tool result" {
 }
 
 /// Sends one `tools/call` to `server` and returns its `result`.
+/// The structured result of one successful tool call.
+fn structuredResult(server: *Server, arena: Allocator, name: []const u8, arguments: []const u8) !std.json.ObjectMap {
+    return (try callServerTool(server, arena, name, arguments)).get("structuredContent").?.object;
+}
+
 fn callServerTool(server: *Server, arena: Allocator, name: []const u8, arguments: []const u8) !std.json.ObjectMap {
     const line = try std.fmt.allocPrint(arena, "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{" ++
         "{s},\"name\":\"{s}\",\"arguments\":{s}}}}}", .{ modern_meta, name, arguments });
@@ -3591,11 +3621,79 @@ test "full semidx_health names the typescript rules and extensions, reports unav
         .recovery = .{ .rebuilds = 0, .rebuilt_index_unpublished = false, .needs_rebuild = false },
         .outbound_projection = null,
         .closed_roots = server.closed_roots.report,
+        .updates = server.updateStatus(),
     });
     const unavail_parsed = try std.json.parseFromSliceLeaky(std.json.Value, arena, unavail_out.written(), .{});
     const unavail_ts = unavail_parsed.object.get("languages").?.array.items[0].object.get("parser").?.object;
     try testing.expect(!unavail_ts.get("available").?.bool);
     try testing.expect(std.mem.indexOf(u8, unavail_ts.get("error").?.string, "no typescript") != null);
+}
+
+test "semidx_health reports update notices, and semidx_sync only a replaced binary" {
+    var arena_state = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "greeter.zig", .data = "pub fn greet() void {}\n" });
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "semidx-mcp", .data = "the installed file" });
+    const root = try tmp.dir.realPathFileAlloc(test_io, ".", arena);
+    const binary = try std.fs.path.join(arena, &.{ root, "semidx-mcp" });
+    const stat = try tmp.dir.statFile(test_io, "semidx-mcp", .{});
+    const now_s = Io.Timestamp.now(test_io, .real).toSeconds();
+
+    // A source build that cannot name its file: no notice, and the reasons say why.
+    {
+        var log: Writer.Allocating = .init(arena);
+        var server = try Server.init(testing.allocator, test_io, .{ .root = root, .release_time = null }, &log.writer, null);
+        defer server.deinit();
+        const health = try structuredResult(&server, arena, "semidx_health", "{}");
+        const found = health.get("updates").?.object;
+        const running = found.get("running_binary").?.object;
+        try testing.expectEqualStrings("unknown", running.get("state").?.string);
+        try testing.expect(running.get("reason") != null and running.get("action") == null);
+        const release = found.get("release").?.object;
+        try testing.expect(release.get("released_at").? == .null and release.get("age_days").? == .null);
+        try testing.expectEqualStrings("a source build carries no release time", release.get("reason").?.string);
+        try testing.expect(!release.get("reminder").?.bool);
+        const synced = try structuredResult(&server, arena, "semidx_sync", "{}");
+        try testing.expect(synced.get("running_binary") == null);
+    }
+
+    // An old release build started from a file that is then replaced.
+    var log: Writer.Allocating = .init(arena);
+    var server = try Server.init(testing.allocator, test_io, .{
+        .root = root,
+        .release_time = now_s - 120 * std.time.s_per_day,
+        .launch = .{ .known = .{ .path = binary, .identity = .{
+            .inode = stat.inode,
+            .size = stat.size,
+            .mtime = stat.mtime.toNanoseconds(),
+        } } },
+    }, &log.writer, null);
+    defer server.deinit();
+
+    const before = (try structuredResult(&server, arena, "semidx_health", "{}")).get("updates").?.object;
+    try testing.expectEqualStrings("current", before.get("running_binary").?.object.get("state").?.string);
+    const release = before.get("release").?.object;
+    try testing.expectEqual(@as(i64, 120), release.get("age_days").?.integer);
+    try testing.expectEqual(@as(i64, updates.default_reminder_days), release.get("reminder_days").?.integer);
+    try testing.expect(release.get("reminder").?.bool);
+    try testing.expectEqualStrings(updates.update_action, release.get("action").?.string);
+    try testing.expect((try structuredResult(&server, arena, "semidx_sync", "{}")).get("running_binary") == null);
+
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "semidx-mcp.new", .data = "the next installed file" });
+    try tmp.dir.rename("semidx-mcp.new", tmp.dir, "semidx-mcp", test_io);
+    const after = (try structuredResult(&server, arena, "semidx_health", "{}")).get("updates").?.object.get("running_binary").?.object;
+    try testing.expectEqualStrings("replaced", after.get("state").?.string);
+    try testing.expectEqualStrings(binary, after.get("path").?.string);
+    try testing.expectEqualStrings(updates.restart_action, after.get("action").?.string);
+    const synced = try structuredResult(&server, arena, "semidx_sync", "{}");
+    try testing.expectEqualStrings("replaced", synced.get("running_binary").?.object.get("state").?.string);
+    // Answers go on as before.
+    try testing.expect(synced.get("units") != null);
+    const found = try structuredResult(&server, arena, "semidx_find_definitions", "{\"name\":\"greet\"}");
+    try testing.expectEqual(@as(i64, 1), found.get("total").?.integer);
 }
 
 test "full semidx_health reports each opt-in closed root of the published snapshot as closed or open with its reason" {
