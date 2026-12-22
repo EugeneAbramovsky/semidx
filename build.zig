@@ -5,18 +5,34 @@ const manifest = @import("build.zig.zon");
 const translate_c_revision = std.mem.trim(u8, @embedFile("scripts/tree-sitter-translate-c.rev"), "\r\n");
 const tree_sitter_header = "include/tree_sitter/api.h";
 const tree_sitter_archive = "lib/libtree-sitter.a";
+/// Checkout of the runtime source under the grammars directory.
+const tree_sitter_checkout = "tree-sitter-runtime";
 
 /// Local parser dependency locations resolved at configure time.
 ///
-/// The slice keeps every parser dependency local and explicit: grammar C
-/// sources come from a pinned local checkout produced by
-/// `scripts/setup-tree-sitter-grammars.sh`, and the tree-sitter runtime comes
-/// from a local install prefix. Nothing is fetched during a build or during
-/// indexing.
+/// The slice keeps every parser dependency local and explicit: the grammar and
+/// runtime C sources come from pinned local checkouts produced by
+/// `scripts/setup-tree-sitter-grammars.sh`. Nothing is fetched during a build or
+/// during indexing.
 const ParserDeps = struct {
     grammars_dir: []const u8,
-    runtime_prefix: []const u8,
+    runtime: Runtime,
     translator_prefix: []const u8,
+
+    /// Where the header and the code of the runtime come from. Both always come
+    /// from the same place.
+    const Runtime = union(enum) {
+        /// The `lib` directory of the pinned checkout, compiled for the target.
+        source: []const u8,
+        /// An install prefix named by the caller, linked as it is.
+        prefix: []const u8,
+
+        fn root(self: Runtime) []const u8 {
+            return switch (self) {
+                inline else => |path| path,
+            };
+        }
+    };
 };
 
 /// Grammar checkouts compiled into the full lane, by directory name under the
@@ -74,12 +90,13 @@ pub fn build(b: *std.Build) void {
             \\tree-sitter parser dependencies were not found locally.
             \\
             \\The full build needs:
-            \\  1. pinned grammar sources and translate-c: run ./scripts/setup-tree-sitter-grammars.sh
+            \\  1. pinned grammar and runtime sources and translate-c: run
+            \\     ./scripts/setup-tree-sitter-grammars.sh
             \\     (override the location with -Dgrammars-dir=<path> or
             \\      SEMIDX_TREE_SITTER_GRAMMARS_DIR)
-            \\  2. tree_sitter/api.h and libtree-sitter.a from one tree-sitter install prefix
-            \\     (override the prefix with -Dtree-sitter-prefix=<path> or
-            \\      SEMIDX_TREE_SITTER_PREFIX)
+            \\  2. when -Dtree-sitter-prefix=<path> or SEMIDX_TREE_SITTER_PREFIX is set,
+            \\     include/tree_sitter/api.h and lib/libtree-sitter.a for the build target
+            \\     under that prefix
             \\
             \\`zig build test-core` still runs without parser dependencies.
         );
@@ -87,6 +104,9 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&fail.step);
         return;
     };
+
+    // On Linux debug information is part of the executable and doubles its size.
+    const strip = b.option(bool, "strip", "Leave debug information out of semidx-mcp (default: keep it)") orelse false;
 
     // The tree-sitter adapter is the only module that sees the C ABI.
     const tree_sitter = b.addModule("semidx_tree_sitter", .{
@@ -245,6 +265,10 @@ pub fn build(b: *std.Build) void {
     // imports the assembled index and nothing below it.
     const version_options = b.addOptions();
     version_options.addOption([]const u8, "product_version", manifest.version);
+    // Set by scripts/package-release.sh to the commit time of the release. A
+    // source build has none and gives no age reminder (Plan 041 Stage 2).
+    const release_time = b.option(i64, "release-time", "Release time of this build in seconds since 1970, for the update reminder (default: none)");
+    version_options.addOption(?i64, "release_time", release_time);
     // Without a repository root the dogfood tests in the MCP module skip; only
     // `zig build dogfood` sets one.
     const dogfood_failure_points = b.option(
@@ -328,6 +352,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("src/mcp/main.zig"),
             .target = target,
             .optimize = optimize,
+            .strip = strip,
             .link_libc = true,
             .imports = &.{
                 .{ .name = "semidx_mcp", .module = mcp },
@@ -497,11 +522,38 @@ fn addParserDeps(
     target: std.Build.ResolvedTarget,
     optimize: std.lang.Optimize,
 ) void {
-    const archive = b.pathJoin(&.{ deps.runtime_prefix, tree_sitter_archive });
-    module.addObjectFile(b.graph.cwdRelativePath(archive));
-    module.addIncludePath(b.graph.cwdRelativePath(b.pathJoin(&.{ deps.runtime_prefix, "include" })));
+    const runtime_root = deps.runtime.root();
+    switch (deps.runtime) {
+        .prefix => module.addObjectFile(b.graph.cwdRelativePath(b.pathJoin(&.{ runtime_root, tree_sitter_archive }))),
+        // A library of its own, so that the runtime's private headers stay off
+        // the include path of the grammars.
+        .source => {
+            const runtime = b.addLibrary(.{
+                .name = "tree-sitter",
+                .linkage = .static,
+                .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+            });
+            const src_dir = b.pathJoin(&.{ runtime_root, "src" });
+            runtime.root_module.addIncludePath(b.graph.cwdRelativePath(b.pathJoin(&.{ runtime_root, "include" })));
+            runtime.root_module.addIncludePath(b.graph.cwdRelativePath(src_dir));
+            // `lib.c` includes every other source file. The macros are the ones
+            // the upstream build sets.
+            runtime.root_module.addCSourceFile(.{
+                .file = b.graph.cwdRelativePath(b.pathJoin(&.{ src_dir, "lib.c" })),
+                .flags = &.{
+                    "-std=c11",
+                    "-fno-sanitize=undefined",
+                    "-D_POSIX_C_SOURCE=200112L",
+                    "-D_DEFAULT_SOURCE",
+                    "-D_DARWIN_C_SOURCE",
+                },
+            });
+            module.linkLibrary(runtime);
+        },
+    }
+    module.addIncludePath(b.graph.cwdRelativePath(b.pathJoin(&.{ runtime_root, "include" })));
 
-    // Translate the exact header paired with the linked archive in ADR 002.
+    // Translate the exact header paired with the linked runtime in ADR 002.
     const tool = b.pathJoin(&.{ deps.translator_prefix, "bin", "translate-c" });
     const translate = b.addRunFile(b.graph.cwdRelativePath(tool));
     translate.setName("translate tree-sitter api.h");
@@ -516,7 +568,7 @@ fn addParserDeps(
     }
     translate.addArgs(&.{ "--", "-resource-dir" });
     translate.addDirectoryArg(b.graph.cwdRelativePath(deps.translator_prefix));
-    const header = b.pathJoin(&.{ deps.runtime_prefix, tree_sitter_header });
+    const header = b.pathJoin(&.{ runtime_root, tree_sitter_header });
     translate.addFileArg(b.graph.cwdRelativePath(header));
     translate.addArgs(&.{ "-MD", "-MV", "-MF" });
     _ = translate.addDepFileOutputArg("tree_sitter_c.d");
@@ -564,7 +616,7 @@ fn resolveParserDeps(b: *std.Build) ?ParserDeps {
     const configured_prefix = b.option(
         []const u8,
         "tree-sitter-prefix",
-        "Install prefix of the tree-sitter runtime (expects include/ and lib/)",
+        "Link the tree-sitter runtime from this install prefix instead of compiling the pinned source (expects include/ and lib/ for the build target)",
     ) orelse b.graph.environ_map.get("SEMIDX_TREE_SITTER_PREFIX");
 
     for (grammar_checkouts) |grammar| {
@@ -578,24 +630,25 @@ fn resolveParserDeps(b: *std.Build) ?ParserDeps {
         if (!fileExists(b, b.pathJoin(&.{ translator_prefix, file }))) return null;
     }
 
-    const candidates: []const []const u8 = if (configured_prefix) |prefix|
-        &.{prefix}
+    // An explicit prefix that is incomplete fails. It never falls back to the
+    // checkout, so a build cannot quietly use another runtime than the one named.
+    const runtime: ParserDeps.Runtime = if (configured_prefix) |prefix|
+        .{ .prefix = prefix }
     else
-        &.{ "/opt/homebrew/opt/tree-sitter", "/opt/homebrew", "/usr/local", "/usr" };
-
-    for (candidates) |prefix| {
-        const header = b.pathJoin(&.{ prefix, tree_sitter_header });
-        const lib = b.pathJoin(&.{ prefix, tree_sitter_archive });
-        if (fileExists(b, header) and fileExists(b, lib)) {
-            return .{
-                .grammars_dir = grammars_dir,
-                .runtime_prefix = prefix,
-                .translator_prefix = translator_prefix,
-            };
-        }
+        .{ .source = b.pathJoin(&.{ grammars_dir, tree_sitter_checkout, "lib" }) };
+    const code = switch (runtime) {
+        .prefix => tree_sitter_archive,
+        .source => "src/lib.c",
+    };
+    for ([_][]const u8{ tree_sitter_header, code }) |file| {
+        if (!fileExists(b, b.pathJoin(&.{ runtime.root(), file }))) return null;
     }
 
-    return null;
+    return .{
+        .grammars_dir = grammars_dir,
+        .runtime = runtime,
+        .translator_prefix = translator_prefix,
+    };
 }
 
 fn pathFromRoot(b: *std.Build, path: []const u8) []const u8 {

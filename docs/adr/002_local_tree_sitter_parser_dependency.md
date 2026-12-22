@@ -4,7 +4,7 @@ doc_type: "adr"
 lifecycle: "accepted"
 status: "accepted"
 agent_action: "reference_for_context"
-updated: "2026-12-04"
+updated: "2026-12-21"
 ---
 
 # 002: Use Local Tree-sitter C Sources For Language Frontends
@@ -20,6 +20,11 @@ It does not decide which languages `semidx` supports, which is an open `SPEC.md`
 requirement.
 
 ## Decision
+
+[ADR 033](033_distribute_static_binaries_for_several_platforms.md) replaces the
+origin of the runtime below: since 2026-12-21 it is compiled from a pinned
+checkout, and an install prefix is used only when one is named. The rest of this
+record stands.
 
 Language frontends parse through the tree-sitter C ABI, behind one adapter
 module.

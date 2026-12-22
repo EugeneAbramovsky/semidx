@@ -226,7 +226,8 @@ against that compiler and its standard library.
 
 1. Record a baseline on the old compiler and read the target release notes for
    source, standard-library, build, and behavior changes. Validate the selected
-   official toolchain and update `.zigversion` and the manifest together.
+   official toolchain and update `.zigversion`, the manifest, and the pinned
+   Linux digests in `scripts/setup-linux-ci.sh` together.
 2. Check the pinned [binding generator](../../scripts/tree-sitter-translate-c.rev)
    against the new compiler. Run the setup script with the new compiler.
    Apply [ADR 002](../adr/002_local_tree_sitter_parser_dependency.md) when

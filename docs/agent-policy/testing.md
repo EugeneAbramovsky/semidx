@@ -4,7 +4,7 @@ doc_type: "policy"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-02"
+updated: "2026-12-21"
 ---
 
 # Testing and Verification Policy
@@ -101,6 +101,13 @@ Common lanes include:
 | Contract validation | No command. There is no public contract and no `contracts/` directory. | Record one here when a contract is published. |
 | Release gates | No single command, and no release automation. | A preview release candidate records the command set it ran in its release notes; `zig build preview-gate` is the habit-loop part of that set. |
 
+GitHub Actions runs the shared core, formatting, the full lane, and the habit
+loop gate on Ubuntu x86-64 and arm64 from cold caches
+([workflow](../../.github/workflows/verification.yml)): on every push to `dev` and
+`main`, on request, and, without the gate, on pull requests. The MCP lane also
+runs on both with the static musl binary that a release ships. The optimized
+scale lane and macOS stay local.
+
 Run the narrowest lane that can fail on the change: `zig build test-core` for
 shared-core edits, `zig build test` before any commit that touches a frontend,
 the adapter, the build, or a fixture.
@@ -121,12 +128,12 @@ requirement and risk analysis.
   slice requires none: the tests run with nothing else present. When one is
   chosen, record it here with how tests should detect and reuse a running
   instance instead of restarting it needlessly.
-- The build-time prerequisites are not services but local files: pinned
-  tree-sitter grammar sources from `./scripts/setup-tree-sitter-grammars.sh`, and
-  a tree-sitter runtime providing `tree_sitter/api.h` and `libtree-sitter.a`. A
-  missing one fails `zig build` with a message naming the fix; it never degrades
-  a lane silently. See
-  [ADR 002](../adr/002_local_tree_sitter_parser_dependency.md).
+- The build-time prerequisites are not services but local files: the pinned
+  tree-sitter grammar and runtime sources from
+  `./scripts/setup-tree-sitter-grammars.sh`. A missing one fails `zig build` with
+  a message naming the fix; it never degrades a lane silently. See
+  [ADR 002](../adr/002_local_tree_sitter_parser_dependency.md) and
+  [ADR 033](../adr/033_distribute_static_binaries_for_several_platforms.md).
 - Before running integration tests that depend on a local service, check whether
   an instance is already running.
 - If a local service must be restarted for a test, stop the existing instance

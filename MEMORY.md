@@ -78,9 +78,11 @@ documents that own history, rationale, and evidence.
   printed observations only. It is not a release and not part of
   `zig build test`.
 - Full build prerequisites are local. `./scripts/setup-tree-sitter-grammars.sh`
-  prepares the pinned grammars and `translate-c` for the pinned compiler.
-  The build generates bindings from the tree-sitter installation selected
-  according to [ADR 002](docs/adr/002_local_tree_sitter_parser_dependency.md).
+  prepares the pinned grammars, the pinned tree-sitter runtime source, and
+  `translate-c` for the pinned compiler. `build.zig` compiles the runtime for the
+  target and generates bindings from its header, unless `-Dtree-sitter-prefix`
+  names an installed one ([ADR 002](docs/adr/002_local_tree_sitter_parser_dependency.md),
+  [ADR 033](docs/adr/033_distribute_static_binaries_for_several_platforms.md)).
   `build.zig.zon` declares no fetched dependencies.
 - `src/core/` is parser-free Zig core: model, strings, source registry,
   frontend contract, graph, dependencies, reconcile, and index orchestration.
@@ -212,9 +214,20 @@ documents that own history, rationale, and evidence.
   `semidx` (`latest` and `preview`), Homebrew `eugeneabramovsky/tap/semidx`, and
   MCP Registry `io.github.EugeneAbramovsky/semidx`, built by
   `scripts/package-release.sh` ([Plan 040](docs/plans/040_release_0_1_0.md)).
-
-## What Does Not Exist
-
+- Linux is not shipped yet: the `0.2.0` candidate from `db52ab8` for macOS
+  arm64 and Linux x86-64 and arm64 is qualified, not published. `scripts/package-release.sh` builds `macos-arm64`,
+  `linux-x64`, and `linux-arm64` (static musl, stripped) from one commit: archives,
+  one npm package per platform, and `semidx`, whose command is a Node launcher
+  that starts the platform binary
+  ([ADR 033](docs/adr/033_distribute_static_binaries_for_several_platforms.md)).
+  `.github/workflows/verification.yml` runs the core, full, `preview-gate`, and
+  static-binary lanes on Ubuntu x86-64 and arm64 for pushes to `dev` and `main`
+  ([Plan 041](docs/plans/041_linux_distribution.md), then Windows in
+  [Plan 042](docs/plans/042_windows_distribution.md)).
+- `semidx_health` reports `updates`: whether the started file was replaced, and
+  the age of a release build with a reminder after `--update-reminder-days`
+  (default 90). No network access. pnpm keeps each version under its own path,
+  so a pnpm update is not reported.
 - No persistence, HTTP, gRPC, stable CLI contract, `contracts/` schemas,
   resources, prompts, subscriptions, file watching, binaries for platforms
   other than macOS arm64, remote service dependency, vectors, embeddings,
@@ -328,8 +341,9 @@ documents that own history, rationale, and evidence.
 ## Current Evidence Pointers
 
 - Each plan's history lives in its progress log under [docs/reports/](docs/reports/),
-  with preview notes in [docs/releases/](docs/releases/) (current:
-  [v0.1.0](docs/releases/v0.1.0.md)).
+  the change list per version in [CHANGELOG.md](CHANGELOG.md), and release notes
+  in [docs/releases/](docs/releases/) (current: [v0.1.0](docs/releases/v0.1.0.md);
+  [v0.2.0](docs/releases/v0.2.0.md) drafted).
 - Active follow-ups: [docs/followups/README.md](docs/followups/README.md).
 - Product direction: [docs/design/001_project_roadmap.md](docs/design/001_project_roadmap.md),
   [docs/design/002_product_adoption_strategy.md](docs/design/002_product_adoption_strategy.md).

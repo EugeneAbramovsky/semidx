@@ -101,6 +101,18 @@ platforms, [build from source](#build-from-source).
   disk, nothing else to install. Dubbo's 4,050 Java files were ready in about
   five seconds on an Apple M4.
 
+## Updating
+
+`brew upgrade semidx` or `npm install -g semidx@latest` installs a new release;
+`brew outdated` and `npm outdated -g` show whether there is one, and the
+GitHub page can notify you of releases (Watch, then Custom, then Releases).
+
+semidx itself never goes online. A server that is already running keeps the old
+version until the agent restarts it, and says so: `semidx_health` and
+`semidx_sync` report that a different `semidx-mcp` is installed. A release
+build also reminds you, in `semidx_health`, to look for a newer release once it
+is 90 days old (`--update-reminder-days` changes that, and `0` turns it off).
+
 ## Languages
 
 Eight languages are built in. The
@@ -132,7 +144,7 @@ and limits.
 - **The interface is young.** Tool names and result fields may change between
   releases.
 
-See the [release notes](docs/releases/v0.1.0.md) for what changed.
+See the [changelog](CHANGELOG.md) for what changed in each release.
 
 ## Connect Any MCP Client
 
@@ -183,10 +195,8 @@ The parser-free shared core can be checked without grammar setup:
 zig build test-core
 ```
 
-The full preview also needs pinned tree-sitter grammar sources and a local
-tree-sitter runtime that provides `tree_sitter/api.h` and `libtree-sitter.a`.
-The setup script prepares the pinned grammars and C-header translator.
-Builds and index runs use local inputs.
+The full build also needs the pinned tree-sitter sources. The setup script
+downloads them once. Builds and index runs use only these local inputs.
 
 ```sh
 ./scripts/setup-tree-sitter-grammars.sh

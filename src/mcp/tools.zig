@@ -24,6 +24,7 @@ const ObjectMap = std.json.ObjectMap;
 
 const semidx = @import("semidx");
 const protocol = @import("protocol.zig");
+const updates = @import("updates.zig");
 pub const ranking = @import("ranking.zig");
 pub const call_path = @import("call_path.zig");
 
@@ -184,7 +185,9 @@ pub const definitions = [_]Definition{
         "semidx_sync to repair), source-unit and diagnostic counts, per-language parser availability, and recovery state. " ++
         "compact (default) keeps exactly that; full adds graph entity/assertion counts, per-language producer and " ++
         "coverage details, the last scan outcome, and each opt-in Kotlin and Clojure closed root the published snapshot " ++
-        "was analyzed under: closed, or open with a reason and, when known, the path behind it. The revision orders this server's own snapshots and identifies no " ++
+        "was analyzed under: closed, or open with a reason and, when known, the path behind it. updates says, without any " ++
+        "network access, whether the installed semidx-mcp file still is the running one (restart the agent when it is not) and " ++
+        "how old a release build is, with a reminder to look for a newer release after reminder_days. The revision orders this server's own snapshots and identifies no " ++
         "content by itself: source_state_id is what makes two observations of the same source state comparable.", &.{
         shared_params.detail,
     }),
@@ -395,6 +398,16 @@ pub const Status = struct {
     /// Present only when the server was started with complete Jev ranking
     /// consent (ADR 013 D2). Never carries the API key.
     outbound_projection: ?OutboundProjection = null,
+    updates: UpdateStatus,
+};
+
+/// What the server knows about updates without a network connection.
+pub const UpdateStatus = struct {
+    launch: updates.Launch,
+    binary: updates.BinaryState,
+    release_time: ?i64,
+    now_s: i64,
+    reminder_days: u32,
 };
 
 /// A redacted summary of accepted outbound ranking consent: destination,
@@ -1492,6 +1505,8 @@ pub fn health(ctx: *Context, s: *Stringify, arguments: ?ObjectMap, status: Statu
     }
     try s.objectField("recovery");
     try s.write(status.recovery);
+    try s.objectField("updates");
+    try writeUpdates(s, status.updates);
     if (status.outbound_projection) |projection| {
         try s.objectField("outbound_projection");
         try s.beginObject();
@@ -1508,6 +1523,81 @@ pub fn health(ctx: *Context, s: *Stringify, arguments: ?ObjectMap, status: Statu
     try s.objectField("detail");
     try s.write(@tagName(detail));
     try s.endObject();
+    try s.endObject();
+}
+
+fn writeUpdates(s: *Stringify, status: UpdateStatus) Error!void {
+    try s.beginObject();
+    try s.objectField("running_binary");
+    try writeRunningBinary(s, status);
+
+    const build_age = updates.age(status.release_time, status.now_s);
+    const reminder = updates.remind(build_age, status.reminder_days);
+    try s.objectField("release");
+    try s.beginObject();
+    try s.objectField("released_at");
+    if (status.release_time) |time| {
+        var buffer: [10]u8 = undefined;
+        try s.write(updates.formatDate(&buffer, time));
+    } else try s.write(null);
+    try s.objectField("age_days");
+    switch (build_age) {
+        .days => |days| try s.write(days),
+        else => try s.write(null),
+    }
+    switch (build_age) {
+        .source_build => {
+            try s.objectField("reason");
+            try s.write("a source build carries no release time");
+        },
+        .clock_before_release => {
+            try s.objectField("reason");
+            try s.write("the system clock is earlier than the release time");
+        },
+        .days => {},
+    }
+    try s.objectField("reminder_days");
+    try s.write(status.reminder_days);
+    try s.objectField("reminder");
+    try s.write(reminder);
+    if (reminder) {
+        try s.objectField("action");
+        try s.write(updates.update_action);
+    }
+    try s.endObject();
+    try s.endObject();
+}
+
+/// Whether the file the server was started from is still the one running.
+pub fn writeRunningBinary(s: *Stringify, status: UpdateStatus) Error!void {
+    try s.beginObject();
+    try s.objectField("state");
+    try s.write(@tagName(status.binary));
+    switch (status.launch) {
+        .known => |known| {
+            try s.objectField("path");
+            try protocol.writeString(s, known.path);
+        },
+        .unknown => |reason| {
+            try s.objectField("reason");
+            try s.write(reason);
+        },
+    }
+    switch (status.binary) {
+        .replaced => {
+            try s.objectField("message");
+            try s.write("A different semidx-mcp is installed than the one running.");
+            try s.objectField("action");
+            try s.write(updates.restart_action);
+        },
+        .missing => {
+            try s.objectField("message");
+            try s.write("The file this server was started from has been removed.");
+            try s.objectField("action");
+            try s.write(updates.restart_action);
+        },
+        .current, .unknown => {},
+    }
     try s.endObject();
 }
 

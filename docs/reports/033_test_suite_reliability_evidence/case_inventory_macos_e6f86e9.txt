@@ -1,0 +1,562 @@
+OK call_path.test.a cycle is expanded once and the reverse direction has no path
+OK call_path.test.a found path and a work-limit stop carry no unresolved example
+OK call_path.test.a negative answer cites the first current unresolved call read, with its proven prefix
+OK call_path.test.an exactly drained frontier is a completed search, and one more candidate is not
+OK call_path.test.an unresolved call in the start itself has a one-definition prefix
+OK call_path.test.filtered candidates are charged and a disconnected component costs nothing
+OK call_path.test.only current fact calls between current definitions become steps
+OK call_path.test.search releases everything when any allocation fails
+OK call_path.test.the candidate budget is exact: the last allowed candidate can find the target
+OK call_path.test.the first discovery wins among equal routes and duplicate call sites, deterministically
+OK call_path.test.the hop bound includes its boundary and reports whether deeper candidates exist
+OK call_path.test.the route with fewest calls wins over a longer one read first
+OK clojure_resources.test.a gap may hide a resource where a require can reach it
+OK contract.test.a batch reporting unavailable analysis is not an empty result
+OK contract.test.an unsupported construct does not make the rest of the batch unavailable
+OK dependencies.test.a change does not reach what it does not provide for
+OK dependencies.test.a change reaches what declared a dependency on it
+OK dependencies.test.a change with no declared dependency affects nothing
+OK dependencies.test.a departing unit leaves no dangling declarations
+OK dependencies.test.a dependency cycle terminates and reports each unit once
+OK dependencies.test.a unit already being reanalyzed is not owed a second pass
+OK dependencies.test.a unit cannot declare a dependency on itself
+OK dependencies.test.dependencies propagate transitively
+OK dependencies.test.propagation that runs out of rounds says so
+OK dependencies.test.reanalysis withdraws what the previous run depended on
+OK discovery.test.a file at the size budget is reported, not dropped
+OK discovery.test.a scan finds Kotlin units and skips scripts and Gradle outputs by policy
+OK discovery.test.a scan finds SwiftPM units and skips interfaces and Swift build outputs by policy
+OK discovery.test.a scan finds TypeScript .ts and .tsx units and skips .d.ts and bundler outputs by policy
+OK discovery.test.a scan finds elixir units and skips Mix deps and _build directories
+OK discovery.test.a scan finds python units and skips virtual environments
+OK discovery.test.a scan finds the covered units and nothing else
+OK discovery.test.a scan finds zig units and skips zig build outputs
+OK discovery.test.a scan of the same tree twice is identical
+OK discovery.test.a symbolic link is reported and never followed
+OK discovery.test.a tree deeper than the depth budget is reported at the boundary
+OK discovery.test.an empty tree scans to no units and no diagnostics
+OK discovery.test.an excluded directory is recorded where it is met, and not below
+OK discovery.test.an unreadable root is an error, not an empty repository
+OK discovery.test.checkRelativeDirectoryAt validates directories, symlinks, files, and missing paths
+OK discovery.test.reaching the unit budget is reported once
+OK graph.test.a duplicate source unit path is rejected
+OK graph.test.a graph built after another issues none of its ids and no earlier revision
+OK graph.test.a graph is built and queried without any language frontend
+OK graph.test.a published snapshot does not observe later graph mutation
+OK graph.test.a relationship to a removed entity is rejected
+OK graph.test.a relationship to an entity the graph does not have is rejected
+OK graph.test.a removed unit's identity is never handed to a later unit
+OK graph.test.a rename onto an occupied path is rejected
+OK graph.test.a source range is evidence, not identity
+OK graph.test.a unit is pending until it is analyzed and current afterwards
+OK graph.test.an anchored iterator reports its raw remaining candidates without reading them
+OK graph.test.an invalid resolution never reaches the graph
+OK graph.test.an unresolved designator is owned by the graph, not by its producer
+OK graph.test.containment cannot point at an unresolved designator
+OK graph.test.definition introduction cannot target a source container
+OK graph.test.publishing refuses a state whose assertions have lost an endpoint
+OK graph.test.removing a unit removes what it introduced, visibly
+OK graph.test.renaming a unit changes one property and nothing else
+OK graph.test.the source container's extent follows an edit
+OK graph.test.two units at the same relative path are different units
+OK identity.test.a TypeScript sibling file (.js, .jsx, or .d.ts) with unchanged units, diagnostics, and policy changes the identity
+OK identity.test.a byte change in one unit changes the identity
+OK identity.test.a changed budget with unchanged units, diagnostics, and exclusions changes the identity
+OK identity.test.a changed exclusion policy with unchanged units and diagnostics changes the identity
+OK identity.test.a language change with identical path and bytes changes the identity
+OK identity.test.a path change with identical bytes changes the identity
+OK identity.test.an added diagnostic changes the identity even with unchanged units
+OK identity.test.an omitted directory with unchanged units, diagnostics, and policy changes the identity
+OK identity.test.hex rendering and parsing round-trip, and rejects the wrong shape
+OK identity.test.reordering units and diagnostics does not change the identity
+OK identity.test.the empty scan has a stable identity distinct from a one-unit scan
+OK identity.test.the encoding matches its pinned fixed vectors
+OK identity.test.two diagnostics sharing a path and message but not a kind are both counted and ordered by kind
+OK identity.test.two independently built equivalent scans over the same tree match
+OK java.test.a path that does not spell its declared package has no source root
+OK java.test.a source root is what remains once the declared package and file name are stripped
+OK java.test.one source root is one scope, and a test root reads its own main root
+OK jev.test.buildRequestBody embeds the state JSON verbatim and needs no candidates for an empty request
+OK jev.test.buildRequestBody emits one noul question per sent candidate with the fixed rubric
+OK jev.test.parseResponse accepts the committed valid response fixture
+OK jev.test.parseResponse leaves range/finiteness checks to ranking.decide for the out-of-range fixture
+OK jev.test.parseResponse passes an extra answer through unchanged; decide catches the unknown ordinal
+OK jev.test.parseResponse passes an incomplete answer set through unchanged; decide catches the gap
+OK jev.test.parseResponse rejects the model-mismatch fixture even though every answer is otherwise valid
+OK jev.test.parseResponse rejects the non-finite fixture itself, before ranking.decide ever sees it
+OK jev.test.parseResponse rejects the wrong-type fixture
+OK jev.test.sanitizeTransportError never echoes the underlying error's dynamic detail
+OK jev_consent.test.validate accepts the documented example
+OK jev_consent.test.validate normalizes category order
+OK jev_consent.test.validate rejects a bare model name
+OK jev_consent.test.validate rejects a duplicated category
+OK jev_consent.test.validate rejects a fragment in the endpoint
+OK jev_consent.test.validate rejects a malformed endpoint
+OK jev_consent.test.validate rejects a missing endpoint
+OK jev_consent.test.validate rejects a missing key
+OK jev_consent.test.validate rejects a missing model
+OK jev_consent.test.validate rejects a missing send
+OK jev_consent.test.validate rejects a partial category set
+OK jev_consent.test.validate rejects a query in the endpoint
+OK jev_consent.test.validate rejects a two-part version
+OK jev_consent.test.validate rejects an unknown category
+OK jev_consent.test.validate rejects credentials in the endpoint
+OK jev_consent.test.validate rejects http
+OK jev_consent.test.validate rejects the jev-latest alias
+OK jev_consent.test.validate rejects the jev-preview alias
+OK kotlin.test.Kotlin call evidence preserves reasons and designators for ineligible forms
+OK kotlin.test.Kotlin context queries skip the callables a collision withholds
+OK kotlin.test.Kotlin detects signature collisions and distinguishes parse failure from absence
+OK kotlin.test.Kotlin inventory captures empty surfaces, blockers, and final-class eligibility
+OK kotlin.test.Kotlin inventory records nested classifiers and the superclass candidates a subclass inherits from
+OK kotlin.test.Kotlin keeps a trailing lambda and its arguments in a single call occurrence
+OK kotlin.test.Kotlin keeps calls unresolved when receiver this may be refined before the call
+OK kotlin.test.Kotlin never walks local class or object bodies and does not resolve top-level calls
+OK kotlin.test.Kotlin preserves unresolved calls in local declaration annotations without tainting this
+OK kotlin.test.Kotlin records a same-unit alias target by the selected declaration, not by the spelling
+OK kotlin.test.Kotlin records definitions, vararg overloads, labels, and direct containment
+OK kotlin.test.Kotlin resolves bare and explicit-this calls across covered owner roles and visibility
+OK kotlin.test.Kotlin rule 3 asks about and settles a call only on an unrefined typed parameter
+OK kotlin.test.Kotlin signature types resolve T and T? alike and leave shadowing names to local syntax
+OK kotlin.test.Kotlin top-level call queries name only the calls rule 2 consults
+OK kotlin.test.Kotlin top-level calls take a context answer only for a bare zero-argument call in the function body
+OK kotlin.test.Kotlin withholds colliding type identities and their method scopes
+OK kotlin.test.the Kotlin method index is built only for a same-file answer and costs one entry per method
+OK kotlin.test.the pinned Kotlin parser fails closed on modern and legacy context declarations
+OK kotlin_scope.test.Roots normalizes valid disjoint roots and rejects invalid configurations
+OK kotlin_scope.test.Scope keeps a root open over each skipped directory inside it and names the byte-least one
+OK kotlin_scope.test.Scope keeps the whole-root scope open over any skipped directory
+OK kotlin_scope.test.Scope reports a unit's graph freshness before its inventory
+OK kotlin_scope.test.Scope reports each root's state with the first reason and the byte-least path behind it
+OK kotlin_scope.test.Scope tracks membership, closure blockers, and reader hints per root
+OK languages.test.a path maps to the language its frontend covers
+OK languages.test.an uncovered path is not a source unit
+OK mcp_call_path_test.test.a token from a previous process is refused although revision and ids repeat
+OK mcp_call_path_test.test.semidx_call_path over stdio follows edits and agrees with a fresh index after each sync
+OK mcp_call_path_test.test.the candidate budget can be lowered at startup and never raised
+OK mcp_smoke_test.test.a server restarted over unchanged content does not resume the revision it had before
+OK mcp_smoke_test.test.semidx-mcp --version prints the product version to stdout and exits
+OK mcp_smoke_test.test.semidx-mcp advertises and serves semidx_rank_context under complete consent, always falling back
+OK mcp_smoke_test.test.semidx-mcp fails before serving when --enable-jev-ranking is given alone
+OK mcp_smoke_test.test.semidx-mcp rejects a moving model alias even with a complete consent set and a key
+OK mcp_smoke_test.test.semidx-mcp rejects incomplete Jev consent naming the missing item, not the key
+OK mcp_smoke_test.test.semidx-mcp serves both protocol eras over stdio with nothing but protocol on stdout
+OK mcp_smoke_test.test.semidx-mcp stays default-off even when the key is present without the enable flag
+OK mcp_smoke_test.test.semidx-mcp writes after the output a redirected file already holds
+OK mcp_smoke_test.test.two independent server processes over the same content report the same source_state_id
+OK mcp_smoke_test.test.two servers over different roots can publish the same revision, distinguished only by source_state_id
+OK model.test.a relationship without source evidence is rejected
+OK model.test.a resolution without its explanation is rejected
+OK model.test.a resolved target cannot claim its target is missing
+OK model.test.a scope is an allocated identity, not a location
+OK model.test.an approximate assertion is neither a fact nor unresolved
+OK model.test.an assertion without a producer is rejected
+OK model.test.an assertion without source evidence text is rejected
+OK model.test.an unresolved target cannot be presented as a fact
+OK model.test.calls answer a reference query and containment does not
+OK model.test.identity evidence ignores source position
+OK model.test.identity evidence is not an entity id
+OK model.test.identity evidence must name a role
+OK protocol.test.error envelopes carry the fields each era requires
+OK protocol.test.invalid utf-8 is replaced rather than changing a string's type
+OK protocol.test.requests, notifications, and invalid lines are told apart
+OK protocol.test.the modern era is selected only by the request's own _meta
+OK ranking.test.decide falls back to unavailable when no provider is configured
+OK ranking.test.decide rejects a response missing an answer
+OK ranking.test.decide rejects an answer naming a candidate that was never sent
+OK ranking.test.decide rejects an out-of-range probability
+OK ranking.test.decide sorts validated probabilities descending, tying by original order
+OK ranking.test.decide surfaces a simulated provider failure as unavailable with its reason
+OK ranking.test.serializeState fits every card under a generous ceiling
+OK ranking.test.serializeState rejects a query that alone does not fit, without an outbound attempt
+OK ranking.test.serializeState stops appending once the next whole card would cross the ceiling
+OK ranking.test.writeCard emits exactly the closed field set, nothing more or less
+OK ranking.test.writeCard renders null for every absent optional field, including relationship
+OK reconcile.test.a batch can target a definition another unit established
+OK reconcile.test.a body-only edit preserves every entity id
+OK reconcile.test.a current claim naming a withdrawn definition is refused at publication
+OK reconcile.test.a departing unit leaves no dependency pointing at it
+OK reconcile.test.a frontend's declared dependency is recorded and reaches the dependent
+OK reconcile.test.a reference target moves between unresolved and resolved
+OK reconcile.test.a removed definition is removed, not reported as lost
+OK reconcile.test.a rename is observable as identity loss, not as an unrelated delete and create
+OK reconcile.test.a renamed container makes its members' identity loss observable too
+OK reconcile.test.a stale unit becomes current again, with identity preserved across the gap
+OK reconcile.test.an added definition leaves the other entities alone
+OK reconcile.test.an edit to one unit does not disturb another unit
+OK reconcile.test.an edit whose analysis fails stops answering current-state queries
+OK reconcile.test.an external target is refused unless it is a current definition of its declared provider
+OK reconcile.test.an unresolved designator outlives the batch that produced it
+OK reconcile.test.failed analysis of unchanged contents leaves the unit current
+OK reconcile.test.one unit going stale does not make another unit stale
+OK reconcile.test.only a stale claim may outlive the definition it reached into another unit for
+OK reconcile.test.reanalyzing a unit withdraws what its previous analysis depended on
+OK registry.test.a deletion beside an unrelated addition stays two separate decisions
+OK registry.test.a file that moved and changed is a removal and an addition
+OK registry.test.a first scan against an empty registry is all additions
+OK registry.test.a path swap is two content changes, not two renames
+OK registry.test.a rename is not claimed when the content does not identify one unit
+OK registry.test.a rename resolves beside unrelated churn
+OK registry.test.an emptied tree removes everything and analyzes nothing
+OK registry.test.an unchanged tree decides nothing and owes no analysis
+OK registry.test.identical bytes in two languages are not the same unit
+OK registry.test.identical content under a new path is a rename that owes no analysis
+OK registry.test.same path with different contents is one changed unit
+OK root.test.Kotlin closed-root bookkeeping that fails at any allocation leaks nothing
+OK root.test.Kotlin signatures preserve overload identities and account for changed declaration slots
+OK root.test.Server validates clojure_closed_root, preserves source_state_id, scopes the alias rule, and keeps it across rebuild
+OK root.test.Server validates kotlin_closed_roots, preserves source_state_id, tracks availability, and keeps options across rebuild
+OK root.test.Swift extension identity survives body edits and block reordering, and a header edit is identity loss (ADR 022 section 2)
+OK root.test.Swift signatures keep overload identities across body edits and report changed ones as lost
+OK root.test.TypeScript Stage 1 preserves identity across body and signature edits, reports rename loss, and distinguishes failed and empty units
+OK root.test.TypeScript Stage 1 records covered .ts and .tsx definitions, labels, merged overloads, and uncovered diagnostics (ADR 032)
+OK root.test.TypeScript Stage 2 resolves same-file bare value CALLS and simple type REFERENCES while keeping shadowed, mutable, class, and qualified forms unresolved (ADR 032 Rules 1 and 3)
+OK root.test.TypeScript Stage 2 treats nested method parameters, loop declarations, tagged templates, and constructors conservatively
+OK root.test.TypeScript Stage 3 resolves explicit relative ES imports and type references while withholding ambiguous, sibling-shadowed, barrel, and type-only value targets (ADR 032 Rules 2-4)
+OK root.test.TypeScript records JSX component invocations as unresolved calls and skips intrinsic elements (ADR 032)
+OK root.test.TypeScript records calls in destructured parameter defaults (ADR 032 Rule 1)
+OK root.test.TypeScript refuses calls and extends through reassigned function and class declarations (ADR 032 Rules 1 and 3)
+OK root.test.TypeScript type references survive long unions, mapped `as` clauses, and infer constraints, and a type cut at the depth limit is reported (ADR 032 Rule 3)
+OK root.test.a bare python call resolves only when scoping leaves one covered definition
+OK root.test.a bare zig call resolves only to the unit's one top-level function of that name
+OK root.test.a class name declared twice in a package reaches the context as ambiguous
+OK root.test.a class outside the visibility boundary is never a candidate to select a member from
+OK root.test.a designator renders as a name, and the expression around it only with the opt-in
+OK root.test.a destructuring binding shadows a zig call of the same name
+OK root.test.a duplicated or usingnamespace-shadowed zig import alias declares no dependency
+OK root.test.a found call path renders every hop's call site and producer and never source text
+OK root.test.a graph read fails closed on an external edit and returns corrected ranges only after sync
+OK root.test.a java class carries the modifiers and supertype shape a static call must check
+OK root.test.a java context leaves out other packages, the default package, the unit itself, and stale classes
+OK root.test.a java unit alone receives an empty context
+OK root.test.a java unit's context names the one class of that name its package declares elsewhere
+OK root.test.a long-lived server keeps a Kotlin closed root open over a skipped directory inside it, as a fresh server does at each sync
+OK root.test.a mention carries the text around the name only under the evidence opt-in
+OK root.test.a mention section is exact, language-scoped, and present when it is empty
+OK root.test.a negative call path is scoped, cites an unresolved call it reached, and says what to do next
+OK root.test.a parse failure is reported as unavailable analysis, not as no entities
+OK root.test.a proof is emitted whole at its exact encoded size and refused one byte below it
+OK root.test.a provider whose analysis failed exposes no class shape at all
+OK root.test.a python call's other module-level binding forms all count against it
+OK root.test.a python unit that does not parse fails analysis and leaves its previous claims stale
+OK root.test.a python unit that parses with no covered definition reports confirmed absence
+OK root.test.a python unit with import star resolves no bare call
+OK root.test.a refresh that fails at any allocation publishes nothing half-applied and the next refresh converges
+OK root.test.a source unit with no definitions reports confirmed absence
+OK root.test.a worst-case multi-focus context cannot exceed the default response budget silently
+OK root.test.a zig import path resolves lexically against the importer and never leaves the root
+OK root.test.a zig unit analyzed without a graph establishes no import alias
+OK root.test.a zig unit exports a top-level pub fn or pub struct, and that struct's pub fn members, only under names declared once
+OK root.test.a zig unit with only uncovered declarations yields no invented facts
+OK root.test.an empty zig container fails the unit's analysis rather than yielding a guess
+OK root.test.an empty zig unit reports confirmed absence
+OK root.test.an indexed hot path renders exactly what the full-scan path rendered
+OK root.test.an unresolved mention is a recorded claim beside the anchor, never a relationship to it
+OK root.test.call path endpoints are required, distinct, live definitions
+OK root.test.calls in a zig member body follow the same narrow rules, with the container's names in scope
+OK root.test.compact context keeps every claim's resolution, producer, and freshness; full context keeps the evidence for review
+OK root.test.compact references render each target once and keep every claim's resolution; full references keep every field
+OK root.test.context traversal is explicit, bounded, renders each entity once, and keeps every edge's resolution
+OK root.test.cursors walk a result in pages over one snapshot and fail clearly across refresh, tools, and arguments
+OK root.test.elixir broken parse leaves previous claims stale, and identity tracks edits, def/defp, arity, and renames
+OK root.test.elixir distinguishes cond predicates from case and fn patterns
+OK root.test.elixir indexes ExUnit.Case test, setup, setup_all, describe scopes, and ExUnit.Assertions argument walking
+OK root.test.elixir indexes defprotocol signatures and single-target and inline defimpl containers
+OK root.test.elixir indexes multi-target defimpl with per-target REFERENCES, identity stability, and duplicate/empty rejection
+OK root.test.elixir preserves calls around isolated module-level if/unless/for regions and OTP/ExUnit use allowlist
+OK root.test.elixir receiver trust agrees with executable macro fixture
+OK root.test.elixir records covered modules, clause runs, defaults, labels, and DEFINES
+OK root.test.elixir records unresolved reasons, designators, nested scoping, and non-call exclusions
+OK root.test.elixir releases partially collected clause runs on allocation failure
+OK root.test.elixir reports split runs, operator and unquote heads, and no-module scripts honestly
+OK root.test.elixir resolves @behaviour REFERENCES to defmodule and defprotocol and rejects defimpl
+OK root.test.elixir resolves closed open and filtered imports while rejecting leading underscores and Kernel or local conflicts
+OK root.test.elixir resolves every arity form and special form by name and arity
+OK root.test.elixir resolves function captures, defguard/defguardp, defstruct/defexception, and %Struct{} references
+OK root.test.elixir resolves lexical aliases, nested auto-aliases, __MODULE__, defdelegate, and sequential only imports in one unit
+OK root.test.elixir supports import Kernel except: with structural guard, Rule 4 gating, and except: accumulation
+OK root.test.elixir top-level deterministic alias resolves elixir.module while unreadable alias leaves it absent
+OK root.test.elixir treats bitstring type specifiers as non-calls and walks only size and unit arguments
+OK root.test.elixir walks arguments only in established code positions (negative and positive twins)
+OK root.test.elixir withdraws call analysis when Kernel meaning is not established and honors import scoping
+OK root.test.elixir withdraws rules 4 and 5 in a clause whose calls may expand into directives
+OK root.test.elixir withholds declarations after Kernel is imported with options through an atom or alias
+OK root.test.elixir withholds declarations after the defining form loses its meaning
+OK root.test.every declared argument is validated as its advertised schema says, and annotations stay accurate
+OK root.test.full semidx_health names the typescript rules and extensions, reports unavailable parser cleanly, and provenance names each rule
+OK root.test.full semidx_health names the zig call rules, and a zig fact's full evidence names the rule that produced it
+OK root.test.full semidx_health reports each opt-in closed root of the published snapshot as closed or open with its reason
+OK root.test.narrowing hints name declared arguments of a cut list and are absent from complete results
+OK root.test.no tool result carries source text unless evidence text was opted into, and then bounded
+OK root.test.one dispatcher serves modern requests statelessly and legacy requests after initialize
+OK root.test.one method edit changes one aspect, and leaves the class's others alone
+OK root.test.only an exact top-level zig import declaration naming an indexed unit declares a dependency
+OK root.test.only direct member functions of a covered zig container become member definitions
+OK root.test.only exact zig declaration shapes become definitions
+OK root.test.python Level 2 resolves cross-unit imports, relative imports, and reports ambiguous providers with count
+OK root.test.python Level 3 resolves exact constructor calls, type REFERENCES, __init__.py re-exports, __all__, and stdlib decorators
+OK root.test.python Level 4 supports .pyi stub precedence, PEP 420 namespaces, TYPE_CHECKING, Protocol/ABC/Generic/TypeAlias, and decorator REFERENCES
+OK root.test.python P1 soundness regressions: duplicate re-exports, MRO overrides, super receiver, TYPE_CHECKING else, ctor shadowing, custom Optional, generic base
+OK root.test.python P2-1: allocation failure during class member indexing has no double-free or leak
+OK root.test.python allocation failure while noting a contested package name has no leaks
+OK root.test.python body and parameter edits keep identity, and renames lose it
+OK root.test.python identifiers that NFKC may change are recognized
+OK root.test.python method calls through a class, a constructed local, self, and cls stay unresolved
+OK root.test.python method calls through super and diamond hierarchies stay unresolved
+OK root.test.python module-level functions, classes, and their direct methods become definitions
+OK root.test.python round-2 regressions: staticmethod/final super, dynamic dispatch, __getattribute__, pkg attr vs submodule, elif False, same-file generic field, and OOM
+OK root.test.python round-3 P2-1: allocation failure in python_modules.aspectsOf has no leaks
+OK root.test.python round-3 regressions: ctor assignment ordering, submodule fallback, self alias/dynamic writes, and class-form super
+OK root.test.python round-4 regressions: __class__ super, stub class vs runtime, ancestor module, for/match aliases, and unrelated setattr/read-only vars
+OK root.test.reader hints remember the pair and the class, and answer for both
+OK root.test.refresh publishes a new snapshot that observes edited and added units
+OK root.test.semidx_call_path and the snapshot token exist only with a call-path configuration
+OK root.test.semidx_rank_context calls no provider when the working copy is out of date or unscannable
+OK root.test.semidx_sync is idempotent on an unchanged working copy and semidx_refresh shares its result shape
+OK root.test.source that does not parse is reported as failed analysis
+OK root.test.the Kotlin closed-root recovery tree starts with a cross-file rule 1 type fact and rule 2 call fact
+OK root.test.the clojure frontend keeps its own vocabulary in extension payloads
+OK root.test.the default repository map is compact, and a full map recovers every unit and entity field
+OK root.test.the elixir module projection enforces Mix visibility, .ex provider rules, and require-gated cross-unit macros
+OK root.test.the java and clojure frontends describe the same core kinds
+OK root.test.the java class-shape and modifier labels reach a tool result
+OK root.test.the java frontend keeps parse node types out of the shared core
+OK root.test.the member projection resolves a receiver name in the same order resolveType does
+OK root.test.the mention section has its own limit, truncation, hint, and budget share
+OK root.test.the outline lists a directory's children with exact counts and no definitions
+OK root.test.the product version is reported in server identity and health, apart from the contract version
+OK root.test.the response budget appends whole items, keeps valid JSON, and reports what it omitted
+OK root.test.the snapshot token binds endpoint ids to one publication of one server process
+OK root.test.tool results carry resolution, freshness, producer, and the snapshot revision
+OK root.test.usingnamespace leaves every bare zig call unresolved
+OK root.test.when rebuilding after a failed refresh also fails, the next refresh rebuilds and converges
+OK root.test.with Kotlin closed roots, a refresh that fails at any allocation publishes nothing half-applied and the next refresh converges
+OK root.test.with Kotlin closed roots, when rebuilding after a failed refresh also fails, the next refresh rebuilds and converges
+OK root.test.zig source that does not parse is reported as failed analysis
+OK root.test_0
+OK root.test_0
+OK root.test_0
+OK root.test_0
+OK scale_test.test.a snapshot published after an edit is indexed against its own assertions
+OK scale_test.test.an anchor the index does not hold returns empty without a scan
+OK scale_test.test.anchored work follows the neighbourhood and not the repository
+OK scale_test.test.identity lookup cost does not grow with the graph
+OK scale_test.test.indexed identity lookups answer exactly what a scan answered
+OK scale_test.test.indexed relationship queries answer exactly what a full scan answered
+OK scale_test.test.query cost over the synthetic graph is measured, not assumed
+OK scale_test.test.the synthetic graph has the shape its measurements assume
+OK scan.test.content identity distinguishes contents and ignores nothing
+OK stdio.test.an oversized message is refused and the next line is still served
+OK stdio.test.lines are framed by newline, blank lines are skipped, and a final line needs no newline
+OK stdio.test_0
+OK strings.test.equal strings intern to one allocation
+OK strings.test.interned slices and formatted strings are owned by the pool
+OK swift.test.Swift bare calls a local binding shadows stay unresolved
+OK swift.test.Swift built-in attributes on other members keep a closed type's facts
+OK swift.test.Swift calls inside a closed private class or struct are facts
+OK swift.test.Swift calls stay unresolved outside a closed private class or struct
+OK swift.test.Swift calls through receivers, implicit members, computed callees, and macros keep their designators
+OK swift.test.Swift distinguishes parse failure from confirmed absence
+OK swift.test.Swift file scope is closed only without hazards, and confirmed absence needs a closed scope (ADR 022 section 2)
+OK swift.test.Swift member scope opens on attributes and freestanding macros (ADR 022 sections 2 and 3)
+OK swift.test.Swift reads a Package.swift package binding and its target layout (ADR 022 section 1)
+OK swift.test.Swift records covered types, functions, and direct methods with signatures and labels
+OK swift.test.Swift records merged extensions, their methods, and typealiases with module-surface labels (ADR 022 section 2)
+OK swift.test.Swift withholds colliding declarations and conditional ones
+OK swift_modules.test.a gap affects a target scope below it, or as a manifest-named file above it
+OK tools.test.a bounded sink keeps at most its storage and counts or refuses the rest
+OK tools.test.a proof too large for any response budget points at smaller segments
+OK tools.test.every tool schema is one line of valid JSON naming exactly the declared arguments
+OK tree_sitter.test.a syntax error is visible on the tree rather than silently dropped
+OK tree_sitter.test.an exceeded byte budget fails the parse instead of returning a short tree
+OK tree_sitter.test.anonymous tokens are reachable where named children skip them
+OK tree_sitter.test.one parser parses successive contents of the same unit independently
+OK tree_sitter.test.the grammars and the runtime agree on the parser ABI
+OK tree_sitter.test.the local clojure grammar parses through the adapter
+OK tree_sitter.test.the local elixir grammar parses heredocs, sigils, and expected node shapes through its external scanner
+OK tree_sitter.test.the local java grammar parses through the adapter
+OK tree_sitter.test.the local python grammar parses indentation through its external scanner
+OK tree_sitter.test.the local zig grammar parses through the adapter
+OK tree_sitter.test.the pinned Kotlin grammar loads its scanner and exposes the declaration and call shapes
+OK tree_sitter.test.the pinned Swift grammar loads its scanner and exposes the declaration and call shapes
+OK tree_sitter.test.the pinned TypeScript and TSX grammars load their external scanners and distinguish .ts from .tsx syntax
+OK typescript_imports.test.TypeScript reader hints remain consistent across allocation failures
+OK typescript_imports.test.TypeScript reader hints replace on reanalysis, drop on removal, and diff siblings and gaps
+OK vertical_slice_test.test.Clojure alias calls after provider and alias edits equal a fresh index, and reach only their readers (ADR 028)
+OK vertical_slice_test.test.Clojure alias calls resolve through a closed source root under ADR 028
+OK vertical_slice_test.test.Kotlin Gradle-shaped indexing records same-type facts and never creates cross-file call dependencies
+OK vertical_slice_test.test.Kotlin calls on typed parameters match a fresh index across member, class, closure and root edits
+OK vertical_slice_test.test.Kotlin closed roots isolate compilations, inventory declarations and blockers, and keep ADR 017 facts
+OK vertical_slice_test.test.Kotlin closed-root closure responds to empty, broken, Java, scan-blocked, unavailable, and moved units
+OK vertical_slice_test.test.Kotlin computed callees publish unresolved calls with source evidence
+OK vertical_slice_test.test.Kotlin local annotation edits preserve unresolved calls and match a fresh index
+OK vertical_slice_test.test.Kotlin rule 1 signature references agree with every compiler-labeled fixture query
+OK vertical_slice_test.test.Kotlin rule 2 top-level calls agree with every compiler-labeled fixture query
+OK vertical_slice_test.test.Kotlin rule 3 calls on typed parameters agree with every compiler-labeled fixture query
+OK vertical_slice_test.test.Kotlin signature references match a fresh index across provider, closure, chain and root edits
+OK vertical_slice_test.test.Kotlin this-refinement edits withdraw facts across open, contract, final, and object forms and match a fresh index
+OK vertical_slice_test.test.Kotlin top-level calls match a fresh index across provider, competitor, closure, import and root edits
+OK vertical_slice_test.test.Kotlin trailing-lambda edits withdraw the member fact and match a fresh index
+OK vertical_slice_test.test.Swift SwiftPM fixture package resolves target-scope calls end to end (Plan 025 Stage 4)
+OK vertical_slice_test.test.Swift SwiftPM-shaped indexing records closed-type facts and settles target-scope calls as providers change
+OK vertical_slice_test.test.Swift target scopes resolve member calls across the files of one SwiftPM target (ADR 022 sections 1 and 4)
+OK vertical_slice_test.test.Swift target-scope calls after provider, manifest, hazard, move, and parse edits equal a fresh index (ADR 022 section 5)
+OK vertical_slice_test.test.Swift target-scope calls after scan coverage, dependency-argument, and plugin edits equal a fresh index
+OK vertical_slice_test.test.TypeScript relative ES imports maintain exact-path upkeep and match a fresh index across provider, competing-candidate, and sibling edits (ADR 032 Rules 2-4)
+OK vertical_slice_test.test.a Clojure form nested far deeper than the frontend reads is indexed with and without a closed root
+OK vertical_slice_test.test.a Kotlin import alias resolves a top-level call to the selected function in the reader's file or another, as a fresh index does
+OK vertical_slice_test.test.a Kotlin import alias resolves to the selected class in the reader's file or another, as a fresh index does
+OK vertical_slice_test.test.a Kotlin member edit in one closed root reanalyzes no typed-parameter caller of the other
+OK vertical_slice_test.test.a Kotlin provider body edit reanalyzes no reader that rule 2 leaves unresolved on its own
+OK vertical_slice_test.test.a Kotlin provider body edit reanalyzes no unit whose only callers and signatures a collision withholds
+OK vertical_slice_test.test.a Kotlin provider edit in one closed root reanalyzes no top-level caller of the other
+OK vertical_slice_test.test.a Kotlin reader moved to another closed root is no longer reanalyzed for its former root's providers
+OK vertical_slice_test.test.a Kotlin renaming import hides its original name from the package level, as a fresh index does
+OK vertical_slice_test.test.a Kotlin superclass name bound to a hidden declaration leaves inherited lookups unresolved, as a fresh index does
+OK vertical_slice_test.test.a batch converges: a reader that read a provider's older state is read again
+OK vertical_slice_test.test.a call occurrence answers the reference query exactly once
+OK vertical_slice_test.test.a caller moved out of its provider's source root loses the fact it recorded
+OK vertical_slice_test.test.a chain closed in indexed source lifts the guard on all three of its sides
+OK vertical_slice_test.test.a class appearing in an imported package reaches the unit that imported it
+OK vertical_slice_test.test.a class-shape change reaches every reader of that class, not only of one method
+OK vertical_slice_test.test.a clojure body edit preserves every entity id
+OK vertical_slice_test.test.a clojure call moves from unresolved to resolved when its target appears
+OK vertical_slice_test.test.a clojure designator is the symbol's name, qualified by its namespace
+OK vertical_slice_test.test.a clojure symbol is a fact only where nothing may bind it locally
+OK vertical_slice_test.test.a declared supertype is a reference resolved in the declaring unit's scope
+OK vertical_slice_test.test.a directory the scan skips inside a Kotlin closed root keeps that root open and is named, as a fresh index does
+OK vertical_slice_test.test.a file edited into unparsable source stays stale across a rescan
+OK vertical_slice_test.test.a java body edit preserves every entity id
+OK vertical_slice_test.test.a java call moves from unresolved to resolved when its target appears
+OK vertical_slice_test.test.a java designator carries the class where the receiver was established as one
+OK vertical_slice_test.test.a java designator is the invoked name, and the receiver expression stays in the evidence
+OK vertical_slice_test.test.a java invocation is a fact only when the class leaves one method to select
+OK vertical_slice_test.test.a java type name resolves to the one class its package declares in another unit
+OK vertical_slice_test.test.a package export change costs its own package, not the repository
+OK vertical_slice_test.test.a package.json in an imported TypeScript directory withholds the index module and matches a fresh index (ADR 032 Rule 4)
+OK vertical_slice_test.test.a path that does not spell its declared package resolves nothing and offers nothing
+OK vertical_slice_test.test.a provider body edit reaches its dependent through the dependency alone
+OK vertical_slice_test.test.a provider edit decides what a value-receiver call may claim
+OK vertical_slice_test.test.a provider moved into the reader's source root turns its unresolved call into a fact
+OK vertical_slice_test.test.a python tree is indexed per unit, edited incrementally, and never resolved across units by name
+OK vertical_slice_test.test.a quoted identifier whose string literal does not decode collides with every name
+OK vertical_slice_test.test.a reader is reanalyzed when the method it asked about changes
+OK vertical_slice_test.test.a receiver name any binding introducer declares is not read as a class
+OK vertical_slice_test.test.a receiver that is a value of a declared type names the method that type declares
+OK vertical_slice_test.test.a receiver that is a value stays unresolved, whatever the static rule admits
+OK vertical_slice_test.test.a renamed clojure definition is reported as identity loss with its replacement
+OK vertical_slice_test.test.a renamed java definition is reported as identity loss with its replacement
+OK vertical_slice_test.test.a renamed zig definition is reported as identity loss with its replacement
+OK vertical_slice_test.test.a renamed zig member is reported as identity loss with its replacement
+OK vertical_slice_test.test.a scan of the fixture root discovers its units without a manual list
+OK vertical_slice_test.test.a simple name reaches an interface another unit declares in the same package
+OK vertical_slice_test.test.a single-type import does not cross a visibility boundary
+OK vertical_slice_test.test.a single-type import resolves to the one class the imported package declares
+OK vertical_slice_test.test.a snapshot taken before an edit keeps observing the state it was published from
+OK vertical_slice_test.test.a stale dependent survives its provider's removal without blocking publication
+OK vertical_slice_test.test.a static call to an interface is decided by the conditions a class is decided by
+OK vertical_slice_test.test.a test source root reads its module's main source root, and not the other way round
+OK vertical_slice_test.test.a top-level interface is a definition with the labels a class carries
+OK vertical_slice_test.test.a top-level interface reports no unsupported construct and the other type declarations still do
+OK vertical_slice_test.test.a type declared in the unit still resolves locally when its package declares it elsewhere
+OK vertical_slice_test.test.a unit that reads nothing is not reached, and a stale hint costs a pass and no claim
+OK vertical_slice_test.test.a zig body edit preserves every definition id
+OK vertical_slice_test.test.a zig call moves from unresolved to resolved when its target appears
+OK vertical_slice_test.test.a zig callee body edit keeps its callers' facts current
+OK vertical_slice_test.test.a zig designator is the member name, qualified only by an import path
+OK vertical_slice_test.test.a zig importer added one unit at a time before its provider finds it when the provider is added
+OK vertical_slice_test.test.a zig importer of an absent path is reanalyzed when a unit appears at exactly that path
+OK vertical_slice_test.test.a zig importer scanned before its provider depends on it after the same scan
+OK vertical_slice_test.test.a zig member body edit preserves the member's identity
+OK vertical_slice_test.test.a zig provider scanned before its importer costs no second read
+OK vertical_slice_test.test.adding a file leaves every existing unit alone
+OK vertical_slice_test.test.adding a same-package provider resolves a dependent nobody edited
+OK vertical_slice_test.test.adding a zig unit leaves java and clojure analysis unchanged
+OK vertical_slice_test.test.adding and removing a supertype anywhere in a chain reanalyzes the reader
+OK vertical_slice_test.test.adding units to a large tree reanalyzes only what was added
+OK vertical_slice_test.test.ambiguity inside one shared scope stays unresolved and still says it is ambiguous
+OK vertical_slice_test.test.an added clojure definition leaves the others untouched
+OK vertical_slice_test.test.an added java definition leaves the others untouched
+OK vertical_slice_test.test.an added zig definition leaves the others untouched
+OK vertical_slice_test.test.an edit that breaks a link closes and opens the chain that reads it
+OK vertical_slice_test.test.an elixir tree resolves visible .ex modules, keeps duplicate modules unresolved, and invalidates dependents
+OK vertical_slice_test.test.an interface constant obscures a receiver name exactly as a class field does
+OK vertical_slice_test.test.an on-demand import that is not static leaves the receiver alone
+OK vertical_slice_test.test.an on-demand static import leaves every simple-name receiver unresolved
+OK vertical_slice_test.test.an unresolvable move is reported rather than guessed
+OK vertical_slice_test.test.both languages contribute to one graph without flattening each other
+OK vertical_slice_test.test.building a tree costs work proportional to the tree, not to its square
+OK vertical_slice_test.test.changing one unit costs the same whatever else the repository holds
+OK vertical_slice_test.test.deciding a static call costs the invoked name's candidates, not the repository
+OK vertical_slice_test.test.deleting a file removes what it introduced and leaves the rest
+OK vertical_slice_test.test.direct edits and removals keep cross-unit facts current without a scan
+OK vertical_slice_test.test.editing a clojure fixture into unparsable source stops its facts being current
+OK vertical_slice_test.test.editing a java fixture into unparsable source stops its facts being current
+OK vertical_slice_test.test.editing one file in a tree reanalyzes exactly that file
+OK vertical_slice_test.test.editing one language's unit does not disturb the other's semantic region
+OK vertical_slice_test.test.editing one method does not reanalyze the package's declarers and importers
+OK vertical_slice_test.test.editing the zig fixture into unparsable source stops its facts being current
+OK vertical_slice_test.test.elixir Mix visibility keeps main/test, .exs, and umbrella boundaries honest
+OK vertical_slice_test.test.elixir Upkeep maintains cross-unit @behaviour and multi-target defimpl REFERENCES across edits and moves
+OK vertical_slice_test.test.elixir Upkeep maintains cross-unit ExUnit test callers and open-import providers across edits
+OK vertical_slice_test.test.elixir Upkeep maintains cross-unit captures, %Struct{} references, and defprotocol/defimpl across edits
+OK vertical_slice_test.test.elixir Upkeep reader hints bound reanalyses on edits, late providers, duplicates, and moves
+OK vertical_slice_test.test.every condition that leaves a chain open keeps the guard and names itself
+OK vertical_slice_test.test.exact local-import calls are cross-unit facts and every other qualified call stays unresolved
+OK vertical_slice_test.test.java type names outside the same-package rule stay unresolved and say why
+OK vertical_slice_test.test.moving a directory costs the units in it and the readers they reach
+OK vertical_slice_test.test.moving a file preserves the unit and everything inside it
+OK vertical_slice_test.test.moving a file while editing it is a break, and the break is visible
+OK vertical_slice_test.test.moving or removing a zig provider reanalyzes its importer
+OK vertical_slice_test.test.on-demand, static, and unindexed imports stay unresolved
+OK vertical_slice_test.test.provider edits update local-import calls without editing the importer
+OK vertical_slice_test.test.provider method and class-shape edits decide what a static call may claim
+OK vertical_slice_test.test.provider-side signature, visibility, and owner edits update zig member calls without editing the importer
+OK vertical_slice_test.test.python 3.15 syntax that the pinned grammar lacks fails analysis and gives no fact
+OK vertical_slice_test.test.python annotations and decorators read the class scope and type parameters before the module
+OK vertical_slice_test.test.python dotted imports follow the attributes package initializers leave
+OK vertical_slice_test.test.python edits that shadow Optional remove the type reference and match a fresh index
+OK vertical_slice_test.test.python from imports and re-exports give no fact through a package that does not parse
+OK vertical_slice_test.test.python import of a dotted module binds its root only when the module is there
+OK vertical_slice_test.test.python local binding edits hide and reveal a private module name
+OK vertical_slice_test.test.python method calls across units stay unresolved
+OK vertical_slice_test.test.python method calls stay unresolved in every known counterexample and control
+OK vertical_slice_test.test.python method dispatch forms keep a call, a name, and a reason across edits
+OK vertical_slice_test.test.python names bound in an enclosing scope hide module bindings under their runtime spelling
+OK vertical_slice_test.test.python names that Unicode normalization may change are never facts
+OK vertical_slice_test.test.python package attribute edits reach their readers and match a fresh index
+OK vertical_slice_test.test.python package names that an indexed submodule also has stay unresolved
+OK vertical_slice_test.test.python paired-stub re-export cycles terminate on cold index and sync, and stay unresolved
+OK vertical_slice_test.test.python private names inside a class body resolve under their mangled spelling
+OK vertical_slice_test.test.python runtime calls follow .py bindings and never a stub
+OK vertical_slice_test.test.python stdlib decorators come from the stdlib and the scope that reads them
+OK vertical_slice_test.test.python stub-only modules keep type references and stub base classes
+OK vertical_slice_test.test.python sync matches fresh indexing on intermediate re-export edits and same-directory renames (P1 findings 1 & 2)
+OK vertical_slice_test.test.python type wrappers mean the stdlib name only where the annotation reads it
+OK vertical_slice_test.test.renaming a file inside its own directory re-reads nothing
+OK vertical_slice_test.test.renaming a java fixture keeps every identity inside it
+OK vertical_slice_test.test.renaming a zig callee alone leaves its call unresolved rather than retargeted
+OK vertical_slice_test.test.renaming a zig callee together with its call follows the replacement
+OK vertical_slice_test.test.renaming a zig container makes its member's identity loss observable
+OK vertical_slice_test.test.renaming, replacing, duplicating, moving, and removing a provider keep the dependent current
+OK vertical_slice_test.test.rescanning an unchanged tree asks no frontend anything
+OK vertical_slice_test.test.same-unit zig calls are current facts and every other callee stays unresolved
+OK vertical_slice_test.test.the clojure fixture yields the expected entities and relationships
+OK vertical_slice_test.test.the fixture corpus records the same facts it did before designators became names
+OK vertical_slice_test.test.the hierarchy projection reports a closed chain, an open one, a cycle and a depth cap
+OK vertical_slice_test.test.the java fixture yields the expected entities and relationships
+OK vertical_slice_test.test.the local-import fixtures depend on exactly the units their established aliases name
+OK vertical_slice_test.test.the repository-scale fixtures resolve only what a language's scoping establishes
+OK vertical_slice_test.test.the source container's extent tracks the file it stands for
+OK vertical_slice_test.test.the static-call matrix pins what each covered and declined case must answer
+OK vertical_slice_test.test.the write path and the java frontend report the work they do
+OK vertical_slice_test.test.the zig fixture yields its top-level functions and containers as definitions
+OK vertical_slice_test.test.two call sites naming one method share one designator key
+OK vertical_slice_test.test.two source roots sharing a package do not become one visible package
+OK vertical_slice_test.test.zig container-qualified and typed receiver calls resolve exactly where the compiler probes do
+OK vertical_slice_test.test.zig member call rules offer no target while a provider's analysis is not current, and recover with it
+OK vertical_slice_test.test.zig names compare as Zig reads them, so a quoted duplicate leaves the call unresolved under every rule
+OK zig_imports.test.a replace interrupted by an allocation failure stays consistent, and a retry and forget leave nothing behind
+OK zig_imports.test.an importer's reads are replaced on reanalysis and dropped on removal
+SKIP root.test.dogfood: a refresh of a copy of this repository that fails part-way publishes nothing half-applied and the next refresh converges
+SKIP scale_test.test.the work bound holds past the scale that motivated it

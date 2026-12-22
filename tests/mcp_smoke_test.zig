@@ -32,8 +32,8 @@ test "semidx-mcp --version prints the product version to stdout and exits" {
     try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
     // The release this tree prepares. The version itself is defined once, in
     // build.zig.zon; this pins what the gate expects of it.
-    try testing.expectEqualStrings("0.1.0", build_options.product_version);
-    try testing.expectEqualStrings("semidx-mcp 0.1.0\n", result.stdout);
+    try testing.expectEqualStrings("0.2.0", build_options.product_version);
+    try testing.expectEqualStrings("semidx-mcp 0.2.0\n", result.stdout);
     try testing.expectEqualStrings("", result.stderr);
 }
 
@@ -148,6 +148,15 @@ test "semidx-mcp serves both protocol eras over stdio with nothing but protocol 
     try testing.expect(!health.get("evidence_text").?.object.get("enabled").?.bool);
     try testing.expectEqualStrings(build_options.product_version, health.get("product_version").?.string);
     try testing.expect(health.get("semantic_contract_version").? == .null);
+    // Started by its absolute path, the server watches that file. A test build
+    // is a source build and carries no release time.
+    const watched = health.get("updates").?.object;
+    try testing.expectEqualStrings("current", watched.get("running_binary").?.object.get("state").?.string);
+    // A relative start path is kept as the absolute path it named at start.
+    const watched_path = watched.get("running_binary").?.object.get("path").?.string;
+    try testing.expect(std.fs.path.isAbsolute(watched_path));
+    try testing.expect(std.mem.endsWith(u8, watched_path, build_options.mcp_exe));
+    try testing.expect(watched.get("release").?.object.get("age_days").? == .null);
     for (health.get("languages").?.array.items) |language| {
         try testing.expect(language.object.get("parser").?.object.get("available").?.bool);
     }

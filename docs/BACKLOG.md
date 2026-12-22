@@ -30,8 +30,10 @@ Other work after Plan 037:
    health. Run the test baseline and GitHub Actions work from Plan 033 Stages 0
    and 1. [MCP discovery requirement](../SPEC.md#mcp-capability-discovery) ·
    [Plan 033](plans/033_test_suite_reliability.md#stage-0-establish-the-execution-baseline)
-3. **Choose further expansions from the evidence.** Add Linux installation if
-   platform availability blocks early users. Prioritize correctness and
+3. **Choose further expansions from the evidence.** Linux and then Windows
+   installation were chosen without waiting for that evidence
+   ([Plan 041](plans/041_linux_distribution.md),
+   [Plan 042](plans/042_windows_distribution.md)). Prioritize correctness and
    incremental fixes across languages. Extend coverage beyond Plan 038 when
    the same language rule repeatedly blocks useful call paths.
    If Clojure work is the priority, begin with existing nREPL attachment, file
@@ -42,6 +44,7 @@ Other work after Plan 037:
 
 ## Entry Points
 
+- **Linux and Windows.** [Plan 041](plans/041_linux_distribution.md) ships Linux builds and comes first. [Plan 042](plans/042_windows_distribution.md) reuses its packages for Windows.
 - **Release 0.1.0.** [Plan 040](plans/040_release_0_1_0.md) (completed) published it through GitHub, Homebrew, npm and the MCP Registry.
 - **First installable MCP preview.** [Plan 037](plans/037_first_installable_mcp_preview.md) published `0.1.0-preview.5` for macOS arm64 through GitHub, npm and Homebrew and put the verified quick start at the top of README.
 - **Cross-file coverage.** [Plan 034](plans/034_cross_file_call_paths_for_all_preview_languages.md) qualified one exact call path across files for each preview language. [Follow-up 030](followups/030_kotlin_closed_root_skipped_directories.md) tracks omitted directories in Kotlin closed roots.
