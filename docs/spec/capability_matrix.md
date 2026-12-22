@@ -4,7 +4,7 @@ doc_type: "specification"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-21"
+updated: "2026-12-22"
 ---
 
 # Preview Capability Matrix
@@ -284,6 +284,7 @@ Producer `frontend.typescript`. Coverage is scoped by
 | Source text | Off by default for unit contents: no file is ever read back. `--allow-evidence-text` adds each claim's recorded evidence text, at most 400 bytes. A producer records there what the source wrote around the claim — the invocation for a Java call, the callee for a Zig call, the symbol for a Clojure one — which is where expression text lives and the only place it appears ([ADR 010](../adr/010_designator_is_a_structured_name.md)). |
 | Source-derived values | Always returned: root and unit paths, entity names, designators, ranges, ids, and diagnostic messages. They are derived from the indexed source and go to the client process that launched the server. A designator is a name and, where the producer knows the prefix names a scope, that scope — `print` qualified by `std.debug`, never `config.load(secret, 42)`. Text the source wrote around a name is evidence text and stays behind the opt-in ([ADR 010](../adr/010_designator_is_a_structured_name.md)). |
 | Versions | Product version `0.2.0` in `--version`, `serverInfo.version`, and `semidx_health`; `semantic_contract_version` is always `null`. |
+| Platforms | Prebuilt for macOS 15 or later on arm64 and for Linux on x86-64 and arm64. The full Apache Dubbo graph and its claims are byte-identical on all three ([Plan 041](../reports/041_linux_distribution_progress.md#stage-1-runtime-and-binaries-2026-12-21)); the systems each binary was checked on are in the [release notes](../releases/v0.2.0.md#supported-platforms). No Intel Mac or Windows binary. |
 | Refresh | Publishes a new snapshot only on success. A failure after reconciliation started never publishes a partly updated graph: the index is rebuilt from the same scan and published by the next refresh, which then reports `entity_ids_preserved: false`; ids from earlier snapshots name nothing in the rebuilt index. |
 
 The full tool and field reference is [docs/mcp/local_preview.md](../mcp/local_preview.md).

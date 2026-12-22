@@ -4,7 +4,7 @@ doc_type: "reference"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-21"
+updated: "2026-12-22"
 ---
 
 # Local MCP Preview
@@ -65,25 +65,29 @@ You must not infer:
 
 ## Install
 
-`0.1.0` is prebuilt for macOS 15 or later on Apple silicon. Every
-channel installs the same `semidx-mcp` binary, which links only system
-libraries and needs no Zig, tree-sitter or Node at run time:
+`0.2.0` is prebuilt for macOS 15 or later on Apple silicon and for Linux on
+x86-64 and arm64. Every channel installs the same `semidx-mcp` binary for a
+platform. The macOS binary links only system libraries; the Linux binaries are
+static and run on any distribution. None needs Zig or tree-sitter at run time:
 
 | Channel | Command |
 | --- | --- |
-| Homebrew | `brew install eugeneabramovsky/tap/semidx` |
-| npm | `npm install -g semidx` |
-| GitHub Release | `semidx-0.1.0-macos-arm64.tar.gz` and its `.sha256` from the [`v0.1.0` release](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.1.0) |
+| Homebrew (macOS and Linux) | `brew install eugeneabramovsky/tap/semidx` |
+| npm (Node.js 18 or later) | `npm install -g semidx` |
+| GitHub Release | `semidx-0.2.0-<platform>.tar.gz` and its `.sha256` from the [`v0.2.0` release](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.2.0), where `<platform>` is `macos-arm64`, `linux-x64`, or `linux-arm64` |
 | MCP Registry | `io.github.EugeneAbramovsky/semidx`, which points at the npm package |
 
-`semidx-mcp --version` prints `semidx-mcp 0.1.0`. [Updates](#updates) says how
-to find and install a newer release. npm refuses the
-package on other platforms with `EBADPLATFORM`. The binary is ad hoc signed
-and not notarized: an archive downloaded with a web browser can be refused
-by Gatekeeper until its quarantine attribute is removed. The
-[release notes](../releases/v0.1.0.md) give the digests and the
-remedy. On any other platform, build from source; this release verifies
-only the macOS arm64 binary.
+`semidx-mcp --version` prints `semidx-mcp 0.2.0`. [Updates](#updates) says how
+to find and install a newer release. npm installs `semidx` with one optional
+platform package, `semidx-darwin-arm64`, `semidx-linux-x64`, or
+`semidx-linux-arm64`, and its `semidx-mcp` command is a Node.js script that starts
+that package's binary. Without the platform package, for example after
+`--omit=optional` or on another platform, the command names what is missing and
+exits 1. The macOS binary is ad hoc signed and not notarized: an archive
+downloaded with a web browser can be refused by Gatekeeper until its quarantine
+attribute is removed. The [release notes](../releases/v0.2.0.md) give the
+digests, the remedy, and the systems each binary was checked on. On Intel Macs
+and Windows, build from source.
 
 ## Updates
 
@@ -109,6 +113,10 @@ offline, under `updates`:
   carries an `action`. A source build, or a clock set before the release, gives
   null values and a `reason`. `--update-reminder-days <n>` sets the threshold
   (default 90); `0` turns the reminder off.
+
+pnpm keeps each version of a global package under its own path, so after
+`pnpm update` the file the server started from is unchanged and `running_binary`
+stays `current`. Restart the agent after updating with pnpm.
 
 ## Build
 

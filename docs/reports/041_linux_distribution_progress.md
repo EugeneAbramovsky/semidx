@@ -1,10 +1,10 @@
 ---
 title: "Linux distribution progress"
 doc_type: "progress_log"
-lifecycle: "active"
-status: "in_progress"
-agent_action: "reference_for_context"
-updated: "2026-12-21"
+lifecycle: "completed"
+status: "completed"
+agent_action: "historical_reference_only"
+updated: "2026-12-22"
 ---
 
 # 041: Linux Distribution Progress
@@ -288,9 +288,15 @@ digests ([run 51003946241](https://github.com/EugeneAbramovsky/semidx/actions/ru
 Notes:
 
 - npm publications now pass through a processing step. Each new version
-  appeared one to four minutes after `npm publish` returned. Each of the four
-  packages also lists a version `0.0.0-stage` that npm created during
-  processing, not this project; `semidx` gained one too. It was left alone.
+  appeared one to four minutes after `npm publish` returned.
+- Each of the four packages lists a version `0.0.0-stage`, described as
+  "Temporary package placeholder for staged publishing": two files, 328 bytes,
+  no command. npm created it when each package was created: `semidx` has had one
+  since its first publication on 2026-12-07, the platform packages since
+  2026-12-22. npm's [staged publishing](https://docs.npmjs.com/staged-publishing/)
+  page names the placeholder only for `npm stage publish` of a new package and
+  says nothing on removing it. It moves no dist-tag and matches no range a user
+  would install, so it was left alone.
 - The npm login and the registry token had expired. `npm login --auth-type=web`
   failed inside a pseudo-terminal without a browser and succeeded in a visible
   Terminal window. The three platform packages and the `preview` tag each asked
@@ -298,8 +304,25 @@ Notes:
   of the others.
 - The macOS guest prints Homebrew's Tier 2 notice for macOS 15.0, as in Stage 4.
 
-## Next
+## Stage 6: Align And Close, 2026-12-22
 
-Stage 6: align README, the MCP reference, the release notes, `MEMORY.md`, the
-roadmap, the backlog, and the capability matrix with the published release, and
-date the `0.2.0` section of `CHANGELOG.md`.
+Status: complete; the plan is completed.
+
+- README: the quick start names Linux, npm names its Node.js requirement, only
+  Intel Macs and Windows are sent to the source build, and "Updating" says to
+  restart the agent after `pnpm update`.
+- The [MCP reference](../mcp/local_preview.md): installs for `0.2.0` on three
+  platforms, the npm launcher and its message without the platform package, and
+  the pnpm note in "Updates".
+- The [release notes](../releases/v0.2.0.md) are active, dated 2026-12-21, and
+  name the real x86-64 and arm64 hosts of Stage 5. `CHANGELOG.md` moved `0.2.0`
+  out of `Unreleased` with its compare link.
+- The [capability matrix](../spec/capability_matrix.md) states the platforms and
+  the Dubbo equality; `MEMORY.md`, the roadmap, and the backlog name `0.2.0` as
+  the current release and Windows as next.
+
+Drift control: ADR 033 is accepted and matches what shipped; ADR 002 already
+points at it; `SPEC.md`, `CORE.md`, and `CONFORMANCE.md` are unaffected, since
+graph results did not change. No follow-up remains open from this plan. Left for
+the operator: the Lima guests, the macOS guest (24 GB), and the macOS 15 restore
+image, which are proposed for removal.
