@@ -341,8 +341,9 @@ documents that own history, rationale, and evidence.
 ## Current Evidence Pointers
 
 - Each plan's history lives in its progress log under [docs/reports/](docs/reports/),
-  with preview notes in [docs/releases/](docs/releases/) (current:
-  [v0.1.0](docs/releases/v0.1.0.md)).
+  the change list per version in [CHANGELOG.md](CHANGELOG.md), and release notes
+  in [docs/releases/](docs/releases/) (current: [v0.1.0](docs/releases/v0.1.0.md);
+  [v0.2.0](docs/releases/v0.2.0.md) drafted).
 - Active follow-ups: [docs/followups/README.md](docs/followups/README.md).
 - Product direction: [docs/design/001_project_roadmap.md](docs/design/001_project_roadmap.md),
   [docs/design/002_product_adoption_strategy.md](docs/design/002_product_adoption_strategy.md).
