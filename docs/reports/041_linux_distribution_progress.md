@@ -1,10 +1,10 @@
 ---
 title: "Linux distribution progress"
 doc_type: "progress_log"
-lifecycle: "active"
-status: "in_progress"
-agent_action: "reference_for_context"
-updated: "2026-12-21"
+lifecycle: "completed"
+status: "completed"
+agent_action: "historical_reference_only"
+updated: "2026-12-22"
 ---
 
 # 041: Linux Distribution Progress
@@ -261,7 +261,68 @@ distilled from its release notes. It owns the change list; the
 and checksums and link to it, as the documentation policy now states. Stage 6
 dates the `0.2.0` section.
 
-## Next
+## Stage 5: Publish, 2026-12-21 And 2026-12-22
 
-Stage 5 needs the operator's authorization naming the destinations, and the
-release notes for `0.2.0` first.
+Status: complete. The operator authorized all four channels.
+
+`dev` was merged into `main` as `90eea2c`, whose tree equals `dev` at `f60b000`.
+The annotated tag `v0.2.0` points at `db52ab8`, the commit the packages were
+built from.
+
+| Channel | Publication | Public check |
+| --- | --- | --- |
+| GitHub | [`v0.2.0`](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.2.0), latest, not a prerelease, published 2026-12-22T07:46:16Z, with three archives and their checksums | Each archive downloaded without authentication equals the candidate byte for byte |
+| Homebrew | `homebrew-tap` commit `7a5980f` | Linux x86-64 and arm64 on GitHub's hosts and Ubuntu arm64 in Lima: `brew install`, `brew test`, session. macOS 15.0 guest: `brew upgrade` from the published `0.1.0` under a running `0.1.0` server, which kept answering |
+| npm | `semidx-darwin-arm64`, `semidx-linux-x64`, `semidx-linux-arm64`, then `semidx`, all `0.2.0` by `eugene.abramovsky`; `latest` and `preview` name `0.2.0` | Each registry `dist.shasum` equals its candidate tarball. `npm install -g semidx` and `npx semidx@0.2.0` on the macOS guest, Alpine arm64, Ubuntu arm64 (Node 18), and Ubuntu x86-64 (Rosetta) |
+| MCP Registry | `io.github.EugeneAbramovsky/semidx` `0.2.0`, published 2026-12-22T08:09:05Z | The public API returns it as active and latest, with the npm package `semidx` `0.2.0`; `0.1.0` stays listed |
+
+Every public install has the candidate digest of its platform and passed the
+TypeScript and Zig session.
+
+**Real x86-64.** A temporary workflow (`a853b1c`, removed in `8ead41c`) ran on
+GitHub's hosts: an AMD EPYC 7763 for x86-64 and a Neoverse-N2 for arm64. It
+downloaded the published archives, checked them against their `.sha256`, ran the
+session, and installed from the public tap. Both binaries had the candidate
+digests ([run 51003946241](https://github.com/EugeneAbramovsky/semidx/actions/runs/51003946241)).
+
+Notes:
+
+- npm publications now pass through a processing step. Each new version
+  appeared one to four minutes after `npm publish` returned.
+- Each of the four packages lists a version `0.0.0-stage`, described as
+  "Temporary package placeholder for staged publishing": two files, 328 bytes,
+  no command. npm created it when each package was created: `semidx` has had one
+  since its first publication on 2026-12-07, the platform packages since
+  2026-12-22. npm's [staged publishing](https://docs.npmjs.com/staged-publishing/)
+  page names the placeholder only for `npm stage publish` of a new package and
+  says nothing on removing it. It moves no dist-tag and matches no range a user
+  would install, so it was left alone.
+- The npm login and the registry token had expired. `npm login --auth-type=web`
+  failed inside a pseudo-terminal without a browser and succeeded in a visible
+  Terminal window. The three platform packages and the `preview` tag each asked
+  for a browser confirmation; `semidx` was accepted without one, within minutes
+  of the others.
+- The macOS guest prints Homebrew's Tier 2 notice for macOS 15.0, as in Stage 4.
+
+## Stage 6: Align And Close, 2026-12-22
+
+Status: complete; the plan is completed.
+
+- README: the quick start names Linux, npm names its Node.js requirement, only
+  Intel Macs and Windows are sent to the source build, and "Updating" says to
+  restart the agent after `pnpm update`.
+- The [MCP reference](../mcp/local_preview.md): installs for `0.2.0` on three
+  platforms, the npm launcher and its message without the platform package, and
+  the pnpm note in "Updates".
+- The [release notes](../releases/v0.2.0.md) are active, dated 2026-12-21, and
+  name the real x86-64 and arm64 hosts of Stage 5. `CHANGELOG.md` moved `0.2.0`
+  out of `Unreleased` with its compare link.
+- The [capability matrix](../spec/capability_matrix.md) states the platforms and
+  the Dubbo equality; `MEMORY.md`, the roadmap, and the backlog name `0.2.0` as
+  the current release and Windows as next.
+
+Drift control: ADR 033 is accepted and matches what shipped; ADR 002 already
+points at it; `SPEC.md`, `CORE.md`, and `CONFORMANCE.md` are unaffected, since
+graph results did not change. No follow-up remains open from this plan. Left for
+the operator: the Lima guests, the macOS guest (24 GB), and the macOS 15 restore
+image, which are proposed for removal.

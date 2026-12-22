@@ -210,27 +210,26 @@ documents that own history, rationale, and evidence.
   aliases.
 - Product `0.1.0-preview.4` is tagged and pushed at `e095d95`, without a GitHub
   release; history belongs to the [release notes](docs/releases/v0.1.0-preview.4.md).
-- `0.1.0` (macOS 15+ arm64, `d618152`) is published as GitHub release `v0.1.0`, npm
-  `semidx` (`latest` and `preview`), Homebrew `eugeneabramovsky/tap/semidx`, and
-  MCP Registry `io.github.EugeneAbramovsky/semidx`, built by
-  `scripts/package-release.sh` ([Plan 040](docs/plans/040_release_0_1_0.md)).
-- Linux is not shipped yet: the `0.2.0` candidate from `db52ab8` for macOS
-  arm64 and Linux x86-64 and arm64 is qualified, not published. `scripts/package-release.sh` builds `macos-arm64`,
+- `0.2.0` (`db52ab8`; macOS 15+ arm64, Linux x86-64 and arm64) is published as
+  GitHub release `v0.2.0`, npm `semidx` (`latest` and `preview`) with
+  `semidx-darwin-arm64`, `semidx-linux-x64`, and `semidx-linux-arm64`, Homebrew
+  `eugeneabramovsky/tap/semidx`, and MCP Registry
+  `io.github.EugeneAbramovsky/semidx` ([Plan 041](docs/plans/041_linux_distribution.md)).
+  `scripts/package-release.sh` builds `macos-arm64`,
   `linux-x64`, and `linux-arm64` (static musl, stripped) from one commit: archives,
   one npm package per platform, and `semidx`, whose command is a Node launcher
   that starts the platform binary
   ([ADR 033](docs/adr/033_distribute_static_binaries_for_several_platforms.md)).
   `.github/workflows/verification.yml` runs the core, full, `preview-gate`, and
-  static-binary lanes on Ubuntu x86-64 and arm64 for pushes to `dev` and `main`
-  ([Plan 041](docs/plans/041_linux_distribution.md), then Windows in
-  [Plan 042](docs/plans/042_windows_distribution.md)).
+  static-binary lanes on Ubuntu x86-64 and arm64 for pushes to `dev` and `main`.
+  Windows is next ([Plan 042](docs/plans/042_windows_distribution.md)).
 - `semidx_health` reports `updates`: whether the started file was replaced, and
   the age of a release build with a reminder after `--update-reminder-days`
   (default 90). No network access. pnpm keeps each version under its own path,
   so a pnpm update is not reported.
 - No persistence, HTTP, gRPC, stable CLI contract, `contracts/` schemas,
-  resources, prompts, subscriptions, file watching, binaries for platforms
-  other than macOS arm64, remote service dependency, vectors, embeddings,
+  resources, prompts, subscriptions, file watching, binaries for Intel
+  Macs or Windows, remote service dependency, vectors, embeddings,
   RAG, or retrieval pipeline.
 - No published semantic contract version. Current core admissions are
   unversioned implementation guidance only.
@@ -342,8 +341,7 @@ documents that own history, rationale, and evidence.
 
 - Each plan's history lives in its progress log under [docs/reports/](docs/reports/),
   the change list per version in [CHANGELOG.md](CHANGELOG.md), and release notes
-  in [docs/releases/](docs/releases/) (current: [v0.1.0](docs/releases/v0.1.0.md);
-  [v0.2.0](docs/releases/v0.2.0.md) drafted).
+  in [docs/releases/](docs/releases/) (current: [v0.2.0](docs/releases/v0.2.0.md)).
 - Active follow-ups: [docs/followups/README.md](docs/followups/README.md).
 - Product direction: [docs/design/001_project_roadmap.md](docs/design/001_project_roadmap.md),
   [docs/design/002_product_adoption_strategy.md](docs/design/002_product_adoption_strategy.md).

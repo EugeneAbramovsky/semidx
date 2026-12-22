@@ -4,7 +4,7 @@ doc_type: "reference"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-19"
+updated: "2026-12-22"
 ---
 
 # Project Roadmap
@@ -58,9 +58,10 @@ As of 2026-11-28, the Zig dogfood frontend, its Plan 006 widening, the local
 MCP preview, and minimal Python and Elixir frontends are implemented and
 reviewed. The local MCP previews `v0.1.0-preview.1` through `v0.1.0-preview.4`
 are tagged and pushed to `origin`. `v0.1.0-preview.5` was the first one
-installable without building it. Since 2026-12-21 the current release is
-`v0.1.0`: a prebuilt macOS 15+ arm64 binary through GitHub, npm, Homebrew and
-the MCP Registry ([release notes](../releases/v0.1.0.md)).
+installable without building it, and `v0.1.0` added the MCP Registry. Since
+2026-12-21 the current release is `v0.2.0`: prebuilt binaries for macOS 15+
+arm64 and Linux x86-64 and arm64 through GitHub, npm, Homebrew and the MCP
+Registry ([release notes](../releases/v0.2.0.md)).
 
 On `dev`, [Plan 016](../plans/016_trustworthy_working_copy_sync.md) additionally
 delivered content-derived source-state identity, idempotent `semidx_sync`, and

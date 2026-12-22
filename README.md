@@ -43,7 +43,7 @@ These are real answers for Dubbo at `df9c5e1`, laid out for reading.
 
 ## Quick Start
 
-You need a Mac with Apple silicon and macOS 15 or later.
+You need macOS 15 or later on Apple silicon, or Linux on x86-64 or arm64.
 
 **1. Install semidx.**
 
@@ -80,10 +80,10 @@ own:
 > Use semidx to trace the calls from `handleInvoice` to `parseCurrency`, and
 > show the file and line of each step.
 
-Prefer npm? `npm install -g semidx` installs the same binary. Archives with
-checksums are on the
-[releases page](https://github.com/EugeneAbramovsky/semidx/releases). On other
-platforms, [build from source](#build-from-source).
+Prefer npm? `npm install -g semidx` (Node.js 18 or later) installs the same
+binary. Archives with checksums are on the
+[releases page](https://github.com/EugeneAbramovsky/semidx/releases). On Intel
+Macs and Windows, [build from source](#build-from-source).
 
 ## Why Use It
 
@@ -112,6 +112,8 @@ version until the agent restarts it, and says so: `semidx_health` and
 `semidx_sync` report that a different `semidx-mcp` is installed. A release
 build also reminds you, in `semidx_health`, to look for a newer release once it
 is 90 days old (`--update-reminder-days` changes that, and `0` turns it off).
+After `pnpm update`, restart the agent yourself: pnpm keeps each version under
+its own path, so the running server cannot see the change.
 
 ## Languages
 

@@ -12,7 +12,9 @@ which hold the install steps, supported platforms, upgrade notes, and checksums.
 
 ## [Unreleased]
 
-Planned as `0.2.0`. [Release notes](docs/releases/v0.2.0.md).
+## [0.2.0] - 2026-12-21
+
+[Release notes](docs/releases/v0.2.0.md).
 
 ### Added
 
@@ -169,7 +171,8 @@ Planned as `0.2.0`. [Release notes](docs/releases/v0.2.0.md).
 - Tools for health, repository maps, definition lookup, references and calls,
   graph context, and refresh, over Java, Clojure, and Zig.
 
-[unreleased]: https://github.com/EugeneAbramovsky/semidx/compare/v0.1.0...HEAD
+[unreleased]: https://github.com/EugeneAbramovsky/semidx/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/EugeneAbramovsky/semidx/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/EugeneAbramovsky/semidx/compare/v0.1.0-preview.5...v0.1.0
 [0.1.0-preview.5]: https://github.com/EugeneAbramovsky/semidx/compare/v0.1.0-preview.4...v0.1.0-preview.5
 [0.1.0-preview.4]: https://github.com/EugeneAbramovsky/semidx/compare/v0.1.0-preview.3...v0.1.0-preview.4
