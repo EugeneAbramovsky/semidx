@@ -4,7 +4,7 @@ doc_type: "policy"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-02"
+updated: "2026-12-21"
 ---
 
 # Documentation Policy
@@ -44,6 +44,12 @@ updated: "2026-12-02"
   is derived from the constitution's shared-core boundary; its lifecycle follows
   `SPEC.md`. It cannot redefine architectural terms.
 - ADRs own durable technical decisions.
+- `CHANGELOG.md` owns the list of notable changes per released version, in the
+  [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format, with upcoming
+  changes under `Unreleased` until the release moves them into a dated version
+  section. `docs/releases/` owns each version's release notes: install steps,
+  supported platforms, upgrade notes, and artifact checksums. The two link to
+  each other instead of repeating the change list.
 - Plans own future staged execution.
 - Reports own historical progress, evidence, and handoff records.
 - Follow-up reports own accepted deferred findings that are not yet plans.
@@ -108,7 +114,7 @@ change improves none of those, put it in the owning document instead.
 - System, index, source-intake, generated, and sample files need no frontmatter
   and no numbered filename: root `README.md`, directory index files such as
   `plans/README.md`, `RULES.md`, `AGENTS.md`, `CLAUDE.md`, `MEMORY.md`,
-  `intake/*`, and sample `README.md` files.
+  `CHANGELOG.md`, `intake/*`, and sample `README.md` files.
 - Structured evaluation inputs and evidence (for example JSON, JSONL, and CSV)
   may use schema-oriented filenames without YAML frontmatter in a report-owned
   artifact directory. Its README must identify the owning numbered report and

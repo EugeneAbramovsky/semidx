@@ -144,7 +144,7 @@ and limits.
 - **The interface is young.** Tool names and result fields may change between
   releases.
 
-See the [release notes](docs/releases/v0.1.0.md) for what changed.
+See the [changelog](CHANGELOG.md) for what changed in each release.
 
 ## Connect Any MCP Client
 

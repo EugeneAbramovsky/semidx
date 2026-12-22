@@ -252,6 +252,15 @@ Linux binaries do not depend on it.
   superseded candidate under the same version number, which the public registry
   cannot produce.
 
+## Changelog, 2026-12-21
+
+At the operator's request the repository gained `CHANGELOG.md` in the Keep a
+Changelog 1.1.0 format: `0.2.0` under `Unreleased`, and every earlier version
+distilled from its release notes. It owns the change list; the
+[release notes](../releases/v0.2.0.md) keep install, platforms, upgrade notes,
+and checksums and link to it, as the documentation policy now states. Stage 6
+dates the `0.2.0` section.
+
 ## Next
 
 Stage 5 needs the operator's authorization naming the destinations, and the

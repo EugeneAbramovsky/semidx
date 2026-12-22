@@ -208,7 +208,8 @@ Its users would install a launcher without a binary.
 ### Stage 6: Align And Close
 
 Update README, the MCP reference, the release notes, `MEMORY.md`, the roadmap, and
-the backlog. State in the capability matrix which platforms are verified.
+the backlog. In `CHANGELOG.md`, move the `Unreleased` section to `[0.2.0]` with the
+publication date and point its compare links at the new tag. State in the capability matrix which platforms are verified.
 
 ## Verification
 
