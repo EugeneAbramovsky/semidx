@@ -100,7 +100,32 @@ including the new static-binary jobs.
 - Not done yet: a real `brew upgrade` and `npm install -g` under a running server,
   which need the new packages of Stage 3, and the same checks on Linux.
 
+## Stage 3: Packages, 2026-12-21
+
+Status: complete in `bcd9a40`.
+
+- `scripts/package-release.sh` builds `macos-arm64`, `linux-x64`, and `linux-arm64`
+  from one commit: an archive with its checksum and an npm platform package
+  (`semidx-darwin-arm64`, `semidx-linux-x64`, `semidx-linux-arm64`) for each, the
+  main package `semidx`, a formula with `on_macos` and `on_linux` blocks, and
+  `server.json`. A Linux binary must be a static, stripped ELF of its machine; the
+  macOS checks are unchanged. `BUILD_INFO.txt` names every digest.
+- The main package holds only `bin/semidx-mcp.js`, the launcher from
+  `packaging/npm/`, and pins the three platform packages as optional
+  dependencies of the same version. The script fails if it holds a native
+  binary or another launcher.
+- A build at `bcd9a40` (186 s) passed all checks. On the macOS host, the main
+  and the darwin package installed from their tarballs. Through the launcher,
+  `semidx_health` reported the platform package's binary as the running one, and
+  `semidx_find_definitions` answered. Closing stdin ended both processes with
+  status 0; `SIGTERM` to the launcher ended the server, and the launcher with the
+  same signal (143); after `SIGKILL` of the launcher no server remained. An
+  unknown option gave exit 2 through the launcher, as it does directly. With
+  `--omit=optional` the command names the missing package and exits 1.
+- Not checked here: the Linux packages, the formula with Homebrew, `npx` and
+  `pnpm`, and an upgrade from `0.1.0`. They belong to Stage 4.
+
 ## Next
 
-Stage 3: packages for all three targets, the npm launcher, and the formula with
-Linux blocks. The temporary measurement workflow was removed after its run.
+Stage 4: set the version `0.2.0`, build the candidate, and qualify it on clean
+Linux and macOS systems.
