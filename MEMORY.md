@@ -214,7 +214,7 @@ documents that own history, rationale, and evidence.
   `semidx` (`latest` and `preview`), Homebrew `eugeneabramovsky/tap/semidx`, and
   MCP Registry `io.github.EugeneAbramovsky/semidx`, built by
   `scripts/package-release.sh` ([Plan 040](docs/plans/040_release_0_1_0.md)).
-- Linux is not shipped yet: the `0.2.0` candidate from `904feea` for macOS
+- Linux is not shipped yet: the `0.2.0` candidate from `db52ab8` for macOS
   arm64 and Linux x86-64 and arm64 is qualified, not published. `scripts/package-release.sh` builds `macos-arm64`,
   `linux-x64`, and `linux-arm64` (static musl, stripped) from one commit: archives,
   one npm package per platform, and `semidx`, whose command is a Node launcher

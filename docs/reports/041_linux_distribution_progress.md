@@ -134,7 +134,7 @@ already build and test the static binaries on both architectures for every push.
 
 ## Stage 4: Qualify, 2026-12-21
 
-Status: complete for candidate `904feea`, except one open item in the findings.
+Status: complete for candidate `db52ab8`.
 
 ### Candidate
 
@@ -143,30 +143,36 @@ the MCP reference, and the capability matrix. At the operator's request `904feea
 adds the eight built-in languages to the npm keywords, which `0.1.0` lacked, so
 the first candidate, built from `955ee8b`, is superseded
 (`dist/0.2.0-superseded-955ee8b`). The repository's GitHub topics gained the same
-seven language names on the same day.
+seven language names on the same day. The candidate from `904feea` was qualified
+in full and then superseded by `db52ab8`, which fixes the CPU finding below
+(`dist/0.2.0-superseded-904feea`).
 
-Built by `./scripts/package-release.sh` from `904feea` in 193 s; all its checks
-passed. Release time `1797922104` (2026-12-22T06:48:24Z).
+Built by `./scripts/package-release.sh` from `db52ab8`; all its checks passed.
+`BUILD_INFO.txt` records `CPU baseline` for every target. Release time
+`1797923446` (2026-12-22T07:10:46Z). The main npm package is byte-identical to
+the one from `904feea`, since it holds no binary.
 
 | File | SHA-256 |
 | --- | --- |
-| `bin/semidx-mcp`, macos-arm64 | `196d7b774d2ee5d9e091b4c03f796a6620c7d0a54a1749d56f03974d3380d873` |
-| `bin/semidx-mcp`, linux-x64 | `331961f8a9cbe9ac926ea81c5c0a5899d601c996c4b70d243a901679c886f037` |
-| `bin/semidx-mcp`, linux-arm64 | `f09e57944927903b12be04658f2dca3e7cf55b36b3b030b3d17918bc259c22c1` |
-| `semidx-0.2.0-macos-arm64.tar.gz` | `cdec689d7a1cae63fab689becc0fd9435b24eeef004a7890808d5b4971c3dfed` |
-| `semidx-0.2.0-linux-x64.tar.gz` | `d213dd47c6a01eb3b55e22aad5b4bc5c065ddd2a5c45655049c8b59b8924f083` |
-| `semidx-0.2.0-linux-arm64.tar.gz` | `141674d5e76fa240b5630032971e9d1003d7b9f8de7e59c73de9fa12e4bfaccd` |
-| `semidx-darwin-arm64-0.2.0.tgz` | `d08a77276a6a43f9144dd5881664c32ecf5dca7d4d19b9a866edc60977c355bd` |
-| `semidx-linux-x64-0.2.0.tgz` | `44e0ebfd201a93c31a142f5205ff9f422ee4ff3449cf3d4dfc63c997490efec1` |
-| `semidx-linux-arm64-0.2.0.tgz` | `ec4420ce535f1f51b4afc148d99a4b923a3020cef16181c0c232afa033578d87` |
+| `bin/semidx-mcp`, macos-arm64 | `78b1d9886c33f321bcae0a085865c0ea01f85fe6e25f2d685f93fcf8fb67a634` |
+| `bin/semidx-mcp`, linux-x64 | `3fc5051ea9722482f95128fdd55a22dc1b9a8d8ddf65ed08a5479f04b48ff757` |
+| `bin/semidx-mcp`, linux-arm64 | `41a3e7d9043e8189dd53e5ec914d92aa68c25e4af0bd4538cbc4e370993ecbf7` |
+| `semidx-0.2.0-macos-arm64.tar.gz` | `8a5e6a01f467fca9bf931dbf2bff17221e18ee2dcd284a18b3479621c80131ec` |
+| `semidx-0.2.0-linux-x64.tar.gz` | `bb6a5957154496f197fe78bd01cf9677a2415c58b018b81856d54f73fb50652d` |
+| `semidx-0.2.0-linux-arm64.tar.gz` | `46186a025d74440c8b6684dd2899653b17d728a1fec2eea2a01513623503450c` |
+| `semidx-darwin-arm64-0.2.0.tgz` | `a13af646cad6e5449a966988bac51dc28314b2520e27b5c378507aca206bf16f` |
+| `semidx-linux-x64-0.2.0.tgz` | `c2b3f28102e9eb63376d54c7245728a77bb50bb0b4f7d6b84806f2df7be98dbe` |
+| `semidx-linux-arm64-0.2.0.tgz` | `bc86dbd8c2aa805d4b4c55d9c2a290db463d41d739eb92f60de8537dfb6f44e5` |
 | `semidx-0.2.0.tgz` | `4b587dd3a9ac7eae034ba07f993832cea5b4d95da6e458ec2d61ef1c4d90ef90` |
 
 ### Host Gates
 
-At `904feea` on the macOS host: `check-zig-version.sh` and `zig fmt --check build.zig
+At `904feea` on the macOS host; `db52ab8` changes only the packaging script: `check-zig-version.sh` and `zig fmt --check build.zig
 src tests` exit 0; `zig build test-core -Dgrammars-dir=/nonexistent` 6/6 steps;
 `zig build test test-mcp preview-gate` 43/43 steps, 48 `gate: hard pass`, no
-`gate: FAIL`.
+`gate: FAIL`. All eight CI jobs passed at `03fef89`, whose source and build files
+equal `db52ab8`'s
+([run 50996451747](https://github.com/EugeneAbramovsky/semidx/actions/runs/50996451747)).
 
 ### Method
 
@@ -195,6 +201,9 @@ src tests` exit 0; `zig build test-core -Dgrammars-dir=/nonexistent` 6/6 steps;
 
 ### Results
 
+Every check below ran on the candidate from `904feea` and again on the one from
+`db52ab8`, with the same results.
+
 | Check | macOS 15.0 guest | Alpine arm64 | Ubuntu arm64 | Ubuntu x86-64 (Rosetta) | macOS host |
 | --- | --- | --- | --- | --- | --- |
 | Archive: checksum, version, digest | pass | pass | pass | pass | pass; signature valid |
@@ -210,21 +219,24 @@ src tests` exit 0; `zig build test-core -Dgrammars-dir=/nonexistent` 6/6 steps;
 | Upgrade from `0.1.0` | Homebrew and npm: version and digest of the candidate; the running 0.1.0 server kept answering | | | | npm: same |
 | Notice under a real reinstall | `brew reinstall` and `npm install -g --force`: `replaced` in health and sync, answers unchanged | `npm install -g --force`: same | `npm install -g --force` and `brew reinstall`: same | `npm install -g --force`: same | `npm install -g --force`: `replaced`; downgrade to 0.1.0: `missing` |
 | npm refuses another platform | | | | | `EBADPLATFORM` |
-| Quarantined archive binary | killed (137), as in 0.1.0 | | | | |
+| Quarantined archive binary | does not run: killed (137) for `904feea`; for `db52ab8` it waited, probably on a Gatekeeper dialog in the guest, until stopped | | | | |
 
 A fresh release build reported `current` and no reminder everywhere.
 
-The plan's x86-64 CPU risk: rebuilding `linux-x64` from `904feea` with an
-explicit `-Dcpu=baseline` gave the candidate's digest byte for byte, so the
-candidate targets the baseline x86-64 CPU.
+The plan's x86-64 CPU risk: rebuilding `linux-x64` and `linux-arm64` from
+`904feea` with an explicit `-Dcpu=baseline` gave that candidate's digests byte for
+byte, and a macOS build with and without it in one directory gave equal digests.
+Zig's default for a named target is therefore the baseline CPU, and passing it
+changes no instruction. The macOS binary keeps its debug map, which names the build
+directory, so only builds in the same directory are byte-identical; the stripped
+Linux binaries do not depend on it.
 
 ### Findings
 
-- **P3, open.** `BUILD_INFO.txt` names the target but not the CPU, which the
-  verification table requires, and `package-release.sh` relies on Zig's default
-  for a foreign target instead of passing `-Dcpu=baseline`. The binary is
-  baseline (above). The fix changes the script and needs a new candidate; it
-  waits for the operator's choice of now or after the release.
+- **P3, fixed in `db52ab8`.** `BUILD_INFO.txt` named the target but not the CPU,
+  which the verification table requires, and `package-release.sh` relied on Zig's
+  default instead of passing `-Dcpu=baseline`. The operator chose to fix it
+  before the release.
 - **P3, open, documentation.** pnpm keeps each version of a global package under
   its own path (`.pnpm/semidx-linux-x64@0.2.0/...`), so after `pnpm update` the
   file a running server started from is still there and no notice appears. npm
@@ -233,11 +245,14 @@ candidate targets the baseline x86-64 CPU.
 - Note: Homebrew 7.0.21 on macOS 15.0 prints its Tier 2 support notice; the
   install is unaffected. pnpm 11 needs Node 22.13 or later, which concerns pnpm,
   not semidx.
-- The checks were scripted outside the repository. Two errors in those scripts
-  were fixed and the affected checks repeated: a process count that matched
-  nothing, and a shared npm cache that a `sudo` install made unwritable.
+- The checks were scripted outside the repository. Errors in those scripts were
+  fixed and the affected checks repeated: a process count that matched nothing,
+  a shared npm cache that a `sudo` install made unwritable, a guest left without
+  the `0.1.0` formula for the upgrade check, and pnpm metadata cached from the
+  superseded candidate under the same version number, which the public registry
+  cannot produce.
 
 ## Next
 
 Stage 5 needs the operator's authorization naming the destinations, and the
-release notes for `0.2.0` first. Before it, decide the CPU finding.
+release notes for `0.2.0` first.
