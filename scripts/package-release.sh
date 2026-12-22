@@ -39,6 +39,11 @@ homebrew_macos="sequoia"
 # <platform>:<zig target>:<npm os>:<npm cpu>. The Linux binaries are static and
 # carry no debug information (ADR 033).
 platforms="macos-arm64:aarch64-macos.15.0:darwin:arm64 linux-x64:x86_64-linux-musl:linux:x64 linux-arm64:aarch64-linux-musl:linux:arm64"
+# Every target is built for its architecture's baseline CPU, so that a binary
+# uses no instruction an older processor of that architecture lacks. Zig already
+# defaults to it for a named target; passing it keeps the release independent of
+# that default, and BUILD_INFO.txt records it.
+cpu="baseline"
 
 fail() {
     echo "package-release: $*" >&2
@@ -155,6 +160,7 @@ for entry in $platforms; do
         zig build install \
             -Doptimize=ReleaseSafe \
             -Dtarget="$target" \
+            -Dcpu="$cpu" \
             -Dstrip="$strip" \
             -Drelease-time="$commit_time" \
             -Dgrammars-dir="$grammars_dir" \
@@ -551,7 +557,7 @@ EOF
     done
     for entry in $platforms; do
         split_platform "$entry"
-        echo "$platform: $target, ReleaseSafe; $(file -b "$work/out-$platform/bin/semidx-mcp" | cut -d, -f1-2)"
+        echo "$platform: $target, CPU $cpu, ReleaseSafe; $(file -b "$work/out-$platform/bin/semidx-mcp" | cut -d, -f1-2)"
     done
     echo "macos-arm64 minos: $bin_minos; linked libraries: $(tr '\n' ' ' <"$work/dylibs")"
     while read -r platform binary_sha archive archive_sha package_tgz package_sha; do
