@@ -67,11 +67,13 @@
   Frontends parse through local tree-sitter C sources
   ([ADR 002](docs/adr/002_local_tree_sitter_parser_dependency.md)):
   `./scripts/setup-tree-sitter-grammars.sh` prepares local grammars and the
-  binding generator. These and a local tree-sitter runtime are
-  prerequisites for everything except `test-core`. No local service is required,
+  binding generator. The setup script also checks out the pinned tree-sitter
+  runtime, which `zig build` compiles
+  ([ADR 033](docs/adr/033_distribute_static_binaries_for_several_platforms.md)).
+  These are prerequisites for everything except `test-core`. No local service is required,
   and no build or index step uses the network.
 - What exists is the first vertical slice: an in-memory graph over Java,
-  Clojure, Zig, Python, Elixir, Kotlin, and Swift source, under `src/`,
+  Clojure, Zig, Python, Elixir, Kotlin, Swift, and TypeScript source, under `src/`,
   `tests/`, and `fixtures/`, plus an experimental local MCP stdio preview in `src/mcp/`
   ([ADR 005](docs/adr/005_add_zig_frontend_and_local_mcp_preview.md)) that is a
   consumer, not a contract. There is no persistence, no public contract, no
@@ -101,6 +103,7 @@
 | `GLOSSARY.md` | project vocabulary outside the constitution's Defined Terms |
 | `MEMORY.md` | current implementation reality, known gaps, near-term priorities |
 | `README.md` | public project presentation and routing entry point |
+| `CHANGELOG.md` | notable changes per released version (Keep a Changelog) |
 | `docs/followups/` | accepted deferred findings and future-plan inputs |
 | `docs/agent-policy/` | cross-cutting engineering policy |
 | `.agents/skills/` | task procedures that load only when relevant |
