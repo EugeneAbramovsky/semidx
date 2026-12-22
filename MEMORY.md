@@ -214,7 +214,8 @@ documents that own history, rationale, and evidence.
   `semidx` (`latest` and `preview`), Homebrew `eugeneabramovsky/tap/semidx`, and
   MCP Registry `io.github.EugeneAbramovsky/semidx`, built by
   `scripts/package-release.sh` ([Plan 040](docs/plans/040_release_0_1_0.md)).
-- Linux is not shipped yet. `scripts/package-release.sh` builds `macos-arm64`,
+- Linux is not shipped yet: the `0.2.0` candidate from `904feea` for macOS
+  arm64 and Linux x86-64 and arm64 is qualified, not published. `scripts/package-release.sh` builds `macos-arm64`,
   `linux-x64`, and `linux-arm64` (static musl, stripped) from one commit: archives,
   one npm package per platform, and `semidx`, whose command is a Node launcher
   that starts the platform binary
@@ -225,7 +226,8 @@ documents that own history, rationale, and evidence.
   [Plan 042](docs/plans/042_windows_distribution.md)).
 - `semidx_health` reports `updates`: whether the started file was replaced, and
   the age of a release build with a reminder after `--update-reminder-days`
-  (default 90). No network access.
+  (default 90). No network access. pnpm keeps each version under its own path,
+  so a pnpm update is not reported.
 - No persistence, HTTP, gRPC, stable CLI contract, `contracts/` schemas,
   resources, prompts, subscriptions, file watching, binaries for platforms
   other than macOS arm64, remote service dependency, vectors, embeddings,

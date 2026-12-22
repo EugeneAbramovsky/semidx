@@ -125,7 +125,119 @@ Status: complete in `bcd9a40`.
 - Not checked here: the Linux packages, the formula with Homebrew, `npx` and
   `pnpm`, and an upgrade from `0.1.0`. They belong to Stage 4.
 
+## Plan Change, 2026-12-21
+
+The operator decided that Stage 4 runs on local virtual machines instead of
+GitHub Actions, and that no draft release is made. A real x86-64 processor is
+checked in Stage 5 on the published GitHub archives, before npm. The CI lanes
+already build and test the static binaries on both architectures for every push.
+
+## Stage 4: Qualify, 2026-12-21
+
+Status: complete for candidate `904feea`, except one open item in the findings.
+
+### Candidate
+
+`955ee8b` sets the product version to `0.2.0` in `build.zig.zon`, the smoke test,
+the MCP reference, and the capability matrix. At the operator's request `904feea`
+adds the eight built-in languages to the npm keywords, which `0.1.0` lacked, so
+the first candidate, built from `955ee8b`, is superseded
+(`dist/0.2.0-superseded-955ee8b`). The repository's GitHub topics gained the same
+seven language names on the same day.
+
+Built by `./scripts/package-release.sh` from `904feea` in 193 s; all its checks
+passed. Release time `1797922104` (2026-12-22T06:48:24Z).
+
+| File | SHA-256 |
+| --- | --- |
+| `bin/semidx-mcp`, macos-arm64 | `196d7b774d2ee5d9e091b4c03f796a6620c7d0a54a1749d56f03974d3380d873` |
+| `bin/semidx-mcp`, linux-x64 | `331961f8a9cbe9ac926ea81c5c0a5899d601c996c4b70d243a901679c886f037` |
+| `bin/semidx-mcp`, linux-arm64 | `f09e57944927903b12be04658f2dca3e7cf55b36b3b030b3d17918bc259c22c1` |
+| `semidx-0.2.0-macos-arm64.tar.gz` | `cdec689d7a1cae63fab689becc0fd9435b24eeef004a7890808d5b4971c3dfed` |
+| `semidx-0.2.0-linux-x64.tar.gz` | `d213dd47c6a01eb3b55e22aad5b4bc5c065ddd2a5c45655049c8b59b8924f083` |
+| `semidx-0.2.0-linux-arm64.tar.gz` | `141674d5e76fa240b5630032971e9d1003d7b9f8de7e59c73de9fa12e4bfaccd` |
+| `semidx-darwin-arm64-0.2.0.tgz` | `d08a77276a6a43f9144dd5881664c32ecf5dca7d4d19b9a866edc60977c355bd` |
+| `semidx-linux-x64-0.2.0.tgz` | `44e0ebfd201a93c31a142f5205ff9f422ee4ff3449cf3d4dfc63c997490efec1` |
+| `semidx-linux-arm64-0.2.0.tgz` | `ec4420ce535f1f51b4afc148d99a4b923a3020cef16181c0c232afa033578d87` |
+| `semidx-0.2.0.tgz` | `4b587dd3a9ac7eae034ba07f993832cea5b4d95da6e458ec2d61ef1c4d90ef90` |
+
+### Host Gates
+
+At `904feea` on the macOS host: `check-zig-version.sh` and `zig fmt --check build.zig
+src tests` exit 0; `zig build test-core -Dgrammars-dir=/nonexistent` 6/6 steps;
+`zig build test test-mcp preview-gate` 43/43 steps, 48 `gate: hard pass`, no
+`gate: FAIL`.
+
+### Method
+
+- **Systems.** Lima 2.0.3 with Apple Virtualization: Alpine 3.23 (kernel 6.18.1,
+  arm64) and Ubuntu 24.04.3 (kernel 6.8.0, arm64), neither with Zig, a C
+  compiler, or tree-sitter. The x86-64 checks ran in the Ubuntu guest under
+  Rosetta, with the official Node 22.12.0 `linux-x64` build (checked against
+  `SHASUMS256.txt`) and `libc6:amd64`; Node then reports `linux/x64`, so npm and
+  the launcher choose the x86-64 package. This is translation, not an x86-64
+  processor. The `tart` guest is the macOS 15.0 (`24A335`) one of Plan 040, with
+  `semidx 0.1.0` still installed from the tap. Each guest saw only the folder of
+  candidate files, read-only.
+- **npm before publication.** A small local registry served the packuments and
+  tarballs of the candidate and of the published `semidx-0.1.0.tgz` (the same
+  bytes as on npm, `b3da45b4…f231`) and answered 404 for every other name. npm,
+  `npx`, and pnpm therefore resolved the optional platform packages and laid out
+  `node_modules` as they will from the public registry. No guest asked it for
+  any other package.
+- **Session.** The TypeScript and Zig session of Plan 040 Stage 3, run by Node:
+  both paths, `no_path` after the chains are broken and synced, the same paths
+  after restoring, and only protocol messages on stdout.
+- **Process.** Closing stdin; `SIGTERM` to the command; `SIGKILL` of the command
+  and then closing the client's end of stdin; an unknown option.
+- **Notices.** A server started by the installed command, with a real package
+  manager run under it, then `semidx_health`, `semidx_sync`, and one more query.
+
+### Results
+
+| Check | macOS 15.0 guest | Alpine arm64 | Ubuntu arm64 | Ubuntu x86-64 (Rosetta) | macOS host |
+| --- | --- | --- | --- | --- | --- |
+| Archive: checksum, version, digest | pass | pass | pass | pass | pass; signature valid |
+| Session from the archive | pass | pass | pass | pass | pass |
+| Process checks, binary | 0, no process left, 2 | same | same | same | same |
+| `npm install -g semidx` | Node 26.15.1, npm 11.21.3: pass | Node 24.24.0, npm 11.11.0: pass | Node 18.19.1, npm 9.2.0 (apt): pass | Node 22.12.0, npm 10.9.0: pass | Node 25.6.1, npm 11.11.0: pass |
+| Platform package and digest under `semidx/node_modules` | darwin-arm64 | linux-arm64 | linux-arm64 | linux-x64 | darwin-arm64 |
+| Session and process checks through the launcher | pass | pass | pass | pass | pass |
+| `npx semidx@0.2.0` | pass | pass | pass | pass | pass |
+| `--omit=optional` | names the package, exit 1 | same | same | same | same |
+| pnpm global and `dlx` | | | | pnpm 10.0.0: global pass | pnpm 11.15.1: global and `dlx` pass |
+| Homebrew | 7.0.21: `brew upgrade` from 0.1.0, `brew test`, session | | 7.0.22: install from the release formula with local URLs, `brew test`, session | | |
+| Upgrade from `0.1.0` | Homebrew and npm: version and digest of the candidate; the running 0.1.0 server kept answering | | | | npm: same |
+| Notice under a real reinstall | `brew reinstall` and `npm install -g --force`: `replaced` in health and sync, answers unchanged | `npm install -g --force`: same | `npm install -g --force` and `brew reinstall`: same | `npm install -g --force`: same | `npm install -g --force`: `replaced`; downgrade to 0.1.0: `missing` |
+| npm refuses another platform | | | | | `EBADPLATFORM` |
+| Quarantined archive binary | killed (137), as in 0.1.0 | | | | |
+
+A fresh release build reported `current` and no reminder everywhere.
+
+The plan's x86-64 CPU risk: rebuilding `linux-x64` from `904feea` with an
+explicit `-Dcpu=baseline` gave the candidate's digest byte for byte, so the
+candidate targets the baseline x86-64 CPU.
+
+### Findings
+
+- **P3, open.** `BUILD_INFO.txt` names the target but not the CPU, which the
+  verification table requires, and `package-release.sh` relies on Zig's default
+  for a foreign target instead of passing `-Dcpu=baseline`. The binary is
+  baseline (above). The fix changes the script and needs a new candidate; it
+  waits for the operator's choice of now or after the release.
+- **P3, open, documentation.** pnpm keeps each version of a global package under
+  its own path (`.pnpm/semidx-linux-x64@0.2.0/...`), so after `pnpm update` the
+  file a running server started from is still there and no notice appears. npm
+  and Homebrew replace the file and the notice works. Stage 6 says this in the
+  "Updating" section.
+- Note: Homebrew 7.0.21 on macOS 15.0 prints its Tier 2 support notice; the
+  install is unaffected. pnpm 11 needs Node 22.13 or later, which concerns pnpm,
+  not semidx.
+- The checks were scripted outside the repository. Two errors in those scripts
+  were fixed and the affected checks repeated: a process count that matched
+  nothing, and a shared npm cache that a `sudo` install made unwritable.
+
 ## Next
 
-Stage 4: set the version `0.2.0`, build the candidate, and qualify it on clean
-Linux and macOS systems.
+Stage 5 needs the operator's authorization naming the destinations, and the
+release notes for `0.2.0` first. Before it, decide the CPU finding.
