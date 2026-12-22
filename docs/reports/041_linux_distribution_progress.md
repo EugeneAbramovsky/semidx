@@ -43,7 +43,7 @@ also passed all six Linux jobs.
 
 ## Stage 1: Runtime And Binaries, 2026-12-21
 
-Status: done locally in `3f96027`. The x86-64 measurement is waiting for a push.
+Status: complete at `a9459a1`.
 
 - [ADR 033](../adr/033_distribute_static_binaries_for_several_platforms.md) records
   the decisions. `build.zig` compiles the runtime from the checkout pinned in
@@ -56,10 +56,15 @@ Status: done locally in `3f96027`. The x86-64 measurement is waiting for a push.
 - The complete Dubbo graph (`semidx-dev`: 4,050 files, 29,531 definitions,
   245,975 assertions) and every claim of every definition
   (`semidx-claim-sample --size 100000000`) are byte-identical on Alpine arm64 and
-  macOS arm64: SHA-256 `9b659455…bc85c` and `e26e071f…b8283b`.
+  macOS arm64: SHA-256 `9b659455…bc85c` and `e26e071f…b8283b`. Built and run on
+  GitHub's Ubuntu 24.04 hosts, the static binaries for x86-64 and arm64 gave the
+  same two digests
+  ([run 50977815369](https://github.com/EugeneAbramovsky/semidx/actions/runs/50977815369)).
 - Allocators on Alpine arm64, ten runs each to the first `semidx_sync` answer on
   Dubbo: 4.73 to 4.93 s with musl's allocator, 4.44 to 4.78 s with
-  `smp_allocator`, about 5 % apart. Far from the stop factor of 1.5, so the musl
+  `smp_allocator`, about 5 % apart. On the GitHub hosts, 15 runs each: x86-64
+  8.20 to 8.34 s with musl and 7.58 to 7.67 s with `smp_allocator`; arm64 10.51
+  to 10.96 s and 9.67 to 10.17 s. Up to 8 % apart. Far from the stop factor of 1.5, so the musl
   allocator stays.
 - A stripped binary printed only "stack tracing is disabled" on a crash. With
   `allow_stack_tracing` set in `src/mcp/main.zig` it prints addresses. A forced
@@ -73,7 +78,8 @@ Status: done locally in `3f96027`. The x86-64 measurement is waiting for a push.
 
 ## Stage 2: Update Notices, 2026-12-21
 
-Status: done locally.
+Status: complete at `a9459a1`; all eight verification jobs passed there,
+including the new static-binary jobs.
 
 - `src/mcp/updates.zig` finds the file the server was started from by its start
   path, resolved against `PATH` for a bare name, and accepts it only if it is the
@@ -96,5 +102,5 @@ Status: done locally.
 
 ## Next
 
-Push the local commits, then read the x86-64 results of the temporary
-measurement workflow, record them, and remove that workflow. Then Stage 3.
+Stage 3: packages for all three targets, the npm launcher, and the formula with
+Linux blocks. The temporary measurement workflow was removed after its run.
