@@ -1,0 +1,55 @@
+# Temporary: Plan 041 Stage 5 checks the published v0.2.0 archives and the
+# public Homebrew formula on GitHub's x86-64 and arm64 Ubuntu hosts. Removed in
+# the commit after its run.
+name: Release check 0.2.0
+
+on:
+  push:
+    branches: ["dev"]
+    paths: [".github/workflows/release-check-0-2-0.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    name: Published release (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x64
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Machine
+        run: |
+          uname -m
+          lscpu | grep -E 'Model name|Flags' | cut -c1-200
+          node --version
+      - name: Archive
+        run: |
+          base=https://github.com/EugeneAbramovsky/semidx/releases/download/v0.2.0
+          f=semidx-0.2.0-${{ matrix.platform }}.tar.gz
+          curl -fsSLO "$base/$f"
+          curl -fsSLO "$base/$f.sha256"
+          sha256sum -c "$f.sha256"
+          tar xzf "$f"
+          b=$PWD/semidx-0.2.0-${{ matrix.platform }}/bin/semidx-mcp
+          file "$b"
+          "$b" --version
+          sha256sum "$b"
+          node .github/release-check/session.mjs "$b" "$RUNNER_TEMP/fx-archive"
+      - name: Homebrew
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1
+          brew --version | head -1
+          brew install eugeneabramovsky/tap/semidx
+          brew test eugeneabramovsky/tap/semidx
+          semidx-mcp --version
+          sha256sum "$(brew --prefix)/opt/semidx/bin/semidx-mcp"
+          node .github/release-check/session.mjs semidx-mcp "$RUNNER_TEMP/fx-brew"
