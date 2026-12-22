@@ -250,6 +250,12 @@ neither exists, it exits with a usage error instead of indexing an arbitrary
 directory. Prefer explicit `--root` in project `.mcp.json` files because client
 working directories are not universal.
 
+`scripts/semidx-mcp.sh --installed` runs the released `semidx-mcp` that Homebrew
+or npm installed instead of the source build: the one on `PATH`, or else the one
+in Homebrew's default prefix, since a client started from the desktop may lack
+that prefix on `PATH`. It exits 1 when no release is installed rather than fall
+back to the source build. The root rules above apply unchanged.
+
 ### Data Leaving The Server
 
 Read this before registering semidx with a client that uses a hosted model.

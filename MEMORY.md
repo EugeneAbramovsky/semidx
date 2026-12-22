@@ -205,7 +205,9 @@ documents that own history, rationale, and evidence.
   reconciliation when nothing changed (`src/mcp/sync.zig`);
   [Follow-up 028](docs/followups/028_java_new_package_refresh_allocation_failure.md)
   records a recovery crash on allocation failure for a new Java package.
-- `scripts/semidx-mcp.sh` is the stable local launcher for agents. The older
+- `scripts/semidx-mcp.sh` is the stable local launcher for agents; agents run it
+  with `--installed`, the released build, and test a source build only as a
+  temporary `semidx-dev` server ([tooling.md](docs/agent-policy/tooling.md#which-semidx-mcp-agents-run)). The older
   `scripts/start-mcp-server.sh` and `scripts/mcp-stdio.sh` remain compatibility
   aliases.
 - Product `0.1.0-preview.4` is tagged and pushed at `e095d95`, without a GitHub
