@@ -214,14 +214,18 @@ documents that own history, rationale, and evidence.
   `semidx` (`latest` and `preview`), Homebrew `eugeneabramovsky/tap/semidx`, and
   MCP Registry `io.github.EugeneAbramovsky/semidx`, built by
   `scripts/package-release.sh` ([Plan 040](docs/plans/040_release_0_1_0.md)).
-- Linux is not shipped. The source builds for `x86_64-linux-musl` and
-  `aarch64-linux-musl` unchanged. `.github/workflows/verification.yml` runs the core,
-  full and `preview-gate` lanes on Ubuntu x86-64 and arm64 for pushes to `dev` and
-  `main`; all pass at `3df604b` with the macOS counts ([Plan 041](docs/plans/041_linux_distribution.md), then Windows in
+- Linux is not shipped yet. `scripts/package-release.sh` builds `macos-arm64`,
+  `linux-x64`, and `linux-arm64` (static musl, stripped) from one commit: archives,
+  one npm package per platform, and `semidx`, whose command is a Node launcher
+  that starts the platform binary
+  ([ADR 033](docs/adr/033_distribute_static_binaries_for_several_platforms.md)).
+  `.github/workflows/verification.yml` runs the core, full, `preview-gate`, and
+  static-binary lanes on Ubuntu x86-64 and arm64 for pushes to `dev` and `main`
+  ([Plan 041](docs/plans/041_linux_distribution.md), then Windows in
   [Plan 042](docs/plans/042_windows_distribution.md)).
-
-## What Does Not Exist
-
+- `semidx_health` reports `updates`: whether the started file was replaced, and
+  the age of a release build with a reminder after `--update-reminder-days`
+  (default 90). No network access.
 - No persistence, HTTP, gRPC, stable CLI contract, `contracts/` schemas,
   resources, prompts, subscriptions, file watching, binaries for platforms
   other than macOS arm64, remote service dependency, vectors, embeddings,
