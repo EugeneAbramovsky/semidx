@@ -1,10 +1,10 @@
 ---
 title: "Launcher and client setup run a stale developer build and wrong root outside semidx"
 doc_type: "follow_up"
-lifecycle: "active"
-status: "open"
-agent_action: "use_as_input_for_future_plan_only"
-updated: "2026-12-22"
+lifecycle: "completed"
+status: "fixed"
+agent_action: "historical_reference_only"
+updated: "2026-12-23"
 ---
 
 # Launcher And Client Setup Run A Stale Developer Build And Wrong Root Outside semidx
@@ -140,3 +140,36 @@ together and needs dedicated launcher tests.
 - Documentation check: every client snippet in `README.md` and
   `docs/mcp/local_preview.md` uses the installed release by default and names
   only verified per-client MCP configuration paths.
+
+## Resolution
+
+Fixed on 2026-12-23 on `dev`:
+
+- [`scripts/semidx-mcp.sh`](../../scripts/semidx-mcp.sh) now selects the
+  installed `semidx-mcp` release by default (searching `PATH` and Homebrew's
+  default prefixes, rejecting `<semidx-checkout>/zig-out/*` and symlinks into
+  `zig-out`, and exiting 1 when no release is installed rather than falling
+  back to `zig-out`). `--installed` remains accepted as a compatibility alias.
+- [`scripts/semidx-mcp.sh`](../../scripts/semidx-mcp.sh) accepts `--dev` to run
+  `<semidx-checkout>/zig-out/bin/semidx-mcp` only when the resolved target root
+  (from `--root`, `SEMIDX_ROOT`, Git top-level, or working directory) equals
+  `<semidx-checkout>` itself; external roots and `--dev --installed` exit 2.
+- [`README.md`](../../README.md),
+  [`docs/mcp/local_preview.md`](../mcp/local_preview.md),
+  [`docs/agent-policy/tooling.md`](../agent-policy/tooling.md#which-semidx-mcp-agents-run),
+  [`scripts/package-release.sh`](../../scripts/package-release.sh), and
+  [`.mcp.json`](../../.mcp.json) now register Antigravity globally without
+  `--root "$PWD"` (`agy mcp add semidx "$(command -v semidx-mcp)"`), explaining
+  that `agy mcp add` writes to `~/.gemini/config/mcp_config.json` across all
+  projects (where Antigravity spawns `stdio` servers in the active workspace)
+  while workspace-specific options belong in `<workspace>/.agents/mcp_config.json`.
+
+Verification:
+
+| Requirement | Evidence | Outcome |
+| --- | --- | --- |
+| Default selects installed release, Homebrew prefix fallback, fail-closed without release, and `zig-out` rejection on `PATH` | [`tests/mcp_launcher_test.zig`](../../tests/mcp_launcher_test.zig) (`zig build test-core -Dgrammars-dir=/nonexistent -Dtree-sitter-prefix=/nonexistent`) | 7/7 launcher tests pass |
+| `--installed` and compatibility aliases (`mcp-stdio.sh`, `start-mcp-server.sh`) | `semidx-mcp.sh keeps --installed and compatibility aliases working` ([`tests/mcp_launcher_test.zig`](../../tests/mcp_launcher_test.zig)) | Pass |
+| `--dev` runs `zig-out/bin/semidx-mcp` only for `<semidx-checkout>` and rejects external roots and invalid flag combinations | `semidx-mcp.sh --dev runs zig-out only for the semidx checkout itself` and `semidx-mcp.sh --dev refuses external repositories and invalid option combinations` ([`tests/mcp_launcher_test.zig`](../../tests/mcp_launcher_test.zig)) | Pass |
+| End-to-end JSON-RPC stdio `semidx_health` through `scripts/semidx-mcp.sh` (default installed and `--dev`) | `semidx-mcp.sh serves MCP over stdio from an installed binary by default and from zig-out with --dev` ([`tests/mcp_smoke_test.zig`](../../tests/mcp_smoke_test.zig); `zig build test-mcp` and `zig build test`) | 22/22 `test-mcp` tests and 31/31 `test` steps pass |
+| Live `semidx_health` from an external Elixir/TypeScript repository with `scripts/semidx-mcp.sh` registered without `--root` | `semidx_health({"detail": "compact"})` over stdio from the external workspace | `product_version: "0.2.0"`, `updates.running_binary.path: "/opt/homebrew/bin/semidx-mcp"`, `root` resolved to the external repository (164 units: 93 Elixir, 71 TypeScript) |

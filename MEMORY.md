@@ -205,11 +205,11 @@ documents that own history, rationale, and evidence.
   reconciliation when nothing changed (`src/mcp/sync.zig`);
   [Follow-up 028](docs/followups/028_java_new_package_refresh_allocation_failure.md)
   records a recovery crash on allocation failure for a new Java package.
-- `scripts/semidx-mcp.sh` is the stable local launcher for agents; agents run it
-  with `--installed`, the released build, and test a source build only as a
-  temporary `semidx-dev` server ([tooling.md](docs/agent-policy/tooling.md#which-semidx-mcp-agents-run);
-  [Follow-up 032](docs/followups/032_launcher_defaults_to_source_build_outside_semidx.md)
-  tracks making the installed release the default). `scripts/start-mcp-server.sh` and `scripts/mcp-stdio.sh` remain aliases.
+- `scripts/semidx-mcp.sh` is the stable local launcher for agents: it runs the
+  installed release by default (`--installed` stays accepted) and runs the
+  `zig-out` source build only with `--dev` on this `semidx` checkout
+  ([tooling.md](docs/agent-policy/tooling.md#which-semidx-mcp-agents-run),
+  [032](docs/followups/032_launcher_defaults_to_source_build_outside_semidx.md)). `scripts/start-mcp-server.sh` and `scripts/mcp-stdio.sh` remain aliases.
 - Product `0.1.0-preview.4` is tagged and pushed at `e095d95`, without a GitHub
   release; history belongs to the [release notes](docs/releases/v0.1.0-preview.4.md).
 - `0.2.0` (`db52ab8`; macOS 15+ arm64, Linux x86-64 and arm64) is published as

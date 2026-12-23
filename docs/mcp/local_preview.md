@@ -4,7 +4,7 @@ doc_type: "reference"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-22"
+updated: "2026-12-23"
 ---
 
 # Local MCP Preview
@@ -151,8 +151,9 @@ prerequisite and the flags that point at it (`-Dgrammars-dir=`,
 
 ```sh
 zig-out/bin/semidx-mcp --root /path/to/repository
-scripts/semidx-mcp.sh --root /path/to/repository # stable launcher for MCP clients
-zig build mcp -- --root .                  # same, through the build system
+scripts/semidx-mcp.sh --root /path/to/repository # runs the installed release (--installed kept for compatibility)
+scripts/semidx-mcp.sh --dev                # runs zig-out/bin/semidx-mcp for this semidx checkout only
+zig build mcp -- --root .                  # source build through the build system
 ```
 
 | Option | Meaning |
@@ -204,29 +205,36 @@ Streams and exit status:
 ## Configure A Local Client
 
 Any MCP client that launches stdio servers from a command and arguments can
-start it. With an installed `semidx-mcp`, run one of these from the root of the
-repository to index:
+start it. With an installed `semidx-mcp`, run the command for your client (from
+the root of the repository to index for Claude Code and Codex):
 
 ```sh
-agy mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"      # Antigravity
-claude mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"   # Claude Code
+agy mcp add semidx "$(command -v semidx-mcp)"                       # Antigravity (all workspaces)
+claude mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"   # Claude Code (this repository)
 codex mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"    # Codex
 ```
 
-Claude Code keeps the entry for that repository only. Codex and Antigravity keep
-it for all projects, so use a different server name per repository there, or a
-project file: `.codex/config.toml` (trusted projects) or
-`.agents/mcp_config.json`.
+`agy mcp add` writes to `~/.gemini/config/mcp_config.json`, which applies to all
+projects. Antigravity starts local `stdio` servers in the active workspace
+directory, so omitting `--root` lets one global `semidx` entry index whichever
+workspace is open; passing `--root "$PWD"` to `agy mcp add` would pin every
+workspace to that single directory. When one workspace needs its own `--root`
+or language options such as `--kotlin-closed-root` or `--clojure-closed-root`,
+put that entry in `<workspace>/.agents/mcp_config.json` (loaded once the
+workspace is trusted). Claude Code keeps its entry for that repository only.
+Codex keeps its entry for all projects, so use a different server name per
+repository there, or `.codex/config.toml` in a trusted project.
 
-For clients that read an `mcpServers` map, such as a project `.mcp.json` or
-Cursor's `.cursor/mcp.json`, use the installed `semidx-mcp` or, from a source build, the stable launcher:
+For clients that read an `mcpServers` map, such as a project `.mcp.json`,
+Antigravity's `.agents/mcp_config.json`, or Cursor's `.cursor/mcp.json`, use
+the installed `semidx-mcp` binary or the stable launcher:
 
 ```json
 {
   "mcpServers": {
     "semidx": {
       "type": "stdio",
-      "command": "/path/to/semidx/scripts/semidx-mcp.sh",
+      "command": "/opt/homebrew/bin/semidx-mcp",
       "args": ["--root", "/path/to/repository"]
     }
   }
@@ -234,8 +242,10 @@ Cursor's `.cursor/mcp.json`, use the installed `semidx-mcp` or, from a source bu
 ```
 
 Use absolute paths for committed or shared project configuration: a client may
-start the server from any working directory. Other clients have their own
-configuration format; the command and arguments are the same.
+start the server from any working directory. On a platform without a prebuilt
+release, point `command` at `/path/to/semidx/zig-out/bin/semidx-mcp` after
+`zig build`. Other clients have their own configuration format; the command and
+arguments are the same.
 
 `--root` names a local working copy on this machine: the repository your agent
 works on, not the semidx checkout that built the binary. One binary serves any
@@ -243,18 +253,19 @@ number of repositories. Register it once per repository with a different
 `--root`, or run separate processes; each process indexes one root and shares
 nothing with the others.
 
-For local personal configuration, `scripts/semidx-mcp.sh` may be registered
-without `args`. In that mode it indexes `SEMIDX_ROOT` when that environment
-variable is set, otherwise the Git root of the process working directory. If
-neither exists, it exits with a usage error instead of indexing an arbitrary
-directory. Prefer explicit `--root` in project `.mcp.json` files because client
-working directories are not universal.
-
-`scripts/semidx-mcp.sh --installed` runs the released `semidx-mcp` that Homebrew
-or npm installed instead of the source build: the one on `PATH`, or else the one
-in Homebrew's default prefix, since a client started from the desktop may lack
-that prefix on `PATH`. It exits 1 when no release is installed rather than fall
-back to the source build. The root rules above apply unchanged.
+`scripts/semidx-mcp.sh` runs the released `semidx-mcp` that Homebrew or npm
+installed by default (`--installed` remains accepted for compatibility): the
+one on `PATH`, or else the one in Homebrew's default prefixes, since a client
+started from the desktop may lack that prefix on `PATH`. It rejects
+`<checkout>/zig-out/bin` on `PATH` and exits 1 when no release is installed
+rather than falling back to the source build. Without `--root`, it indexes
+`SEMIDX_ROOT` when set, otherwise the Git root of the process working
+directory — useful in a global client config such as Antigravity's
+`~/.gemini/config/mcp_config.json`, where the client spawns the server in the
+active workspace — and exits 2 with a usage error if neither exists.
+`scripts/semidx-mcp.sh --dev` runs `<checkout>/zig-out/bin/semidx-mcp`, only
+when the target root resolves to that `semidx` checkout itself; pointing
+`--dev` at any other repository exits 2.
 
 ### Data Leaving The Server
 

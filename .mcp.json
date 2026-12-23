@@ -4,7 +4,6 @@
       "type": "stdio",
       "command": "/Users/ae/workspaces/semidx/scripts/semidx-mcp.sh",
       "args": [
-        "--installed",
         "--root",
         "/Users/ae/workspaces/semidx"
       ]

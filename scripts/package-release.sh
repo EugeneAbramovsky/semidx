@@ -413,22 +413,21 @@ other platforms the command says so and points to building from source.
 npm install -g semidx
 \`\`\`
 
-Connect your agent. Run its command from the root of the repository you want to
-index.
+Connect your agent.
 
-Antigravity:
+Antigravity (applies to every workspace you open):
 
 \`\`\`sh
-agy mcp add semidx -- "\$(command -v semidx-mcp)" --root "\$PWD"
+agy mcp add semidx "\$(command -v semidx-mcp)"
 \`\`\`
 
-Claude Code:
+Claude Code (run from the root of the repository to index):
 
 \`\`\`sh
 claude mcp add semidx -- "\$(command -v semidx-mcp)" --root "\$PWD"
 \`\`\`
 
-Codex:
+Codex (run from the root of the repository to index):
 
 \`\`\`sh
 codex mcp add semidx -- "\$(command -v semidx-mcp)" --root "\$PWD"

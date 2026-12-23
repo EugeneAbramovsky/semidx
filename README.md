@@ -51,22 +51,21 @@ You need macOS 15 or later on Apple silicon, or Linux on x86-64 or arm64.
 brew install eugeneabramovsky/tap/semidx
 ```
 
-**2. Connect your agent.** Run its command from the root of the repository you
-want to index.
+**2. Connect your agent.**
 
-Antigravity:
+Antigravity (applies to every workspace you open):
 
 ```sh
-agy mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"
+agy mcp add semidx "$(command -v semidx-mcp)"
 ```
 
-Claude Code:
+Claude Code (run from the root of the repository to index):
 
 ```sh
 claude mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"
 ```
 
-Codex:
+Codex (run from the root of the repository to index):
 
 ```sh
 codex mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"
@@ -166,10 +165,13 @@ repository. Use the absolute path that `command -v semidx-mcp` prints:
 }
 ```
 
-One server indexes one repository. The Claude Code command above applies only to
-the repository you ran it in. Codex and Antigravity save theirs for all projects,
-so give each repository its own server name, or use a project file instead:
-`.codex/config.toml` or `.agents/mcp_config.json`.
+One server indexes one repository. `agy mcp add` writes to
+`~/.gemini/config/mcp_config.json` for all projects, and Antigravity starts the
+server in the open workspace, so leaving `--root` off lets one entry serve
+every workspace; put workspace-specific options in `.agents/mcp_config.json`
+(trusted workspaces). The Claude Code command applies only to the repository you
+ran it in. Codex saves its entry for all projects, so give each repository its
+own server name, or use `.codex/config.toml` in a trusted project.
 
 A good first session follows this loop:
 
@@ -210,7 +212,9 @@ zig build run -- fixtures/vertical-slice/java/Greeter.java
 locations, including `-Dgrammars-dir=` and `-Dtree-sitter-prefix=`.
 
 To use a source build from an MCP client, run `zig build` and register
-`scripts/semidx-mcp.sh` from your checkout as the command.
+`zig-out/bin/semidx-mcp` from your checkout as the command (`scripts/semidx-mcp.sh`
+runs the installed release by default and uses `zig-out/bin/semidx-mcp` only
+with `--dev` when indexing the `semidx` checkout itself).
 
 ## How semidx Thinks
 

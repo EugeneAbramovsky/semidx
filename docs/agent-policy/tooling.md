@@ -4,7 +4,7 @@ doc_type: "policy"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-22"
+updated: "2026-12-23"
 ---
 
 # Tooling Policy
@@ -28,16 +28,19 @@ which is an open requirement owned by [SPEC.md](../../SPEC.md).
 ## Which semidx-mcp Agents Run
 
 - Agents run the released `semidx-mcp`, installed by Homebrew or npm, in every
-  repository: the server named `semidx` is registered as
-  `scripts/semidx-mcp.sh --installed`. A build in progress must not answer an
-  agent's ordinary work, and a release keeps its update notices.
-- `--installed` fails when no release is installed and never falls back to
-  `zig-out`; install the release, do not drop the flag.
-- To try an unreleased change in a live agent, register the source build as a
-  second server named `semidx-dev` (`scripts/semidx-mcp.sh` without
-  `--installed`, after `zig build`), name the change it verifies in that change's
-  progress log, and remove `semidx-dev` when the check is done. `semidx_health`
-  of each server reports its `product_version` and the file it runs.
+  repository: `scripts/semidx-mcp.sh` runs that installed release by default
+  (keeping `--installed` as a compatibility alias). A build in progress must
+  not answer an agent's ordinary work, and a release keeps its update notices.
+- `scripts/semidx-mcp.sh` fails when no release is installed and never falls
+  back to `zig-out`; install the release rather than pointing `semidx` at
+  `zig-out`.
+- To try an unreleased change in a live agent on this repository, register the
+  source build as a second server named `semidx-dev`
+  (`scripts/semidx-mcp.sh --dev`, after `zig build`), name the change it
+  verifies in that change's progress log, and remove `semidx-dev` when the
+  check is done. `--dev` refuses to target any repository other than this
+  `semidx` checkout. `semidx_health` of each server reports its
+  `product_version` and the file it runs.
 
 ## MCP-First Workflow
 
@@ -86,9 +89,11 @@ which is an open requirement owned by [SPEC.md](../../SPEC.md).
   [Call Paths](../mcp/local_preview.md#call-paths)).
 - The server indexes one root at startup. In this repository `.mcp.json` passes
   the repository root explicitly. For other repositories, register
-  `/Users/ae/workspaces/semidx/scripts/semidx-mcp.sh --installed` with that
-  repository's absolute path as `--root`, or without `--root` to index the Git
-  root of the client's working directory.
+  `scripts/semidx-mcp.sh` with that repository's absolute path as `--root` in a
+  project-scoped config, or without `--root` in a global config whose client
+  spawns `stdio` servers in the active workspace directory (such as
+  Antigravity's `~/.gemini/config/mcp_config.json`), so it indexes the Git root
+  of the active workspace instead of pinning one repository globally.
 - Prefer `semidx_context` for focused orientation around an entity, name, or
   path. It returns graph values, diagnostics, freshness, and relationship
   context, not source bodies.

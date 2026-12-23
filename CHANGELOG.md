@@ -12,6 +12,19 @@ which hold the install steps, supported platforms, upgrade notes, and checksums.
 
 ## [Unreleased]
 
+### Changed
+
+- `scripts/semidx-mcp.sh` runs the installed `semidx-mcp` release by default
+  (keeping `--installed` for compatibility) and runs `<checkout>/zig-out/bin/semidx-mcp`
+  only when `--dev` is given for that `semidx` checkout itself.
+
+### Fixed
+
+- Antigravity quick-start instructions register `semidx-mcp` globally without
+  `--root "$PWD"` (`agy mcp add semidx "$(command -v semidx-mcp)"`), so
+  `~/.gemini/config/mcp_config.json` indexes whichever workspace is open instead
+  of pinning every project to one directory.
+
 ## [0.2.0] - 2026-12-21
 
 [Release notes](docs/releases/v0.2.0.md).

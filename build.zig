@@ -77,13 +77,31 @@ pub fn build(b: *std.Build) void {
     const source_tests = b.addTest(.{ .root_module = source });
     const run_source_tests = b.addRunArtifact(source_tests);
 
+    const launcher_options = b.addOptions();
+    launcher_options.addOption([]const u8, "scripts_dir", pathFromRoot(b, "scripts"));
+    const launcher_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/mcp_launcher_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "build_options", .module = launcher_options.createModule() },
+            },
+        }),
+    });
+    const run_launcher_tests = b.addRunArtifact(launcher_tests);
+    // Reads scripts/semidx-mcp.sh from the repository at run time.
+    run_launcher_tests.has_side_effects = true;
+
     const core_test_step = b.step("test-core", "Run every lane that needs no parser: shared core and source ingestion");
     core_test_step.dependOn(&run_core_tests.step);
     core_test_step.dependOn(&run_source_tests.step);
+    core_test_step.dependOn(&run_launcher_tests.step);
 
     const test_step = b.step("test", "Run the full test lane");
     test_step.dependOn(&run_core_tests.step);
     test_step.dependOn(&run_source_tests.step);
+    test_step.dependOn(&run_launcher_tests.step);
 
     const deps = resolveParserDeps(b) orelse {
         const fail = b.addFail(
@@ -371,6 +389,7 @@ pub fn build(b: *std.Build) void {
     const smoke_options = b.addOptions();
     smoke_options.addOptionPath("mcp_exe", mcp_exe.getEmittedBin());
     smoke_options.addOption([]const u8, "fixtures_dir", pathFromRoot(b, "fixtures/vertical-slice"));
+    smoke_options.addOption([]const u8, "scripts_dir", pathFromRoot(b, "scripts"));
     smoke_options.addOption([]const u8, "product_version", manifest.version);
     const mcp_smoke = b.addTest(.{
         .root_module = b.createModule(.{
@@ -410,6 +429,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_mcp_call_path.step);
 
     const mcp_test_step = b.step("test-mcp", "Run the MCP preview's unit tests and stdio smoke and call-path tests");
+    mcp_test_step.dependOn(&run_launcher_tests.step);
     mcp_test_step.dependOn(&run_mcp_tests.step);
     mcp_test_step.dependOn(&run_mcp_smoke.step);
     mcp_test_step.dependOn(&run_mcp_call_path.step);

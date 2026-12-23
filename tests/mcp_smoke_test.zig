@@ -558,3 +558,84 @@ test "a server restarted over unchanged content does not resume the revision it 
 
     try testing.expectEqual(first_revision, second_revision);
 }
+
+test "semidx-mcp.sh serves MCP over stdio from an installed binary by default and from zig-out with --dev" {
+    const gpa = testing.allocator;
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "checkout/scripts");
+    try tmp.dir.createDirPath(io, "checkout/zig-out/bin");
+    try tmp.dir.createDirPath(io, "installed/bin");
+    try tmp.dir.createDirPath(io, "external");
+
+    const script_src = try std.fs.path.join(gpa, &.{ build_options.scripts_dir, "semidx-mcp.sh" });
+    defer gpa.free(script_src);
+    const script_data = try std.Io.Dir.cwd().readFileAlloc(io, script_src, gpa, .limited(1 << 18));
+    defer gpa.free(script_data);
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "checkout/scripts/semidx-mcp.sh",
+        .data = script_data,
+        .flags = .{ .permissions = .executable_file },
+    });
+
+    const mcp_exe_abs = try std.Io.Dir.cwd().realPathFileAlloc(io, build_options.mcp_exe, gpa);
+    defer gpa.free(mcp_exe_abs);
+    try tmp.dir.writeFile(io, .{ .sub_path = "checkout/a.zig", .data = "pub fn inCheckout() void {}\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "external/b.zig", .data = "pub fn inExternal() void {}\n" });
+    try tmp.dir.symLink(io, mcp_exe_abs, "installed/bin/semidx-mcp", .{});
+    try tmp.dir.symLink(io, mcp_exe_abs, "checkout/zig-out/bin/semidx-mcp", .{});
+
+    const base = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(base);
+    const launcher = try std.fs.path.join(gpa, &.{ base, "checkout", "scripts", "semidx-mcp.sh" });
+    defer gpa.free(launcher);
+    const checkout = try std.fs.path.join(gpa, &.{ base, "checkout" });
+    defer gpa.free(checkout);
+    const external = try std.fs.path.join(gpa, &.{ base, "external" });
+    defer gpa.free(external);
+    const installed_bin = try std.fs.path.join(gpa, &.{ base, "installed", "bin" });
+    defer gpa.free(installed_bin);
+    const path = try std.fmt.allocPrint(gpa, "{s}:/usr/bin:/bin", .{installed_bin});
+    defer gpa.free(path);
+
+    var env = std.process.Environ.Map.init(gpa);
+    defer env.deinit();
+    try env.put("PATH", path);
+    try env.put("SEMIDX_MCP_FALLBACK_BINDIRS", "");
+
+    // Default launcher mode serves an external repository through the installed binary.
+    {
+        var log_dir = testing.tmpDir(.{});
+        defer log_dir.cleanup();
+        const stderr_file = try log_dir.dir.createFile(io, "stderr.log", .{});
+        const client = client: {
+            defer stderr_file.close(io);
+            break :client try Client.startWithEnviron(gpa, launcher, external, &.{}, log_dir.dir, stderr_file, &env);
+        };
+        defer client.destroy();
+        const health = try client.callTool(1, "semidx_health", "{}");
+        try testing.expectEqualStrings(build_options.product_version, health.get("product_version").?.string);
+        try testing.expectEqualStrings(external, health.get("root").?.string);
+    }
+
+    // Developer mode (--dev) serves the semidx checkout itself from zig-out/bin.
+    {
+        var dev_env = std.process.Environ.Map.init(gpa);
+        defer dev_env.deinit();
+        try dev_env.put("PATH", "/usr/bin:/bin");
+        try dev_env.put("SEMIDX_MCP_FALLBACK_BINDIRS", "");
+
+        var log_dir = testing.tmpDir(.{});
+        defer log_dir.cleanup();
+        const stderr_file = try log_dir.dir.createFile(io, "stderr.log", .{});
+        const client = client: {
+            defer stderr_file.close(io);
+            break :client try Client.startWithEnviron(gpa, launcher, checkout, &.{"--dev"}, log_dir.dir, stderr_file, &dev_env);
+        };
+        defer client.destroy();
+        const health = try client.callTool(1, "semidx_health", "{}");
+        try testing.expectEqualStrings(build_options.product_version, health.get("product_version").?.string);
+        try testing.expectEqualStrings(checkout, health.get("root").?.string);
+    }
+}
