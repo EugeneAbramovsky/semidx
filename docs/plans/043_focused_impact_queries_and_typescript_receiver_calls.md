@@ -2,7 +2,7 @@
 title: "Focused impact queries and TypeScript receiver calls"
 doc_type: "plan"
 lifecycle: "active"
-status: "planned"
+status: "in_progress"
 agent_action: "reference_for_context"
 updated: "2026-12-23"
 ---
@@ -26,7 +26,7 @@ boundaries in [ADR 003](../adr/003_reject_name_match_assertions.md),
 ## Start, Stop, And Review
 
 Start Stage 0 when the operator assigns this plan. Create
-`docs/reports/043_focused_impact_queries_and_typescript_receiver_calls_progress.md`
+[`docs/reports/043_focused_impact_queries_and_typescript_receiver_calls_progress.md`](../reports/043_focused_impact_queries_and_typescript_receiver_calls_progress.md)
 in the same commit that marks the plan in progress. Use
 [`check-plan-status.sh`](../../scripts/check-plan-status.sh) and the
 [Plan Readiness Gate](../agent-policy/documentation.md#plan-readiness-gate).

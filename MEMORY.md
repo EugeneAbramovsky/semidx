@@ -329,12 +329,12 @@ documents that own history, rationale, and evidence.
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.
-- Active work: [Plan 015](docs/plans/015_optional_jev_ranking_projection.md)
-  Stages 4A-4C (loopback local models, rebuilt fixture, 3-model evaluation;
-  hosted 4D blocked; ADR 013 proposed; [Idea 003](docs/ideas/003_graph_decision_model.md)
-  keeps graph edges out), followed by
-  [Plan 017](docs/plans/017_adoption_baseline_and_priority_selection.md)
-  (paired evaluation on Petclinic/Dubbo, Hadoop replay, Camel boundary probe).
+- Active work: operator priority exception (2026-12-23) runs
+  [Plan 043](docs/plans/043_focused_impact_queries_and_typescript_receiver_calls.md)
+  ([log](docs/reports/043_focused_impact_queries_and_typescript_receiver_calls_progress.md);
+  [ADR 034](docs/adr/034_typescript_same_class_private_this_calls.md) proposed) ahead of
+  [Plan 017](docs/plans/017_adoption_baseline_and_priority_selection.md);
+  [Plan 015](docs/plans/015_optional_jev_ranking_projection.md) Stages 4A-4C (4D blocked; ADR 013 proposed; [Idea 003](docs/ideas/003_graph_decision_model.md)).
 - Text fallback duplication stays for compatibility ([Follow-up 010](docs/followups/010_mcp_text_fallback_client_measurement.md) open; [ADR 007](docs/adr/007_text_fallback_migration_flag.md) proposed).
 - Move-plus-edit identity needs VCS/IDE move evidence, and storage/persistence remain [SPEC.md](SPEC.md)-owned unresolved areas.
 - Keep frontend coverage tied to stated risk in the [capability matrix](docs/spec/capability_matrix.md), never as broad language-support claims; remove the inert `scripts/git-hooks/pre-push` `code-context.md` block once replaced.

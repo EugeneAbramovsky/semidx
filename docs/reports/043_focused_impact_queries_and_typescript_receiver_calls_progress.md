@@ -1,0 +1,95 @@
+---
+title: "Focused impact queries and TypeScript receiver calls progress"
+doc_type: "progress_log"
+lifecycle: "active"
+status: "in_progress"
+agent_action: "reference_for_context"
+updated: "2026-12-23"
+---
+
+# 043: Focused Impact Queries And TypeScript Receiver Calls Progress
+
+Progress log for
+[Plan 043](../plans/043_focused_impact_queries_and_typescript_receiver_calls.md).
+
+## Preconditions, Operator Priority Decision, And Plan Readiness Gate
+
+| Item | State |
+| --- | --- |
+| Starting revision | `49f503b` on `dev`, clean working tree |
+| Operator priority decision | On 2026-12-23 the operator assigned Plan 043 to run Stage 0 on `AISymphony` and proceed through implementation in local commits for independent review ahead of [Plan 017](../plans/017_adoption_baseline_and_priority_selection.md). Recorded in `MEMORY.md` per the [roadmap](../design/001_project_roadmap.md#ordering-and-promotion); Plan 017 retains ownership of the broad multi-corpus adoption baseline. |
+| Toolchain & installed binary | `./scripts/check-zig-version.sh`: Zig `0.17.1` matches [`.zigversion`](../../.zigversion). Installed preview binary: Homebrew `semidx-mcp 0.2.0` (`released_at: 2026-12-22`, default `candidate_budget: 100000`, `evidence_text.enabled: false`). |
+| TypeScript & runtime oracles | `tsc 5.9.3` (`strict: true`, `noEmit: true`), `Bun 1.5.0` (macOS arm64), `tree-sitter-typescript` `v0.23.2` (`f975a62`). |
+| Plan Readiness Gate | Passed. Scope, non-scope, constitutional boundaries ([ADR 003](../adr/003_reject_name_match_assertions.md), [ADR 014](../adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md), [ADR 027](../adr/027_explain_impact_with_bounded_call_paths.md), [ADR 032](../adr/032_add_minimal_typescript_frontend.md)), Stage 1 request/outcome contract, Stage 2 successor ADR ([ADR 034](../adr/034_typescript_same_class_private_this_calls.md)), and commit separation (Stage 0, Stage 1, Stage 2) are explicit. Drift targets (`docs/mcp/local_preview.md`, `docs/spec/capability_matrix.md`, `SPEC.md`, `MEMORY.md`, and `docs/adr/README.md`) are identified per stage. |
+
+## Stage 0: Freeze The Baseline And Rule
+
+Status: **completed** (2026-12-23).
+
+### Frozen Corpora (`AISymphony` at `7bbe3b7`)
+
+Both corpora come from `AISymphony` commit `7bbe3b7` with no uncommitted edits
+to tracked files. They are frozen separately so untracked scanner inputs are
+accounted for and clean-archive replays remain reproducible from Git alone:
+
+| Corpus | `source_state_id` (`semidx-source-state-v3`) | Units (`current` / `total`) | By language | Scanner difference & diagnostics | Initial `semidx_sync` wall time (context) |
+| --- | --- | --- | --- | --- | --- |
+| `working_copy_7bbe3b7` | `e84e82af9deaefce182271ab24c3db9c38ead7b65abf1b1e753b48ccee847e5f` | `164 / 164` (`0` pending, `0` stale) | `93` Elixir, `71` TypeScript | 147 tracked units plus 17 gitignored units under non-excluded `data/` (`4` Elixir, `9` TypeScript) and `tmp/` (`4` TypeScript); `0` `analysis_failed`, `248` `unsupported_construct`, `29` `confirmed_absence` | `250.3 ms` (cold process after startup scan on Apple M-series macOS, installed `0.2.0` over stdio) |
+| `clean_archive_7bbe3b7` (`git archive 7bbe3b7`) | `af2521b3df23fa37d891d35247027dae6f2c6b104285de59476cc88220889073` | `147 / 147` (`0` pending, `0` stale) | `89` Elixir, `58` TypeScript | Tracked files only; `0` `analysis_failed`, `218` `unsupported_construct`, `20` `confirmed_absence` | `148.8 ms` (same host, binary, and stdio driver over fresh temporary directory) |
+
+The 17 gitignored units in `working_copy_7bbe3b7` do not touch `vscode/src/*` or
+`lib/ai_symphony/backlog/*`; every graph answer, hop count, inspected-candidate
+count, incoming fact count, and unresolved reason across all four frozen cases
+below is identical on both corpora (structured response byte sizes differ by at
+most 5 bytes solely because 4-digit entity/assertion IDs shift by `+133` /
+`+1066`).
+
+### Source Oracles, Forbidden Edges, And `0.2.0` Baseline Measurements
+
+Baseline tool sequence per case (after one session `semidx_sync`):
+`semidx_find_definitions` (`from`) + `semidx_find_definitions` (`target`) +
+`semidx_call_path` (`3` graph-reading calls / `3` preflight scans for path-only;
+`+1` `semidx_references(direction: "incoming")` = `4` graph-reading calls / `4`
+preflight scans when also collecting target callers and `unresolved_mentions`).
+
+| Case | Hand-verified source oracle (`7bbe3b7`) | Forbidden edges | `0.2.0` baseline graph outcome | Graph-reading calls & preflight scans (after `semidx_sync`) | Structured response bytes (`working_copy` / `clean_archive`) | Necessary targeted source reads after MCP | False facts |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `C1` Direct calls (`rebuild` → `levels`) | `rebuild` (`vscode/src/backlogGraphView.ts:191-246`) calls `layoutPoints` at lines `204` and `207`; `layoutPoints` (`backlogGraphView.ts:155-168`) calls `levels` at line `157`, imported from `./backlogGraphLayout` (`vscode/src/backlogGraphLayout.ts:24-52`). | No direct `rebuild → levels` edge; no call to unreferenced exports. | `found` (`2` `CALLS / fact` hops: `backlogGraphView.ts:204` → `layoutPoints`, `backlogGraphView.ts:157` → `levels`; `59` inspected candidates; `1` incoming `CALLS / fact` on `levels`, `0` `unresolved_mentions`). | `3` calls / `3` scans (path only); `4` calls / `4` scans (path + incoming refs) | `3,853 B` / `3,849 B` (path only); `5,329 B` / `5,324 B` (with incoming refs) | `0` reads to prove reachability (`2` narrow range reads only if inspecting body logic) | `0` |
+| `C2` Receiver call (`Backend.request` → `Backend.start`) | `class Backend implements vscode.Disposable` (`vscode/src/extension.ts:20-101`) declares `private start()` (`lines 27-83`) and `request(...)` (`lines 85-96`); line `86` executes `const child = this.process \|\| this.start();`. | `this.backlogChanged()` at `extension.ts:46` (constructor parameter property `private backlogChanged: () => void` on line `25`), `this.output.appendLine(...)`, `this.pending.*`, `this.process?.stdin.end()`, and `service.request(...)` must remain `unresolved`. | Both methods indexed `current` (`container_path: ["Backend"]`). `semidx_call_path`: `no_path` (`10` inspected candidates), `unresolved_example` naming `{name: "start"}` at `vscode/src/extension.ts:86`. `semidx_references` on `Backend.start`: `0` incoming facts, `1` `unresolved_mentions` entry from `Backend.request` (`line 86`). | `4` calls / `4` scans | `3,416 B` / `3,413 B` (path only); `4,991 B` / `4,987 B` (with incoming refs) | `1` narrow read (`vscode/src/extension.ts:20-96`) to confirm `this` is `Backend` and `start` is its `private` method | `0` |
+| `C3` Reloadable function (`rebuild` / `layoutPoints` → `positions`) | `layoutPoints(place: typeof positions, focus: string)` (`vscode/src/backlogGraphView.ts:155`) calls parameter `place(...)` at lines `159` and `161`. `rebuild` passes `placeNodes` (`let placeNodes = positions`, mutated by `replaceLayout` at line `180` via dynamic `await import(uri)`) at line `204`, and fallback `positions` (`backlogGraphLayout.ts:54`) at line `207`. | No `CALLS / fact` from `layoutPoints` or `rebuild` to `positions` (neither `typeof positions` nor passing `positions` as a value argument establishes a static direct call). | `semidx_call_path(rebuild → positions)`: `no_path` (`145` inspected candidates; first BFS `unresolved_example` is `{name: "has"}` at `backlogGraphView.ts:194`). `layoutPoints` keeps `CALLS / fact` to `levels` (`line 157`) and `filter` (`line 158`), while both `place(...)` calls (`lines 159, 161`) stay `unresolved` (`bound by a parameter or local declaration`). `positions` has `0` incoming `CALLS` facts and `0` `unresolved_mentions`. | `4` calls / `4` scans | `4,549 B` / `4,546 B` | `1` read (`vscode/src/backlogGraphView.ts:40-43,155-210`) required to trace the mutable `placeNodes` / `place` callback flow | `0` |
+| `C4` Protocol boundary (`AISymphony.Backlog.Graph.notify/1` → `registerBacklog`) | Elixir `notify/1` (`lib/ai_symphony/backlog/graph.ex:110-112`) writes `JSON.encode!(%{symphony: true, event: "backlogChanged"})` to stdout; TypeScript `Backend.start` (`vscode/src/extension.ts:45-46`) matches `reply.event === "backlogChanged"` and calls `this.backlogChanged()`, firing `backlogChanged.fire()` (`line 163`) into `registerBacklog` (`vscode/src/backlog.ts:227-235`). | No graph edge by matching the string or identifier `"backlogChanged"` across Elixir and TypeScript ([ADR 003](../adr/003_reject_name_match_assertions.md); deferred to [Idea 015](../ideas/015_cross_language_edges.md)). | `semidx_call_path(notify → registerBacklog)`: `no_path`. `registerBacklog` has `1` incoming `CALLS / fact` from `activate` (`vscode/src/extension.ts:170-173`) and `0` `unresolved_mentions`. Cross-process JSON event boundary remains a graph gap requiring targeted search/reads. | `4` calls / `4` scans | `5,091 B` / `5,090 B` | `2` reads (`lib/ai_symphony/backlog/graph.ex:110-112` and `vscode/src/extension.ts:45-47,160-174`) after text search for `"backlogChanged"` | `0` |
+
+### Stage 0 Compiler And Runtime Oracle Probes (`tsc 5.9.3`, `Bun 1.5.0`)
+
+Executed in an isolated temporary directory outside all indexed repositories
+([TypeScript oracle policy](../agent-policy/tooling.md#typescript-frontend-addendum)):
+
+| Probe | Construct | `tsc 5.9.3` (`strict: true`) | `Bun 1.5.0` runtime | Consequence for [ADR 034](../adr/034_typescript_same_class_private_this_calls.md) |
+| --- | --- | --- | --- | --- |
+| `P1` | `class Backend implements Disposable` with fields, `constructor(private cb: () => string)`, `private start()`, and `request()` calling `this.process \|\| this.start()` | Pass | `"started"` | Admitted: type-only `implements`, unrelated named fields, and `constructor` are allowed when `start` is a unique `private` instance `method_definition`. |
+| `P2` | Nested `arrow_function` `const f = () => this.start()` inside an instance method | Pass | `"base"` | Admitted: arrow functions share the enclosing method's lexical `this` binding. |
+| `N1` | `class Sub extends Base` redeclaring `private start()` | Fail (`TS2415`) | — | TypeScript forbids subclasses from redeclaring a base `private` property, preventing valid TS override of `private start()`. |
+| `N2` | `class Sub extends Base` declaring `public start()` | Fail (`TS2415`) | — | Same `TS2415` protection against public override of a base `private` method. |
+| `N3` | External mutation `new Base().start = ...` outside `Base` | Fail (`TS2341`) | — | External TypeScript callers cannot access or overwrite a `private` method without breaking typechecking. |
+| `N4` | Unbound method extraction `const fn = new Base().request; fn()` | Pass | Throws `TypeError` (`this` is `undefined`) | Matches [CORE.md](../../CORE.md#calls) and [ADR 027](../adr/027_explain_impact_with_bounded_call_paths.md): `CALLS` records static declaration invocation evidence; unbound extraction or untyped JS `.call(...)` is runtime dispatch outside static resolution. |
+| `N5` | Nested `function() { return this.start(); }` inside a method | Fail (`TS2683`: implicit `any` `this`) | — | Rejected: `function_expression`, `function_declaration`, and generators create an independent `this` scope. |
+| `N6` | Nested object-literal method `const obj = { start() { return "obj"; }, run() { return this.start(); } }` inside `Base.viaObj()` | Pass | `"obj"` (calls `obj.start`, **not** `Base.start`!) | Rejected: any `method_definition` inside an `object` literal introduces an independent `this` scope and must clear lexical `this` eligibility. |
+| `N7` | Explicit `this` parameter `request(this: { start(): string })` invoked via `.call({ start: () => "other" })` | Pass | `"other"` | Rejected: any explicit `this` parameter on caller or target withholds Rule 5. |
+| `N8` | Intra-class mutation `this.start = () => "mutated"` | Pass | `"mutated"` | Rejected: any assignment, update, `delete`, or dynamic `this[k]` / `Object.assign(this, ...)` targeting `.start` anywhere in the unit withholds Rule 5. |
+| `N9` | Constructor parameter property `constructor(private backlogChanged: () => string)` called via `this.backlogChanged()` | Pass | `"param_cb"` | Rejected: parameter properties and fields are mutable instance values, not ordinary `method_definition`s (`C2` control in `Backend.start`). |
+| `N10` | Optional-chained `this?.start()` | Pass | `"base"` | Rejected by Stage 2 scope: optional chaining on receiver or call (`?.`) stays `unresolved`. |
+
+### Expected Stage-By-Stage Improvement
+
+- **Stage 1 (`semidx_impact`):** Reduces cold two-endpoint impact verification
+  (plus target incoming facts and unresolved candidate mentions) from **4 MCP
+  calls and 4 preflight scans** (`3` calls / `3` scans for path-only) to **1 MCP
+  call and 1 preflight scan** after `semidx_sync`, with no `snapshot.token`
+  round-trip and target-name preference on `no_path` unresolved examples. Graph
+  facts do not change (`C1` `found`, `C2`–`C4` `no_path`).
+- **Stage 2 ([ADR 034](../adr/034_typescript_same_class_private_this_calls.md)):**
+  Converts `C2` (`Backend.request` → `Backend.start` at `vscode/src/extension.ts:86`)
+  from `no_path` / `unresolved` into a 1-hop `CALLS / fact` in both
+  `semidx_impact` and `semidx_call_path`, while keeping `this.backlogChanged()`,
+  `C3` (`place(...)`), and `C4` (`backlogChanged` Elixir-to-TypeScript event)
+  unresolved with `0` false facts.
