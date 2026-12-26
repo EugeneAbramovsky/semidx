@@ -4,7 +4,7 @@ doc_type: "plan"
 lifecycle: "active"
 status: "in_progress"
 agent_action: "reference_for_context"
-updated: "2026-12-23"
+updated: "2026-12-26"
 ---
 
 # 043 Focused Impact Queries And TypeScript Receiver Calls
@@ -95,6 +95,16 @@ reproducible code tests.
 DoD: the report identifies the baseline build, root identity, case outcomes,
 compiler and runtime oracle versions, expected improvement, and draft boundary
 for the receiver-call ADR. An unknown baseline remains an explicit gap.
+
+## Execution Model Recommendations
+
+Recommended executor models and effort levels for the remaining implementation
+stages (independent review excluded):
+
+| Stage | Recommended model and effort | Rationale |
+| --- | --- | --- |
+| Stage 1 (`semidx_impact`) | `Gemini Helium (Medium)` | Focused execution over already-drafted code: resolve the remaining `test-mcp` failures, update documentation, replay on `AISymphony`, and commit. `Low` risks missing doc or test details; `High` is unnecessary. |
+| Stage 2 (TypeScript `this.name(...)` rule) | `Gemini Neon (High)` (alternative: `Orchestrator (Neon)`; fallback: `Carbon (High)`) | High soundness bar (`0` false `CALLS / fact` claims) and subtle lexical-`this`, mutation, overload, and `Upkeep` parity invariants under ADR 034. `Orchestrator (Neon)` keeps planning/invariant checks on `Neon` and routine edits/test runs on `Helium`; escalate to `XHigh` only for a stubborn CST or `Upkeep` conflict. |
 
 ## Stage 1. Compose A Bounded Impact Answer
 
