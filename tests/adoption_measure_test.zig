@@ -327,8 +327,9 @@ test "real fixture root replay over both MCP eras with edit, stale rejection, sy
         try testing.expect(!find0.is_error);
         const entity_id = find0.structured_content.?.get("definitions").?.array.items[0].object.get("id").?.integer;
 
-        const refs0 = try client.callTool(arena_state.allocator(), "semidx_references", try std.fmt.allocPrint(arena_state.allocator(), "{{\"entity_id\":{d},\"direction\":\"incoming\"}}", .{entity_id}), 10000);
+        const refs0 = try client.callTool(arena_state.allocator(), "semidx_references", try std.fmt.allocPrint(arena_state.allocator(), "{{\"entity_id\":{d},\"direction\":\"incoming\",\"detail\":\"compact\"}}", .{entity_id}), 10000);
         try testing.expect(!refs0.is_error);
+        try testing.expect(refs0.structured_content.?.get("relationships") != null);
 
         const ctx0 = try client.callTool(arena_state.allocator(), "semidx_context", try std.fmt.allocPrint(arena_state.allocator(), "{{\"entity_id\":{d},\"depth\":1}}", .{entity_id}), 10000);
         try testing.expect(!ctx0.is_error);

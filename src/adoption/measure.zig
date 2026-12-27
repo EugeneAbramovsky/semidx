@@ -477,7 +477,7 @@ pub fn run(gpa: Allocator, io: Io, opts: RunOptions, out: *Io.Writer) !void {
                             seq_ns += f_res.outcome.duration_ns;
                             try writeOpRecord(io, runs_log, req_arena.allocator(), corpus, card_id, blk, rep, "semidx_find_definitions", f_res.outcome, f_res.source_state_id, client.proc.rss, null);
 
-                            const r_args = try std.fmt.allocPrint(req_arena.allocator(), "{{\"entity_id\":{d},\"direction\":\"incoming\",\"limit\":100,\"mention_limit\":50}}", .{f_res.id});
+                            const r_args = try std.fmt.allocPrint(req_arena.allocator(), "{{\"entity_id\":{d},\"direction\":\"incoming\",\"detail\":\"compact\",\"limit\":100,\"mention_limit\":50}}", .{f_res.id});
                             const r_out = try client.callTool(req_arena.allocator(), "semidx_references", r_args, req_ms);
                             seq_ns += r_out.duration_ns;
                             try writeOpRecord(io, runs_log, req_arena.allocator(), corpus, card_id, blk, rep, "semidx_references", r_out, getSourceStateId(r_out.structured_content), client.proc.rss, null);
