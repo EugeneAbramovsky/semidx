@@ -1,9 +1,9 @@
 ---
 title: "Focused impact queries and TypeScript receiver calls progress"
 doc_type: "progress_log"
-lifecycle: "active"
-status: "in_progress"
-agent_action: "reference_for_context"
+lifecycle: "completed"
+status: "completed"
+agent_action: "historical_reference_only"
 updated: "2026-12-26"
 ---
 
@@ -881,3 +881,46 @@ archive replay and allocation recovery checks ran in new local processes.
 | Before and after | 2 | The outer assignment and switch cases that emitted false facts under `61928f4` return unresolved under `533ccb4`. |
 | Neighboring counterexample | 2 | Dynamic indexed writes and `default` aliases are detected. Unrelated shadowed bindings preserve the fact. |
 | Positive control | 2 | Ordinary private calls and the C2 replay keep one current fact with the expected location and producer. |
+
+## Closure Summary
+
+Status: **completed** (2026-12-26). Both implementation stages and ADR 034 are
+accepted; Plan 043 and this log move to `completed` /
+`historical_reference_only`.
+
+### Accepted Stage Revisions
+
+| Stage | Accepted revision | Review record |
+| --- | --- | --- |
+| Stage 0 (AISymphony `7bbe3b7` baseline, probes, ADR 034 draft) | `4c28e2f` | Baseline frozen in this log |
+| Stage 1 (`semidx_impact`) | `7d9fcf9` (after 2 fix cycles) | `2c2cecb` |
+| ADR 034 acceptance | `6f08ea0` | `docs/adr/README.md` synchronized |
+| Stage 2 (same-class `private` `this.method(...)` calls) | `533ccb4` (after 3 fix cycles) | `f7d4879` |
+
+### Measured Benefit On Frozen `AISymphony` `7bbe3b7`
+
+- **Stage 1 (`semidx_impact`):** Reduced cold two-endpoint impact queries
+  (including incoming facts and labelled unresolved candidate mentions) from
+  `4` MCP calls / `4` preflight scans (`3` calls / `3` scans path-only) to `1`
+  MCP call / `1` preflight scan with metadata-only output (`0` `source_text`,
+  even under `--allow-evidence-text`).
+- **Stage 2 ([ADR 034](../adr/034_typescript_same_class_private_this_calls.md)):**
+  Recovered `C2` (`Backend.request` → `Backend.start` at
+  `vscode/src/extension.ts:86`) as one current `CALLS / fact` matching legacy
+  `semidx_call_path`, with `0` false facts across `this.backlogChanged()`,
+  `C3` (`place(...)`), and `C4` (`backlogChanged`).
+
+### Drift Control And Follow-Up Sequencing
+
+- Relevant source-of-truth owners are aligned: `ARCHITECTURE_CONSTITUTION.md`
+  remains untouched and sealed; [ADR 034](../adr/034_typescript_same_class_private_this_calls.md)
+  is `accepted`; `docs/mcp/local_preview.md`, `docs/spec/capability_matrix.md`,
+  `SPEC.md`, `CHANGELOG.md`, and `MEMORY.md` match the shipped behavior. The
+  temporary operator priority exception for Plan 043 is closed.
+- Broad adoption baseline and priority order return to
+  [Plan 017](../plans/017_adoption_baseline_and_priority_selection.md) and the
+  operator. Remaining frozen-corpus hand reads remain deferred to
+  [Idea 015](../ideas/015_cross_language_edges.md) (`backlogChanged`
+  cross-language boundary, `2` hand reads) and
+  [Follow-up 029](../followups/029_potential_impact_through_dynamic_dispatch.md)
+  (`place(...)` dynamic callback, `1` hand read).
