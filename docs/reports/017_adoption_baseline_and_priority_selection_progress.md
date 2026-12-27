@@ -289,3 +289,24 @@ Key Stage 2 findings:
   measured call (`3/3` main, `4/4` repeat) at `max_response_bytes: 32000`.
 - **Sampling note:** `petclinic` cards completed in `~0.3–0.5 s`, so the
   `250 ms` RSS sampler recorded `32 KiB` peak and `0` at initial spawn.
+
+## Stage 3: Bounded Memory History Calibration Pilot (`dubbo`)
+
+Status: **pilot completed (`pilot_churn` hit server RSS cap after `1/10` cycles; `pilot_control` completed `10/10`)** (2026-12-27).
+
+Executed with the same frozen server `<IMMUTABLE_SERVER_BIN>` (`f99ce8b`, SHA-256
+`63b1ab8fa14f914c7da3368d20e2416eced9c5cf3870763571cd631b2a607b2e`) and frozen
+driver `<IMMUTABLE_DRIVER_BIN>` (`9abac53`, SHA-256
+`3a019fa620fcef722d592fab04d5c5697ec3cc45537ea5f51b4ab66afaefe58f`). Committed
+[`memory_calibration.json`](017_adoption_baseline/memory_calibration.json)
+before starting the measured runs.
+
+| Run | Status | Cycles | Baseline `B` | Effective cap `min(H, B + max(B, 512 MiB))` | End median RSS | Peak server RSS | Wall ms | States restored | Exit |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| `pilot_churn` | **`server_rss_cap_exceeded`** | `1 / 10` | `218.1 MiB` (`228,737,024` B) | `730.1 MiB` (`765,607,936` B) | `null` | **`799.9 MiB`** (`838,778,880` B) | `7,482` | `true` (cycle 1 + cleanup) | killed |
+| `pilot_control` | `completed` | `10 / 10` | `218.9 MiB` (`229,556,224` B) | `730.9 MiB` (`766,427,136` B) | `220.6 MiB` (`231,358,464` B) | `220.6 MiB` | `12,961` | `true` | `0` |
+
+Calibration formula inputs (`memory_calibration.json`):
+- `max_cycle_sec = 0.696944` (from observed cycles before cap), `max_health_sec = 0.154471` → `c_sec = 0.698489`, `o_sec = 6.277325`, `derived_N = 1000`, `budget_status = "pilot_failed"`.
+- Note: `c_sec` reflects only completed cycles (`pilot_churn` cycle 1 + 10 `pilot_control` cycles) because `pilot_churn` exceeded its baseline-relative RSS cap during cycle 2. The measured lane runs next against the committed `memory_calibration.json` without changing `derived_N` or the driver.
+- Disposable `dubbo` working tree verified clean after pilot cleanup.

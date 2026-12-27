@@ -18,7 +18,7 @@ Lifecycle and workflow status are owned by the companion progress log:
 | `stage2_probe_summary.json` | `017-probe-summary-v1` | Sanitized Stage 2 local capacity/completeness probe results across all five corpora on the frozen server and driver. |
 | `stage2_replay_summary.json` | `017-replay-summary-v1` | Sanitized Stage 2 local startup and canonical 12-card replay metrics (including per-op quantiles, truncation counts, RSS, and edit checks). |
 | `stage2_hadoop_edit_repeat_summary.json` | `017-replay-summary-v1` | Single confirmation repeat reproducing the `hadoop-edit` `4 GiB` server RSS cap hit. |
-| `memory_calibration.json` | `017-memory-calibration-v1` | Stage 3 pilot timings, formula inputs, and derived cycle count `N` (written after calibration and before measured memory runs). |
+| `memory_calibration.json` | `017-memory-calibration-v1` | Stage 3 `dubbo` pilot timings, formula inputs, `derived_N` (`1000`), and `pilot_churn` RSS-cap hit record (committed before measured runs). |
 | `runs.jsonl` | JSONL | Sanitized per-operation/per-session records (written during Stages 2–3). |
 | `scores.csv` | CSV | Per-session TP/FP/FN, outcome classifications, and timing/byte accounting (written during Stage 2). |
 | `003_summary.md` | Narrative (YAML frontmatter) | Aggregates, exclusions, censoring reasons, and Stage 4 decision summary. |

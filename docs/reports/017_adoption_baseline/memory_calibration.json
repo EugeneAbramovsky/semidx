@@ -1,0 +1,95 @@
+{
+  "schema_version": "017-memory-calibration-v1",
+  "corpus": "dubbo",
+  "server_binary_sha256": "63b1ab8fa14f914c7da3368d20e2416eced9c5cf3870763571cd631b2a607b2e",
+  "protocol_era": "2026-07-28",
+  "pilot_cycles": 10,
+  "max_cycle_sec": 0.696943833,
+  "max_health_sec": 0.154471333,
+  "c_sec": 0.6984885463299999,
+  "o_sec": 6.277324833,
+  "derived_N": 1000,
+  "budget_status": "pilot_failed",
+  "formula": "N = min(1000, floor(0.8 * max(0, 2700 - o) / c))",
+  "pilot_runs": [
+    {
+      "run_label": "pilot_churn",
+      "kind": "churn",
+      "status": "server_rss_cap_exceeded",
+      "target_cycles": 10,
+      "completed_cycles": 1,
+      "all_states_restored": true,
+      "startup_and_baseline_ns": 5968375833,
+      "cleanup_ns": 6334,
+      "total_wall_ns": 7482874000,
+      "max_cycle_ns": 696943833,
+      "max_health_ns": 154471333,
+      "baseline_rss_median_bytes": 228737024,
+      "end_rss_median_bytes": null,
+      "peak_server_rss_bytes": 838778880,
+      "peak_driver_rss_bytes": 19660800,
+      "effective_server_rss_cap_bytes": 765607936,
+      "baseline_source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+      "rss_samples": 31,
+      "rss_missing": 0,
+      "exit_code": null,
+      "signal": null,
+      "killed": false,
+      "health_snapshots": [
+        {
+          "cycle": 0,
+          "duration_ns": 154471333,
+          "server_rss_bytes": 228737024,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        }
+      ]
+    },
+    {
+      "run_label": "pilot_control",
+      "kind": "control",
+      "status": "completed",
+      "target_cycles": 10,
+      "completed_cycles": 10,
+      "all_states_restored": true,
+      "startup_and_baseline_ns": 5676289250,
+      "cleanup_ns": 32218583,
+      "total_wall_ns": 12961203292,
+      "max_cycle_ns": 614823375,
+      "max_health_ns": 136451250,
+      "baseline_rss_median_bytes": 229556224,
+      "end_rss_median_bytes": 231358464,
+      "peak_server_rss_bytes": 231358464,
+      "peak_driver_rss_bytes": 19726336,
+      "effective_server_rss_cap_bytes": 766427136,
+      "baseline_source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+      "rss_samples": 53,
+      "rss_missing": 0,
+      "exit_code": 0,
+      "signal": null,
+      "killed": false,
+      "health_snapshots": [
+        {
+          "cycle": 0,
+          "duration_ns": 136451250,
+          "server_rss_bytes": 229556224,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 10,
+          "duration_ns": 104412583,
+          "server_rss_bytes": 231358464,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        }
+      ]
+    }
+  ]
+}
