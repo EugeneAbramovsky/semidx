@@ -12,6 +12,21 @@ which hold the install steps, supported platforms, upgrade notes, and checksums.
 
 ## [Unreleased]
 
+### Added
+
+- Experimental `semidx_impact` MCP query combining path-qualified endpoint
+  lookup, incoming current facts (`CALLS` before `REFERENCES`), labelled
+  `candidate_unresolved_mentions`, and bounded shortest call-path proof in one
+  preflight-checked request without `snapshot.token` or `source_text`
+  ([Plan 043](docs/plans/043_focused_impact_queries_and_typescript_receiver_calls.md)
+  Stage 1). Full `semidx_health` now reports `preflight_scans` and
+  `call_path: {enabled, candidate_budget}`.
+- Narrow TypeScript same-class `private` `this.method(...)` `CALLS` facts
+  (`frontend.typescript` `plan-043+ts-abi15`) and `typescript.accessibility`
+  labels on methods for undecorated base-less top-level classes within local
+  lexical `this` scope and without observed property mutation
+  ([ADR 034](docs/adr/034_typescript_same_class_private_this_calls.md)).
+
 ### Changed
 
 - `scripts/semidx-mcp.sh` runs the installed `semidx-mcp` release by default

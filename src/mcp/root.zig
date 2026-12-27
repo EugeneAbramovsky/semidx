@@ -3591,10 +3591,13 @@ test "full semidx_health names the typescript rules and extensions, reports unav
     defer tmp.cleanup();
     try tmp.dir.createDirPath(test_io, "scripts/lib");
     try tmp.dir.writeFile(test_io, .{ .sub_path = "scripts/lib/db.ts", .data = "export interface Row { sql: string; }\nexport function runSql(r: Row): string { return r.sql; }\n" });
-    try tmp.dir.writeFile(test_io, .{ .sub_path = "scripts/cli.ts", .data = "import { runSql, type Row } from \"./lib/db\";\nfunction localPad(s: string): string { return s; }\nexport function run(r: Row): string { return localPad(runSql(r)); }\n" });
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "scripts/cli.ts", .data = "import { runSql, type Row } from \"./lib/db\";\nfunction localPad(s: string): string { return s; }\nexport function run(r: Row): string { return localPad(runSql(r)); }\nclass Backend {\n  constructor(private cb: () => void) {}\n  private start(): void { this.cb(); }\n  request(): void { this.start(); }\n}\n" });
     const root = try tmp.dir.realPathFileAlloc(test_io, ".", arena);
     var log: Writer.Allocating = .init(arena);
-    var server = try Server.init(testing.allocator, test_io, .{ .root = root }, &log.writer, null);
+    var server = try Server.init(testing.allocator, test_io, .{
+        .root = root,
+        .call_path = .{ .max_candidates = qualified_call_path_max_candidates },
+    }, &log.writer, null);
     defer server.deinit();
 
     const health = try callServerTool(&server, arena, "semidx_health", "{\"detail\":\"full\"}");
@@ -3603,22 +3606,23 @@ test "full semidx_health names the typescript rules and extensions, reports unav
         if (std.mem.eql(u8, entry.object.get("language").?.string, "typescript")) break entry.object;
     } else return error.TestExpectedTypeScriptLanguage;
     try testing.expect(ts_entry.get("parser").?.object.get("available").?.bool);
-    try testing.expect(std.mem.startsWith(u8, ts_entry.get("producer").?.object.get("version").?.string, "plan-039+"));
+    try testing.expect(std.mem.startsWith(u8, ts_entry.get("producer").?.object.get("version").?.string, "plan-043+"));
     const exts = ts_entry.get("extensions").?.array.items;
     try testing.expectEqual(@as(usize, 2), exts.len);
     const note = ts_entry.get("coverage_note").?.string;
-    for ([_][]const u8{ "`.ts` (excluding `.d.ts`)", "`.tsx`", "same-file bare calls", "explicit relative ES imports", "exact-path `Upkeep` hints", "ADR 032" }) |fragment| {
+    for ([_][]const u8{ "`.ts` (excluding `.d.ts`)", "`.tsx`", "same-file bare calls", "explicit relative ES imports", "same-class plain non-optional `this.name(...)`", "exact-path `Upkeep` hints", "ADR 032", "ADR 034" }) |fragment| {
         if (std.mem.indexOf(u8, note, fragment) == null) {
             std.debug.print("typescript coverage note lacks \"{s}\"\n", .{fragment});
             return error.TestExpectedRuleInCoverageNote;
         }
     }
 
-    // Rule provenance in full evidence for cross-file call, local call, and cross-file type reference:
+    // Rule provenance in full evidence for cross-file call, local call, cross-file type reference, and same-class private this call:
     for ([_][3][]const u8{
         .{ "runSql", "scripts/lib/db.ts", "explicit relative ES named-import call" },
         .{ "localPad", "scripts/cli.ts", "same-file bare call" },
         .{ "Row", "scripts/lib/db.ts", "explicit relative ES import type reference" },
+        .{ "start", "scripts/cli.ts", "same-class private instance method call through lexical this" },
     }) |case| {
         const arguments = try std.fmt.allocPrint(arena, "{{\"name\":\"{s}\",\"path\":\"{s}\",\"direction\":\"incoming\",\"detail\":\"full\"}}", .{ case[0], case[1] });
         const result = try callServerTool(&server, arena, "semidx_references", arguments);
@@ -3635,6 +3639,35 @@ test "full semidx_health names the typescript rules and extensions, reports unav
         }
         try testing.expect(matched);
     }
+
+    // Both semidx_call_path and semidx_impact find the 1-hop Backend.request -> Backend.start fact,
+    // while constructor parameter property `this.cb()` remains unresolved.
+    const req_def = try structuredResult(&server, arena, "semidx_find_definitions", "{\"path\":\"scripts/cli.ts\",\"name\":\"request\"}");
+    const start_def = try structuredResult(&server, arena, "semidx_find_definitions", "{\"path\":\"scripts/cli.ts\",\"name\":\"start\"}");
+    const req_id = req_def.get("definitions").?.array.items[0].object.get("id").?.integer;
+    const start_id = start_def.get("definitions").?.array.items[0].object.get("id").?.integer;
+    const token = req_def.get("snapshot").?.object.get("token").?.string;
+    const cp_args = try std.fmt.allocPrint(arena, "{{\"from_entity_id\":{d},\"to_entity_id\":{d},\"snapshot_token\":\"{s}\"}}", .{ req_id, start_id, token });
+    const cp = try structuredResult(&server, arena, "semidx_call_path", cp_args);
+    try testing.expectEqualStrings("found", cp.get("outcome").?.string);
+    try testing.expectEqual(@as(i64, 1), cp.get("path").?.object.get("hops").?.integer);
+
+    const imp = try structuredResult(&server, arena, "semidx_impact", "{\"target\":{\"path\":\"scripts/cli.ts\",\"name\":\"start\"},\"from\":{\"path\":\"scripts/cli.ts\",\"name\":\"request\"}}");
+    try testing.expectEqualStrings("found", imp.get("call_path").?.object.get("outcome").?.string);
+    try testing.expectEqual(@as(i64, 1), imp.get("call_path").?.object.get("path").?.object.get("hops").?.integer);
+
+    const start_out = try structuredResult(&server, arena, "semidx_references", "{\"path\":\"scripts/cli.ts\",\"name\":\"start\",\"direction\":\"outgoing\",\"detail\":\"full\"}");
+    var saw_cb_unresolved = false;
+    for (start_out.get("relationships").?.array.items) |rel| {
+        const tgt = rel.object.get("target").?.object;
+        if (tgt.get("designator")) |d| {
+            if (std.mem.eql(u8, d.object.get("name").?.string, "cb")) {
+                try testing.expectEqualStrings("unresolved", rel.object.get("resolution").?.object.get("category").?.string);
+                saw_cb_unresolved = true;
+            }
+        }
+    }
+    try testing.expect(saw_cb_unresolved);
 
     // Unavailable parser configuration in `tools.health` reports `available: false` and the error string:
     var ctx: tools.Context = .{ .arena = arena, .snapshot = &server.snapshot, .evidence_text = false };

@@ -52,8 +52,9 @@ documents that own history, rationale, and evidence.
   admits explicit Clojure alias calls in an opt-in closed source root
   ([Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md) Stage 2).
   [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md) admits the minimal
-  TypeScript frontend and explicit relative ES-import calls
-  ([Plan 039](docs/plans/039_minimal_typescript_frontend.md), completed).
+  TypeScript frontend and explicit relative ES-import calls ([Plan 039](docs/plans/039_minimal_typescript_frontend.md));
+  [ADR 034](docs/adr/034_typescript_same_class_private_this_calls.md) adds
+  same-class `private` `this.method(...)` calls ([Plan 043](docs/plans/043_focused_impact_queries_and_typescript_receiver_calls.md)).
 
 ## Implementation Reality
 
@@ -238,10 +239,9 @@ documents that own history, rationale, and evidence.
 - No admitted shared-core `module` or `IMPORTS`.
 - Fixture coverage for Java, Clojure, Zig, Python, Elixir, Kotlin, Swift, and
   TypeScript is scoped in the [preview capability matrix](docs/spec/capability_matrix.md).
-  No TypeScript receiver/method dispatch, `new C()`, JSX `<Comp />`, default
-  imports, re-exports, `tsconfig.json`/`package.json`, `.d.ts`/`@types/*`/`.js`
-  ([tooling boundary](docs/agent-policy/tooling.md#typescript-frontend-addendum)),
-  or SQL ([Idea 015](docs/ideas/015_cross_language_edges.md)).
+  No arbitrary TypeScript receiver/method dispatch, public/protected/`#private`
+  `this.m()`, `super.m()`, `new C()`, JSX `<Comp />`, default imports, re-exports,
+  `tsconfig.json`/`package.json`, `.d.ts`/`@types/*`/`.js`, or SQL ([Idea 015](docs/ideas/015_cross_language_edges.md)).
 - Python intentional non-scope: runtime-mutating decorators, untyped value receivers, dynamic
   `importlib`/`__getattr__`, `.venv` packages. Open gap: `X | None` on `TypedDict`/`NamedTuple` ([Follow-up 027](docs/followups/027_python_union_annotations_on_typeddict_and_namedtuple.md)).
 - No Elixir framework/custom `use` (`Phoenix.*`, `Ecto.*`, `Plug.*`, `__using__/1`),
@@ -332,7 +332,7 @@ documents that own history, rationale, and evidence.
 - Active work: operator priority exception (2026-12-23) runs
   [Plan 043](docs/plans/043_focused_impact_queries_and_typescript_receiver_calls.md)
   ([log](docs/reports/043_focused_impact_queries_and_typescript_receiver_calls_progress.md);
-  [ADR 034](docs/adr/034_typescript_same_class_private_this_calls.md) accepted for Stage 2) ahead of
+  Stage 1 accepted, Stage 2 implemented under [ADR 034](docs/adr/034_typescript_same_class_private_this_calls.md), awaiting review) ahead of
   [Plan 017](docs/plans/017_adoption_baseline_and_priority_selection.md);
   [Plan 015](docs/plans/015_optional_jev_ranking_projection.md) Stages 4A-4C (4D blocked; ADR 013 proposed; [Idea 003](docs/ideas/003_graph_decision_model.md)).
 - Text fallback duplication stays for compatibility ([Follow-up 010](docs/followups/010_mcp_text_fallback_client_measurement.md) open; [ADR 007](docs/adr/007_text_fallback_migration_flag.md) proposed).

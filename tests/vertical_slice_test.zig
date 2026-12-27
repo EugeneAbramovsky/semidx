@@ -12168,3 +12168,392 @@ test "a package.json in an imported TypeScript directory withholds the index mod
     try expectTypeScriptMatchesFresh(&tree, "lib.ts beside a lib directory with a manifest");
     try expectTsRelationship(&tree, .calls, "run", "pick", .{ "scripts/lib.ts", "pick" }, "");
 }
+
+fn findMethodEntity(
+    snap: *const semidx.core.Snapshot,
+    path: []const u8,
+    class_name: []const u8,
+    method_name: []const u8,
+) ?semidx.core.model.Entity {
+    var iter = snap.entitiesMatching(.{
+        .kind = .definition,
+        .path = path,
+        .name = method_name,
+        .role = "method",
+        .freshness = .current,
+    });
+    while (iter.next()) |entity| {
+        if (entity.identity.container_path.len == 1 and std.mem.eql(u8, entity.identity.container_path[0], class_name)) {
+            return entity;
+        }
+    }
+    return null;
+}
+
+fn expectTsMethodCall(
+    snap: *const semidx.core.Snapshot,
+    path: []const u8,
+    class_name: []const u8,
+    caller_name: []const u8,
+    designator: []const u8,
+    expected_target: ?[2][]const u8,
+    expected_reason: []const u8,
+) !void {
+    errdefer std.debug.print("case {s}:{s}.{s} -> {s}\n", .{ path, class_name, caller_name, designator });
+    const caller = findMethodEntity(snap, path, class_name, caller_name) orelse return error.CallerNotRecorded;
+    if (expected_target) |target| {
+        const def = findMethodEntity(snap, path, target[0], target[1]) orelse return error.TargetNotRecorded;
+        try testing.expectEqual(@as(usize, 1), snap.countRelationships(.{
+            .kind = .calls,
+            .source = caller.id,
+            .target = def.id,
+            .resolution = .fact,
+        }));
+        return;
+    }
+    try testing.expectEqual(@as(usize, 0), snap.countRelationships(.{
+        .kind = .calls,
+        .source = caller.id,
+        .resolution = .fact,
+    }));
+    const rel = snap.firstRelationship(.{
+        .kind = .calls,
+        .source = caller.id,
+        .designator = designator,
+    }) orelse return error.RelationshipNotRecorded;
+    try testing.expectEqual(semidx.core.model.ResolutionCategory.unresolved, rel.resolution.category());
+    if (std.mem.indexOf(u8, rel.resolution.unresolved.explanation, expected_reason) == null) {
+        std.debug.print("unexpected explanation: {s}\n", .{rel.resolution.unresolved.explanation});
+        return error.WrongReason;
+    }
+}
+
+test "TypeScript same-class private this.name calls resolve only under ADR 034 Rule 5 and reject all negative controls" {
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+
+    // Positive controls: implements, fields, constructor param prop, private overloads,
+    // parenthesized (this), and nested arrow function.
+    try tree.write("pos.ts",
+        \\interface Disposable { dispose(): void; }
+        \\class Backend implements Disposable {
+        \\  private process?: object;
+        \\  private count = 0;
+        \\  constructor(private backlogChanged: () => void) {}
+        \\  private start(flag: boolean): number;
+        \\  private start(flag?: boolean): number {
+        \\    return this.count;
+        \\  }
+        \\  request(): number {
+        \\    return this.start(true);
+        \\  }
+        \\  viaParens(): number {
+        \\    return (this).start(false);
+        \\  }
+        \\  viaArrow(): number {
+        \\    const fn = () => this.start(true);
+        \\    return fn();
+        \\  }
+        \\  callParamProp(): void {
+        \\    this.backlogChanged();
+        \\  }
+        \\  dispose(): void {}
+        \\}
+        \\class Other {
+        \\  private start(): number { return 2; }
+        \\  run(): number { return this.start(); }
+        \\}
+        \\
+    );
+
+    // Target visibility, static, accessor, field, and mixed-overload rejections.
+    try tree.write("vis.ts",
+        \\class Vis {
+        \\  public pub(): number { return 1; }
+        \\  protected prot(): number { return 2; }
+        \\  defPub(): number { return 3; }
+        \\  private static st(): number { return 4; }
+        \\  private fieldCb = () => 5;
+        \\  private get acc(): () => number { return () => 6; }
+        \\  public mixed(): number;
+        \\  private mixed(): number { return 7; }
+        \\  callPub(): number { return this.pub(); }
+        \\  callProt(): number { return this.prot(); }
+        \\  callDefPub(): number { return this.defPub(); }
+        \\  callStatic(): number { return this.st(); }
+        \\  callField(): number { return this.fieldCb(); }
+        \\  callAccessor(): number { return this.acc(); }
+        \\  callMixed(): number { return this.mixed(); }
+        \\}
+        \\
+    );
+
+    // Class-level disqualifiers: extends, abstract, decorated, computed member, static block.
+    try tree.write("cls.ts",
+        \\const sym = Symbol("k");
+        \\class Base {}
+        \\class Sub extends Base {
+        \\  private start(): number { return 1; }
+        \\  req(): number { return this.start(); }
+        \\  callSuper(): number { return super.start(); }
+        \\}
+        \\abstract class Abs {
+        \\  private start(): number { return 1; }
+        \\  req(): number { return this.start(); }
+        \\}
+        \\function dec(_t: unknown) {}
+        \\@dec
+        \\class DecCls {
+        \\  private start(): number { return 1; }
+        \\  req(): number { return this.start(); }
+        \\}
+        \\class CompCls {
+        \\  private start(): number { return 1; }
+        \\  [sym](): number { return 2; }
+        \\  req(): number { return this.start(); }
+        \\}
+        \\class StatBlk {
+        \\  static { }
+        \\  private start(): number { return 1; }
+        \\  req(): number { return this.start(); }
+        \\}
+        \\
+    );
+
+    // Caller, decorator, optional chaining, and lexical this rebound rejections.
+    try tree.write("scope.ts",
+        \\function dec(_t: unknown, _k: string) {}
+        \\class Scoped {
+        \\  private start(): number { return 1; }
+        \\  @dec
+        \\  private decTarget(): number { return 2; }
+        \\  @dec
+        \\  decCaller(): number { return this.start(); }
+        \\  callDecTarget(): number { return this.decTarget(); }
+        \\  static staticCaller(): number { return this.start(); }
+        \\  explicitThisCaller(this: Scoped): number { return this.start(); }
+        \\  private explicitThisTarget(this: Scoped): number { return 3; }
+        \\  callExplicitThisTarget(): number { return this.explicitThisTarget(); }
+        \\  optReceiver(): number { return this?.start(); }
+        \\  optCall(): number { return this.start?.(); }
+        \\  nestedFnExpr(): number {
+        \\    const f = function() { return this.start(); };
+        \\    return f();
+        \\  }
+        \\  nestedFnDecl(): number {
+        \\    function f() { return this.start(); }
+        \\    return f();
+        \\  }
+        \\  nestedGen(): number {
+        \\    const g = function*() { return this.start(); };
+        \\    return g().next().value as number;
+        \\  }
+        \\  nestedObjMethod(): number {
+        \\    const obj = { start() { return 9; }, run() { return this.start(); } };
+        \\    return obj.run();
+        \\  }
+        \\  nestedArrowThisParam(): number {
+        \\    const f = (this: Scoped) => this.start();
+        \\    return f();
+        \\  }
+        \\}
+        \\
+    );
+
+    // Unit-wide property mutation & dynamic mutation rejections.
+    try tree.write("mut_assign.ts", "class M1 { private start(): number { return 1; } req(): number { this.start = () => 2; return this.start(); } }\n");
+    try tree.write("mut_aug.ts", "class M2 { private start(): number { return 1; } req(): number { this.start ||= (() => 2); return this.start(); } }\n");
+    try tree.write("mut_destr.ts", "class M3 { private start(): number { return 1; } req(o: { a: any }): number { ({ a: this.start } = o); return this.start(); } }\n");
+    try tree.write("mut_del.ts", "class M4 { private start(): number { return 1; } req(): number { delete (this as any).start; return this.start(); } }\n");
+    try tree.write("mut_sub_lit.ts", "class M5 { private start(): number { return 1; } req(): number { this[\"start\"] = () => 2; return this.start(); } }\n");
+    try tree.write("mut_sub_dyn.ts", "class M6 { private start(): number { return 1; } req(k: string): number { this[k] = () => 2; return this.start(); } }\n");
+    try tree.write("mut_obj_assign.ts", "class M7 { private start(): number { return 1; } req(o: object): number { Object.assign(this, o); return this.start(); } }\n");
+    try tree.write("mut_define.ts", "class M8 { private start(): number { return 1; } req(): number { Object.defineProperty(this, \"x\", {}); return this.start(); } }\n");
+    try tree.write("mut_reflect.ts", "class M9 { private start(): number { return 1; } req(k: string): number { Reflect.set(this, k, 1); return this.start(); } }\n");
+
+    // Reloadable parameter control (`place(...)`).
+    try tree.write("reload.ts",
+        \\export function positions(): number { return 1; }
+        \\export function layoutPoints(place: typeof positions): number { return place(); }
+        \\
+    );
+
+    _ = try tree.rescan();
+    var snap = try tree.index.publish();
+    defer snap.deinit();
+
+    // Positives.
+    try expectTsMethodCall(&snap, "pos.ts", "Backend", "request", "start", .{ "Backend", "start" }, "");
+    try expectTsMethodCall(&snap, "pos.ts", "Backend", "viaParens", "start", .{ "Backend", "start" }, "");
+    try expectTsMethodCall(&snap, "pos.ts", "Backend", "viaArrow", "start", .{ "Backend", "start" }, "");
+    try expectTsMethodCall(&snap, "pos.ts", "Other", "run", "start", .{ "Other", "start" }, "");
+    // Ensure Backend.request targets Backend.start, NOT Other.start.
+    const req = findMethodEntity(&snap, "pos.ts", "Backend", "request").?;
+    const other_start = findMethodEntity(&snap, "pos.ts", "Other", "start").?;
+    try testing.expectEqual(@as(usize, 0), snap.countRelationships(.{ .kind = .calls, .source = req.id, .target = other_start.id }));
+    // Verify typescript.accessibility label is recorded.
+    const backend_start = findMethodEntity(&snap, "pos.ts", "Backend", "start").?;
+    try testing.expectEqualStrings("private", backend_start.extension.get("typescript.accessibility").?);
+    // Constructor parameter property stays unresolved.
+    try expectTsMethodCall(&snap, "pos.ts", "Backend", "callParamProp", "backlogChanged", null, "field or constructor parameter property");
+
+    // Visibility / static / field / accessor / overload rejections.
+    try expectTsMethodCall(&snap, "vis.ts", "Vis", "callPub", "pub", null, "not declared `private`");
+    try expectTsMethodCall(&snap, "vis.ts", "Vis", "callProt", "prot", null, "not declared `private`");
+    try expectTsMethodCall(&snap, "vis.ts", "Vis", "callDefPub", "defPub", null, "not declared `private`");
+    try expectTsMethodCall(&snap, "vis.ts", "Vis", "callStatic", "st", null, "`static`");
+    try expectTsMethodCall(&snap, "vis.ts", "Vis", "callField", "fieldCb", null, "field or constructor parameter property");
+    try expectTsMethodCall(&snap, "vis.ts", "Vis", "callAccessor", "acc", null, "accessor");
+    try expectTsMethodCall(&snap, "vis.ts", "Vis", "callMixed", "mixed", null, "competing or ineligible");
+
+    // Class-level rejections.
+    try expectTsMethodCall(&snap, "cls.ts", "Sub", "req", "start", null, "`extends` superclass");
+    try expectTsMethodCall(&snap, "cls.ts", "Sub", "callSuper", "start", null, "`super`");
+    try expectTsMethodCall(&snap, "cls.ts", "Abs", "req", "start", null, "`abstract`");
+    try expectTsMethodCall(&snap, "cls.ts", "DecCls", "req", "start", null, "decorated classes");
+    try expectTsMethodCall(&snap, "cls.ts", "CompCls", "req", "start", null, "computed member names");
+    try expectTsMethodCall(&snap, "cls.ts", "StatBlk", "req", "start", null, "`static` initialization block");
+
+    // Caller / decorator / optional / rebound-this rejections.
+    try expectTsMethodCall(&snap, "scope.ts", "Scoped", "decCaller", "start", null, "decorated methods");
+    try expectTsMethodCall(&snap, "scope.ts", "Scoped", "callDecTarget", "decTarget", null, "decorated");
+    try expectTsMethodCall(&snap, "scope.ts", "Scoped", "staticCaller", "start", null, "`static` methods");
+    try expectTsMethodCall(&snap, "scope.ts", "Scoped", "explicitThisCaller", "start", null, "explicit `this` parameter");
+    try expectTsMethodCall(&snap, "scope.ts", "Scoped", "callExplicitThisTarget", "explicitThisTarget", null, "explicit `this` parameter");
+    try expectTsMethodCall(&snap, "scope.ts", "Scoped", "optReceiver", "start", null, "optional-chained");
+    try expectTsMethodCall(&snap, "scope.ts", "Scoped", "optCall", "start", null, "optional-chained");
+    try expectTsMethodCall(&snap, "scope.ts", "Scoped", "nestedFnExpr", "start", null, "rebound");
+    try expectTsMethodCall(&snap, "scope.ts", "Scoped", "nestedFnDecl", "start", null, "rebound");
+    try expectTsMethodCall(&snap, "scope.ts", "Scoped", "nestedGen", "start", null, "rebound");
+    try expectTsMethodCall(&snap, "scope.ts", "Scoped", "nestedObjMethod", "start", null, "rebound");
+    try expectTsMethodCall(&snap, "scope.ts", "Scoped", "nestedArrowThisParam", "start", null, "rebound");
+
+    // Mutation rejections.
+    try expectTsMethodCall(&snap, "mut_assign.ts", "M1", "req", "start", null, "reassignment, update, or deletion");
+    try expectTsMethodCall(&snap, "mut_aug.ts", "M2", "req", "start", null, "reassignment, update, or deletion");
+    try expectTsMethodCall(&snap, "mut_destr.ts", "M3", "req", "start", null, "reassignment, update, or deletion");
+    try expectTsMethodCall(&snap, "mut_del.ts", "M4", "req", "start", null, "reassignment, update, or deletion");
+    try expectTsMethodCall(&snap, "mut_sub_lit.ts", "M5", "req", "start", null, "reassignment, update, or deletion");
+    try expectTsMethodCall(&snap, "mut_sub_dyn.ts", "M6", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_obj_assign.ts", "M7", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_define.ts", "M8", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_reflect.ts", "M9", "req", "start", null, "dynamic mutation");
+
+    // Reloadable callback parameter remains unresolved.
+    const lp = snap.findDefinition("reload.ts", "layoutPoints").?;
+    try testing.expectEqual(@as(usize, 0), snap.countRelationships(.{ .kind = .calls, .source = lp.id, .resolution = .fact }));
+}
+
+test "TypeScript same-class private this.name calls stay identical to a fresh index across visibility, mutation, extends, remove, and restore edits (ADR 034)" {
+    var tree = try Tree.init(testing.allocator);
+    defer tree.deinit();
+
+    const base_ok =
+        \\class Base {}
+        \\class Worker {
+        \\  private start(): number { return 1; }
+        \\  request(): number { return this.start(); }
+        \\}
+        \\
+    ;
+    const as_public =
+        \\class Base {}
+        \\class Worker {
+        \\  public start(): number { return 1; }
+        \\  request(): number { return this.start(); }
+        \\}
+        \\
+    ;
+    const mutated =
+        \\class Base {}
+        \\class Worker {
+        \\  private start(): number { return 1; }
+        \\  request(): number { this.start = () => 2; return this.start(); }
+        \\}
+        \\
+    ;
+    const with_extends =
+        \\class Base {}
+        \\class Worker extends Base {
+        \\  private start(): number { return 1; }
+        \\  request(): number { return this.start(); }
+        \\}
+        \\
+    ;
+    const removed =
+        \\class Base {}
+        \\class Worker {
+        \\  request(): number { return this.start(); }
+        \\}
+        \\
+    ;
+
+    try tree.write("worker.ts", base_ok);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "initial private start");
+    var initial_id: semidx.core.model.EntityId = undefined;
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        initial_id = findMethodEntity(&snap, "worker.ts", "Worker", "start").?.id;
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", .{ "Worker", "start" }, "");
+    }
+
+    try tree.write("worker.ts", as_public);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "changed to public");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try testing.expectEqual(initial_id, findMethodEntity(&snap, "worker.ts", "Worker", "start").?.id);
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", null, "not declared `private`");
+    }
+
+    try tree.write("worker.ts", base_ok);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "restored private");
+
+    try tree.write("worker.ts", mutated);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "mutation added");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", null, "reassignment, update, or deletion");
+    }
+
+    try tree.write("worker.ts", base_ok);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "mutation removed");
+
+    try tree.write("worker.ts", with_extends);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "extends added");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", null, "`extends` superclass");
+    }
+
+    try tree.write("worker.ts", base_ok);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "extends removed");
+
+    try tree.write("worker.ts", removed);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "method removed");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", null, "no private instance method");
+    }
+
+    try tree.write("worker.ts", base_ok);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "method restored");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", .{ "Worker", "start" }, "");
+    }
+}

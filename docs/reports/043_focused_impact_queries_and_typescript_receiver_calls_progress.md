@@ -397,3 +397,156 @@ candidate check under Plan 043.
 Plan 043 remains in progress. On 2026-12-26 the operator accepted
 [ADR 034](../adr/034_typescript_same_class_private_this_calls.md) in recorded
 message #49721, satisfying the decision prerequisite for Stage 2.
+
+## Stage 2: Resolve A Narrow TypeScript Receiver Case
+
+Status: **implemented, awaiting independent review** (2026-12-26).
+
+### Implementation Summary
+
+- Updated `src/frontends/typescript.zig` (`version = plan-043+ts-abi15`) to
+  implement [ADR 034](../adr/034_typescript_same_class_private_this_calls.md)
+  Rule 5:
+  - Emits `typescript.accessibility = private | protected | public` on covered
+    methods when an explicit `accessibility_modifier` is present.
+  - Adds `collectPropertyMutations` (explicit stack, skipping type-only
+    subtrees) to record member writes/updates/`delete`, string-literal
+    subscript writes, dynamic `this[k]` / `.prototype[k]` writes, and
+    `Object.assign` / `Object.defineProperty` / `Object.defineProperties` /
+    `Reflect.set` / `Reflect.defineProperty` / `Reflect.deleteProperty` calls
+    targeting `this` or `.prototype`.
+  - Adds `ClassThisInfo` tracking class eligibility (`abstract`, decorated,
+    duplicate or reassigned class binding, `extends`, `static {}` block,
+    computed member names) and every class member (ordinary methods, fields,
+    `constructor` parameter properties, accessors, `abstract_method_signature`,
+    and `method_signature` overloads), handling `tree-sitter-typescript`'s
+    sibling `decorator` nodes inside `class_body`.
+  - Tracks lexical `this` scope in `CallScope` / `walkCallsInSubtree`
+    (preserving nested `arrow_function`s without explicit `this` parameters;
+    clearing `this` inside nested `function_expression`, `function_declaration`,
+    `generator_function`, `generator_function_declaration`, object-literal
+    `method_definition`, and arrows with an explicit `this` parameter).
+  - Resolves plain non-optional `this.name(...)` (unparenthesized or
+    parenthesized `this`) to the enclosing class's unique ordinary `private`
+    instance method as `CALLS / fact` with method `"same-class private instance
+    method call through lexical this"`, and keeps `super.name(...)` and every
+    failing `this.name(...)` case `unresolved` with a specific explanation.
+- Updated `capabilities.coverage_note` in `src/frontends/typescript.zig`,
+  `docs/spec/capability_matrix.md#typescript`, `SPEC.md#implemented-slices`,
+  `MEMORY.md`, and `CHANGELOG.md`.
+- Updated the TypeScript MCP discovery test in `src/mcp/root.zig` (`plan-043+`,
+  `ADR 034` note, incoming provenance, `semidx_call_path` & `semidx_impact`
+  1-hop `found`, and unresolved constructor parameter property control).
+- Added positive, negative-control (`vis.ts`, `cls.ts`, `scope.ts`,
+  `mut_*.ts`, `reload.ts`), and incremental edit-history parity tests
+  (`visibility`, `mutation`, `extends`, `remove`, `restore` against a fresh
+  index) in `tests/vertical_slice_test.zig`.
+
+### Verification Lanes
+
+| Command | Outcome |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Passed (`Zig version 0.17.1 matches semidx target`) |
+| `zig fmt --check build.zig build.zig.zon src tests` | Passed |
+| `zig build test-core -Dgrammars-dir=/nonexistent -Dtree-sitter-prefix=/nonexistent --summary all` | Passed (`9/9 steps succeeded; 7/7 tests passed`) |
+| `zig build test-mcp --summary all` | Passed (`20/20 steps succeeded; 144/145 tests passed (1 skipped)`) |
+| `zig build test --summary all` | Passed (`31/31 steps succeeded; 191/191 tests passed`, including `176/176` vertical slice tests) |
+| `zig build --summary all` | Passed (`22/22 steps succeeded`) |
+| `zig build preview-gate --summary all` | Passed (`22/22 steps succeeded; 7/7 tests passed`; `dogfood` recovery over `154` units: `32` one-shot / `28` rebuilds, `32` sticky / `29` rebuilds) |
+
+### Three-Way `AISymphony` `7bbe3b7` Replay (`clean_archive_7bbe3b7`)
+
+Replayed against a fresh `git archive 7bbe3b7` extraction
+(`source_state_id`:
+`af2521b3df23fa37d891d35247027dae6f2c6b104285de59476cc88220889073`, `147`
+current units: `89` Elixir, `58` TypeScript; `0` `analysis_failed`, `218`
+`unsupported_construct`, `20` `confirmed_absence`). Initial `semidx_sync` on
+the debug binary took `2,813.5 ms`. `semidx_health` `detail: "full"` reports
+`frontend.typescript` `plan-043+ts-abi15` with `ADR 034` in `coverage_note`,
+and `Backend.start` carries `typescript.accessibility: "private"`.
+
+| Case | `0.2.0` baseline | Stage 1 (`semidx_impact`) | Stage 2 (`semidx_impact` + ADR 034) |
+| --- | --- | --- | --- |
+| `C1` (`rebuild` → `levels`) | `found` (`2` hops, `59` inspected), `3`/`3` (`3,849 B`) or `4`/`4` (`5,324 B`) | `found` (`2` hops, `59` inspected), `1`/`1` (`3,222 B`) | `found` (`2` hops, `59` inspected), `1`/`1` (`3,222 B`), `8.4 ms` |
+| `C2` (`Backend.request` → `Backend.start`) | `no_path` (`10` inspected, `0` facts, `1` mention), `4`/`4` (`4,987 B`) | `no_path` (`10` inspected, `unresolved_example` `start` line `86`, `matched: true`), `1`/`1` (`2,787 B`) | **`found` (`1` hop `CALLS / fact` at `vscode/src/extension.ts:86`, `2` inspected, `1` incoming `CALLS / fact`, `0` mentions), `1`/`1` (`2,441 B`), `8.2 ms`** |
+| `C3` (`rebuild` → `positions`) | `no_path` (`145` inspected, `0` facts), `4`/`4` (`4,546 B`) | `no_path` (`145` inspected, `has` line `194`), `1`/`1` (`2,385 B`) | `no_path` (`145` inspected, `has` line `194`), `1`/`1` (`2,385 B`), `8.3 ms` |
+| `C4` (`notify` → `registerBacklog`) | `no_path` (`2` inspected, `0` false facts), `4`/`4` (`5,090 B`) | `no_path` (`2` inspected), `1`/`1` (`2,974 B`) | `no_path` (`2` inspected, `0` false facts), `1`/`1` (`2,974 B`), `8.1 ms` |
+
+- Legacy `semidx_call_path` parity on `C2`: `found`, `1` hop, `2` inspected,
+  `CALLS / fact` `current` from `frontend.typescript` at
+  `vscode/src/extension.ts:86`.
+- Neighboring control in `Backend.start`: `this.backlogChanged()` at
+  `vscode/src/extension.ts:46` remains `unresolved` (`"the target member on
+  the enclosing class is a field or constructor parameter property, not a
+  private instance method"`).
+- Control in `layoutPoints`: both `place(...)` calls (`lines 159, 161`) remain
+  `unresolved` (`"the callee name is bound by a parameter or local declaration
+  in the enclosing callable"`).
+- Zero new false facts on `C1`, `C3`, `C4`, or `this.backlogChanged()`.
+
+Positive `C2` `call_path` slice (Stage 2):
+
+```json
+{"from_entity_id":1296,"to_entity_id":1295,"max_hops":null,"candidate_budget":100000,"inspected_candidates":2,"outcome":"found","path":{"hops":1,"definitions":[{"id":1296,"name":"request","path":"vscode/src/extension.ts","range":{"start_line":85,"end_line":96}},{"id":1295,"name":"start","path":"vscode/src/extension.ts","range":{"start_line":27,"end_line":83}}],"steps":[{"assertion_id":9744,"source_id":1296,"target_id":1295,"kind":"calls","resolution":{"category":"fact"},"freshness":"current","producer":{"name":"frontend.typescript"},"call_site":{"path":"vscode/src/extension.ts","range":{"start_line":86,"end_line":86}}}]}}
+```
+
+Negative `C3` `call_path` slice (Stage 2):
+
+```json
+{"from_entity_id":1280,"to_entity_id":1262,"max_hops":null,"candidate_budget":100000,"inspected_candidates":145,"outcome":"no_path","unresolved_example":{"prefix":{"hops":0,"definitions":[{"id":1280,"name":"rebuild","path":"vscode/src/backlogGraphView.ts","range":{"start_line":191,"end_line":246}}],"steps":[]},"call":{"assertion_id":9477,"source_id":1280,"designator":{"name":"has"},"kind":"calls","resolution":{"category":"unresolved","missing":"target_entity","explanation":"member and receiver calls are not resolved unless qualified by an established relative namespace import"},"freshness":"current","producer":{"name":"frontend.typescript"},"call_site":{"path":"vscode/src/backlogGraphView.ts","range":{"start_line":194,"end_line":194}}}},"unresolved_example_matched_target_name":false}
+```
+
+### Stale And Edit/Sync/Restore Evidence (`vscode/src/extension.ts`)
+
+On the temporary `clean_archive_7bbe3b7` copy:
+
+1. Edited `private start()` to `public start()` and called `semidx_impact`
+   before `semidx_sync`: refused with `isError: true`, prefix
+   `semidx_preflight_out_of_date`.
+2. After `semidx_sync` (`source_state_id` changed): `C2` downgraded to
+   `no_path`, `incoming_calls_total: 0`, unresolved explanation `"the target
+   method on the enclosing class is not declared \`private\`"`.
+3. Restored `private start()` and ran `semidx_sync`: `source_state_id` matched
+   the original archive identity and `C2` returned `found`, `1` hop.
+
+### Remaining Gaps And Follow-Up Recommendation
+
+- With `C1` and `C2` now fully proven in one `semidx_impact` call (`0` reads
+  needed for reachability), the remaining hand reads on the frozen corpus are:
+  - `C4` (`backlogChanged` Elixir stdout JSON event -> TypeScript handler):
+    `2` hand reads across languages. If cross-language protocol links matter
+    next, propose a separate [Idea 015](../ideas/015_cross_language_edges.md)
+    pilot with explicit evidence for sender, transport, and receiver.
+  - `C3` (`layoutPoints(place: typeof positions)` reloadable callback): `1`
+    hand read for dynamic callback flow. Track under
+    [Follow-up 029](../followups/029_potential_impact_through_dynamic_dispatch.md).
+- Broad adoption prioritization stays with
+  [Plan 017](017_adoption_baseline_and_priority_selection.md).
+
+### Open Questions For Independent Review
+
+1. **Property mutation scope:** `collectPropertyMutations` checks `.name` and
+   `["name"]` writes across the entire unit regardless of receiver type. This
+   is sound and prevents false positives when a method is aliased, though an
+   unrelated object's `x.start = ...` in the same file would withhold Rule 5 on
+   `C.private start()`. Confirm whether unit-wide conservativeness is preferred
+   over narrower receiver checks.
+2. **Dynamic `this` mutation coverage:** `isDynamicObjectMutationCall` covers
+   `Object.assign`, `Object.defineProperty`, `Object.defineProperties`,
+   `Reflect.set`, `Reflect.defineProperty`, and `Reflect.deleteProperty` on
+   `this` or `.prototype`. Confirm whether optional-chained calls such as
+   `Object.assign?.(this, o)` or helper wrappers (`mutate(this)`) need
+   additional guarding or are accepted as outside static Rule 5 scope (same
+   boundary as untyped JS / `as any` casts outside the unit).
+3. **`Object.assign` on a non-`this` alias (`const self = this; Object.assign(self, o)`):**
+   Currently `isPrototypeOrThis` checks syntactic `this` and `*.prototype`.
+   Confirm whether aliasing `const self = this` inside a method should remain
+   an accepted boundary or be documented in `capability_matrix.md`.
+4. **Live `AISymphony` working copy drift:** During Stage 1 and Stage 2 the
+   live `AISymphony` checkout moved from `7bbe3b7` to `0056991`; all replays
+   used a clean `git archive 7bbe3b7` extraction for exact reproducibility.
+   Confirm no additional replay on `0056991` is required before closing Plan
+   043.
+5. **Follow-up sequencing:** After independent review accepts Stage 2, decide
+   whether to close Plan 043 and open a separate Idea 015 pilot for
+   `backlogChanged`, or return to Plan 017.
