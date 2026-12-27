@@ -123,11 +123,30 @@
   },
   "readiness": {
     "stage_0_local_inputs": "ready",
-    "stage_1_driver": "planned",
+    "stage_1_driver": "completed",
     "hosted_agent_and_client_lanes": "blocked",
     "blocked_reasons": [
       "Missing explicit user transmission consent naming provider/destination, model, corpora, and allowed data (source excerpts, graph values, prompts/tool results).",
       "Missing verified disposable isolated client runner profiles (no inherited global semidx mandates, egress-denied tool sandbox probe)."
     ]
+  },
+  "memory_churn": {
+    "corpus": "dubbo",
+    "edit_id": "dubbo-edit",
+    "temp_dir": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring",
+    "temp_package": "org.apache.dubbo.test.spring",
+    "temp_name_prefix": "MemChurnTmp",
+    "rename_source_path": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring/SpringXmlConfigTest.java",
+    "rename_dir": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring",
+    "rename_prefix": "SpringXmlC",
+    "rename_suffix": "est.java",
+    "rename_source_sha256": "8efe4f97913a7c577ef6b08bb13405967065259ee058f4e90889466b3f97ceb6",
+    "pilot_cycles": 10,
+    "health_interval_cycles": 100,
+    "baseline_unchanged_syncs": 5,
+    "baseline_rss_samples": 5,
+    "min_headroom_bytes": 134217728,
+    "min_growth_allowance_bytes": 536870912,
+    "excess_growth_min_bytes": 134217728
   }
 }

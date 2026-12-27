@@ -382,3 +382,122 @@ test "real fixture root replay over both MCP eras with edit, stale rejection, sy
         try testing.expectEqual(@as(?u8, 0), exit_info.exit_code);
     }
 }
+
+test "computeMemoryCycleCount matches pinned Plan 017 Stage 3 calibration values" {
+    try testing.expectEqual(@as(u32, 0), adoption_measure.computeMemoryCycleCount(0.0, 10.0));
+    try testing.expectEqual(@as(u32, 0), adoption_measure.computeMemoryCycleCount(-1.0, 10.0));
+    try testing.expectEqual(@as(u32, 0), adoption_measure.computeMemoryCycleCount(std.math.inf(f64), 10.0));
+    try testing.expectEqual(@as(u32, 0), adoption_measure.computeMemoryCycleCount(2.0, 2700.0));
+    try testing.expectEqual(@as(u32, 0), adoption_measure.computeMemoryCycleCount(2.0, 2800.0));
+    // Budget-limited (< 100): 0.8 * (2700 - 200) / 25 = 80
+    try testing.expectEqual(@as(u32, 80), adoption_measure.computeMemoryCycleCount(25.0, 200.0));
+    // Intermediate: floor(0.8 * (2700 - 20) / 3) = floor(714.666...) = 714
+    try testing.expectEqual(@as(u32, 714), adoption_measure.computeMemoryCycleCount(3.0, 20.0));
+    // Capped at 1000: floor(0.8 * (2700 - 15) / 1) = 2148 -> 1000
+    try testing.expectEqual(@as(u32, 1000), adoption_measure.computeMemoryCycleCount(1.0, 15.0));
+}
+
+test "single 6-sync memory churn cycle restores exact bytes, paths, and source_state_id" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "corpus");
+    try tmp.dir.createDirPath(io, "logs");
+    var corpus_dir = try tmp.dir.openDir(io, "corpus", .{});
+    defer corpus_dir.close(io);
+    var logs_dir = try tmp.dir.openDir(io, "logs", .{});
+    defer logs_dir.close(io);
+
+    try copyFixtures(build_options.fixtures_dir, corpus_dir);
+    const corpus_abs = try tmp.dir.realPathFileAlloc(io, "corpus", testing.allocator);
+    defer testing.allocator.free(corpus_abs);
+
+    const orig_bytes = try corpus_dir.readFileAlloc(io, "java/Greeter.java", testing.allocator, .limited(65536));
+    defer testing.allocator.free(orig_bytes);
+    const init_sha = adoption_measure.sha256BytesHex(orig_bytes);
+    const insert_text = "\n// semidx evaluation body edit\n";
+    const edited_bytes = try std.mem.concat(testing.allocator, u8, &.{ orig_bytes, insert_text });
+    defer testing.allocator.free(edited_bytes);
+    const final_sha = adoption_measure.sha256BytesHex(edited_bytes);
+
+    const recipe: adoption_measure.MemoryChurnRecipe = .{
+        .corpus = "fixture",
+        .edit_spec = .{
+            .edit_id = "greeter-churn-edit",
+            .corpus = "fixture",
+            .path = "java/Greeter.java",
+            .initial_sha256 = &init_sha,
+            .byte_offset = orig_bytes.len,
+            .delete_len = 0,
+            .replacement_utf8 = insert_text,
+            .final_sha256 = &final_sha,
+            .inverse_offset = orig_bytes.len,
+            .inverse_delete_len = insert_text.len,
+            .inverse_replacement_utf8 = "",
+        },
+        .temp_dir = "java",
+        .temp_package = "demo",
+        .temp_name_prefix = "MemChurnTmp",
+        .rename_source_path = "java/Greeter.java",
+        .rename_dir = "java",
+        .rename_prefix = "G",
+        .rename_suffix = ".java",
+        .rename_source_sha256 = &init_sha,
+        .pilot_cycles = 1,
+        .health_interval_cycles = 100,
+        .baseline_unchanged_syncs = 1,
+        .baseline_rss_samples = 1,
+        .min_headroom_bytes = 0,
+        .min_growth_allowance_bytes = 0,
+        .excess_growth_min_bytes = 0,
+    };
+
+    var client = try adoption_stdio.McpClient.start(
+        testing.allocator,
+        io,
+        build_options.mcp_exe,
+        corpus_abs,
+        .modern_2026_07_28,
+        logs_dir,
+        "churn_test",
+        null,
+        .{ .require_rss = builtin.os.tag == .macos },
+    );
+    defer client.deinit();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+
+    const sync0 = try client.callTool(arena_state.allocator(), "semidx_sync", "{}", 10000);
+    try testing.expect(!sync0.is_error);
+    const baseline_sid = try testing.allocator.dupe(
+        u8,
+        sync0.structured_content.?.get("snapshot").?.object.get("source_state_id").?.string,
+    );
+    defer testing.allocator.free(baseline_sid);
+
+    const res = try adoption_measure.runSingleChurnCycle(
+        testing.allocator,
+        io,
+        corpus_dir,
+        &client,
+        arena_state.allocator(),
+        recipe,
+        1,
+        baseline_sid,
+        10000,
+        null,
+        "churn_test",
+        1,
+    );
+    defer if (res.final_source_state_id) |s| testing.allocator.free(s);
+
+    try testing.expect(res.restored_state_match);
+    try testing.expectEqualStrings(baseline_sid, res.final_source_state_id.?);
+    try testing.expectError(error.FileNotFound, corpus_dir.access(io, "java/MemChurnTmp000001.java", .{}));
+    try testing.expectError(error.FileNotFound, corpus_dir.access(io, "java/G000001.java", .{}));
+    const after_sha = try adoption_measure.sha256FileHex(testing.allocator, io, corpus_dir, "java/Greeter.java");
+    try testing.expectEqualStrings(&init_sha, &after_sha);
+
+    const exit_info = client.shutdown(5000);
+    try testing.expectEqual(@as(?u8, 0), exit_info.exit_code);
+}
