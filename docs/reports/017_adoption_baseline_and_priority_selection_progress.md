@@ -25,6 +25,7 @@ Reproducible inputs and structured records live under
 | `local_inputs` (Stage 0) | **`ready`** (`manifest.json`, `cards.json`, `edits.json`, `001_prompts.md`, `002_client_profiles.md`, immutable `ReleaseFast` binary, and all 5 disposable corpus roots verified) |
 | `stage_1_driver` | **`completed` (frozen)** (`9abac539e5fb56f3eeee27aa55f9fd14acfc30cc`; opt-in `adoption-measure` and `test-adoption-measure` verified; ordinary lanes unchanged; immutable driver binary SHA-256 `3a019fa620fcef722d592fab04d5c5697ec3cc45537ea5f51b4ab66afaefe58f`) |
 | `hosted_agent_and_client_lanes` | **`blocked`** (missing explicit user transmission consent naming provider, model, corpora, and allowed data, plus verified isolated runner profiles) |
+| `local_stage_2_and_3_measurements` | **`completed`** (frozen `f99ce8b` server + frozen `9abac53` driver; `hadoop-edit` hit `4 GiB` `H` twice; `dubbo` churn hit baseline-relative RSS cap in pilot + both measured runs while `1,000`-cycle control grew `+3.37 MiB`) |
 
 ## Stage 0: Establish An Executable Experiment
 
@@ -310,3 +311,41 @@ Calibration formula inputs (`memory_calibration.json`):
 - `max_cycle_sec = 0.696944` (from observed cycles before cap), `max_health_sec = 0.154471` → `c_sec = 0.698489`, `o_sec = 6.277325`, `derived_N = 1000`, `budget_status = "pilot_failed"`.
 - Note: `c_sec` reflects only completed cycles (`pilot_churn` cycle 1 + 10 `pilot_control` cycles) because `pilot_churn` exceeded its baseline-relative RSS cap during cycle 2. The measured lane runs next against the committed `memory_calibration.json` without changing `derived_N` or the driver.
 - Disposable `dubbo` working tree verified clean after pilot cleanup.
+
+### Stage 3 Measured Lane (`stage3_memory_summary.json`)
+
+Executed against the committed calibration
+[`memory_calibration.json`](017_adoption_baseline/memory_calibration.json)
+(SHA-256 `4653703479584bde60e5d1102d56cfe8631798a63d698427479b069da55d229c`, frozen `N = 1000`) with the exact same frozen
+server `<IMMUTABLE_SERVER_BIN>` (`f99ce8b`, SHA-256 re-verified unchanged:
+`63b1ab8fa14f914c7da3368d20e2416eced9c5cf3870763571cd631b2a607b2e`) and frozen
+driver `<IMMUTABLE_DRIVER_BIN>` (`9abac53`, SHA-256 re-verified unchanged:
+`3a019fa620fcef722d592fab04d5c5697ec3cc45537ea5f51b4ab66afaefe58f`).
+
+| Run | Status | Cycles | Baseline `B` | Effective cap | End median RSS | Peak server RSS | Wall ms | States restored | Exit |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| `measured_churn_1` | **`server_rss_cap_exceeded`** | `1 / 1,000` | `218.6 MiB` (`229,261,312` B) | `730.6 MiB` (`766,132,224` B) | `null` | **`746.3 MiB`** (`782,565,376` B) | `6,721` | `true` | killed |
+| `measured_churn_2` | **`server_rss_cap_exceeded`** | `1 / 1,000` | `218.2 MiB` (`228,851,712` B) | `730.2 MiB` (`765,722,624` B) | `null` | **`850.4 MiB`** (`891,748,352` B) | `7,107` | `true` | killed |
+| `measured_control` | `completed` | `1,000 / 1,000` | `218.2 MiB` (`228,769,792` B) | `730.2 MiB` (`765,640,704` B) | `221.5 MiB` (`232,308,736` B) | `221.5 MiB` | `605,391` | `true` | `0` |
+| `fresh_comparison` | `completed` | `0 / 0` | `218.2 MiB` (`228,802,560` B) | `730.2 MiB` | `218.2 MiB` | `218.2 MiB` | `5,730` | `true` (`source_state_id` matches) | `0` |
+
+Stage 3 interpretation:
+- **Reproduced product memory failure under churn (Stage 4 Rule 2):** Both
+  independent churn runs (`measured_churn_1`, `measured_churn_2`) plus
+  `pilot_churn` hit the baseline-relative cap `min(H, B + max(B, 512 MiB))`
+  during cycle `2` (after only `1` completed 6-sync cycle), while
+  `measured_control` completed all `1,000 / 1,000` unchanged 6-sync cycles
+  (`6,000` syncs) in `10m 5s` with only **`+3.37 MiB`** total RSS growth
+  (`228,769,792` → `232,308,736` B).
+- **Combined with Stage 2 `hadoop-edit` (`4,107.7 MiB` and `4,308.3 MiB` cap
+  hits after `8–9` edit+restore pairs) and `dubbo-edit` (`~223 MiB` → `1,785 MiB`
+  over `20` edit+restore pairs):** repeated reconciliation on changed/churned
+  roots drives steep RSS growth; unchanged syncs stay flat. This selects
+  capacity/lifecycle memory investigation ahead of semantic expansion under
+  Stage 4 Rule 2 (exact allocation attribution still needs a focused profile).
+- Because both churn runs terminated at the RSS cap, the end-minus-baseline
+  `excess_growth` comparison is `null` (`status: "incomplete"`,
+  `allocation_study_triggered: false` on that numeric formula alone); the
+  reproduced `server_rss_cap_exceeded` outcome itself is the Rule 2 trigger.
+- Disposable `dubbo` working tree verified clean after all runs. No hosted
+  agent sessions or real-client probes were executed (`blocked`).
