@@ -745,3 +745,72 @@ with cached steps. The recorded final-candidate `preview-gate` log passed
 | Before and after | 2 | The three reported reproductions behave as required on `61928f4`, with `641e70d` as the comparison. |
 | Neighboring counterexample | 0 | The outer-binding and `switch` fixtures emit facts after mutating the private method. |
 | Positive control | 2 | Ordinary calls and independently bound block and arrow variables retain the current fact. |
+
+### Stage 2 Follow-Up Fixes (Cycle 3: Outer-Binding Assignment and Switch Case Scope)
+
+Status: **implemented, awaiting independent re-review** (2026-12-26). Base: `bb24962`. Commit: `533ccb4`.
+
+Replaced the single-pass `AliasBinding` / `hoisted_var` walker in
+`src/frontends/typescript.zig` with a two-pass lexical `BindingKey` walker
+(`{ scope_start, scope_end, name }`, `AliasSet`, `walkPropertyMutations`):
+
+1. **Pass 1 (`collect_aliases`):** Registers module top-level lexical and
+   `export_statement` bindings, hoists function/method/arrow/program `var`
+   declarations via `preScanHoistedVars` (including unbraced `if (...) var`
+   and `for (var ... in/of ...)` without crossing nested function/class/static
+   boundaries), registers `switch_body` declarations inside `switch_case` and
+   `switch_default` within the switch's shared lexical scope, registers
+   non-static `public_field_definition` `this` scopes, and records direct
+   `this` aliases on the resolved `BindingKey` from `variable_declarator`,
+   `assignment_expression`, logical `augmented_assignment_expression` (`||=`,
+   `??=`, `&&=`), and eligible default parameters (`self = this`).
+2. **Pass 2 (`collect_mutations`):** Walks the same scope structure and
+   resolves identifier targets against `this_aliases` using the innermost
+   matching `BindingKey`. Reassigning an outer `let self` inside a nested
+   block keeps `self` marked as a `this` alias after block exit (covering both
+   `Object.assign(self, ...)` and dynamic `self[k] = ...`), `const self = this`
+   inside `switch` `case`/`default` clauses is tracked in the shared switch
+   scope, and forward-captured arrows see later assignments to the same outer
+   binding, while inner block/switch/arrow shadowing still preserves
+   `CALLS / fact`.
+
+Added regressions and controls in `tests/vertical_slice_test.zig`:
+
+- Negatives (`unresolved`, `"dynamic mutation"`): `mut_self_block_assign.ts`
+  (`let self: M21; { self = this; } Object.assign(self, ...)`),
+  `mut_self_block_sub.ts` (`(self as any)[k] = () => 2`),
+  `mut_self_switch_case.ts` (`switch` `case 1: const self = this`),
+  `mut_self_switch_default.ts` (`switch` `default: const self = this`),
+  `mut_self_if_var.ts` (`if (true) var self: any = this`), and
+  `mut_self_arrow_fwd.ts` (arrow capturing `let self` assigned later).
+- Positive controls (`CALLS / fact` to `start`): `shadowedSwitchCase`
+  (`switch` `case` declaring inner `const self = {}`) and
+  `shadowedBlockReassign` (outer `const self = {}`, inner `let self = {}; self = this;`).
+- Edit-history parity cycles (`expectTypeScriptMatchesFresh` after every step):
+  add/remove `mutated_block_assign` (`unresolved` → `fact`), add/remove
+  `mutated_switch_case` (`unresolved` → `fact`), and `shadowed_switch_ok`
+  (stays `fact`).
+
+`clean_archive_7bbe3b7` replay confirmed all four frozen cases unchanged:
+`C1` (`found`, `2` hops, `59` inspected, `3,222 B`, `9.1 ms`),
+`C2` (`found`, `1` hop `CALLS / fact` at `vscode/src/extension.ts:86`, `2`
+inspected, `2,441 B`, `8.5 ms`, matching legacy `semidx_call_path`),
+`C3` (`no_path`, `145` inspected, `2,385 B`, `8.3 ms`, `place(...)` lines
+`159, 161` unresolved),
+`C4` (`no_path`, `2` inspected, `2,974 B`, `8.3 ms`, `0` false facts), and
+`this.backlogChanged()` (`line 46`) remaining `unresolved`. The stale
+edit/sync/restore probe refused pre-sync reads (`semidx_preflight_out_of_date`),
+downgraded `public start()` to `no_path`, and restored the original
+`source_state_id` and `found` (`1` hop).
+
+Verification lanes:
+
+| Command | Outcome |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Passed (`Zig version 0.17.1 matches semidx target`) |
+| `zig fmt --check build.zig build.zig.zon src tests` | Passed |
+| `zig build test-core -Dgrammars-dir=/nonexistent -Dtree-sitter-prefix=/nonexistent --summary all` | Passed (`9/9 steps succeeded; 7/7 tests passed`) |
+| `zig build test-mcp --summary all` | Passed (`20/20 steps succeeded; 144/145 tests passed (1 skipped)`) |
+| `zig build test --summary all` | Passed (`31/31 steps succeeded; 327/327 tests passed`) |
+| `zig build --summary all` | Passed (`22/22 steps succeeded`) |
+| `zig build preview-gate --summary all` | Passed (`22/22 steps succeeded; 7/7 tests passed`; `dogfood` recovery over `154` units: `32` one-shot / `28` rebuilds, `32` sticky / `29` rebuilds) |
