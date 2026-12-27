@@ -533,6 +533,48 @@ pub fn build(b: *std.Build) void {
     // The fixtures are read at run time.
     run_sync_gate.has_side_effects = true;
     gate_step.dependOn(&run_sync_gate.step);
+
+    // Opt-in Plan 017 Stage 1 local measurement driver. Neither default
+    // install nor any ordinary build/test/gate lane depends on these steps.
+    const adoption_exe = b.addExecutable(.{
+        .name = "semidx-adoption-measure",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/adoption_measure.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    const run_adoption = b.addRunArtifact(adoption_exe);
+    run_adoption.addPassthruArgs();
+    const adoption_step = b.step("adoption-measure", "Run the opt-in Plan 017 local measurement driver");
+    adoption_step.dependOn(&run_adoption.step);
+
+    const adoption_measure_mod = b.createModule(.{
+        .root_source_file = b.path("src/adoption/measure.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const adoption_test_options = b.addOptions();
+    adoption_test_options.addOptionPath("mcp_exe", mcp_exe.getEmittedBin());
+    adoption_test_options.addOption([]const u8, "fixtures_dir", pathFromRoot(b, "fixtures/vertical-slice"));
+    const adoption_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/adoption_measure_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "build_options", .module = adoption_test_options.createModule() },
+                .{ .name = "adoption_measure", .module = adoption_measure_mod },
+            },
+        }),
+    });
+    const run_adoption_tests = b.addRunArtifact(adoption_tests);
+    run_adoption_tests.has_side_effects = true;
+    const adoption_test_step = b.step("test-adoption-measure", "Run tests for the opt-in Plan 017 local measurement driver");
+    adoption_test_step.dependOn(&run_adoption_tests.step);
 }
 
 fn addParserDeps(

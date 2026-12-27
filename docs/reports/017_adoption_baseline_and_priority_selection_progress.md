@@ -23,7 +23,7 @@ Reproducible inputs and structured records live under
 | Operator priority decision | Resumed Plan 017 as the next priority after Plan 043 closure. Kept `AISymphony`'s `backlogChanged` boundary as the leading candidate for a separate [Idea 015](../ideas/015_cross_language_edges.md) pilot (target: one query establishing sender, transport, and receiver, reducing manual reads from two to zero while preserving accuracy and fresh-index parity after edits). |
 | Plan refresh | Updated the pinned Zig reference from `0.16.0` to `.zigversion` (`0.17.1`) and noted product version `0.2.0` on post-Plan-043 `dev`. Frozen Java/Zig replay templates, prompts, corpus commits, and Stage 4 decision rules remain unchanged. |
 | `local_inputs` (Stage 0) | **`ready`** (`manifest.json`, `cards.json`, `edits.json`, `001_prompts.md`, `002_client_profiles.md`, immutable `ReleaseFast` binary, and all 5 disposable corpus roots verified) |
-| `stage_1_driver` | `planned` (next step) |
+| `stage_1_driver` | **`completed`** (opt-in `adoption-measure` and `test-adoption-measure` steps verified; ordinary lanes unchanged) |
 | `hosted_agent_and_client_lanes` | **`blocked`** (missing explicit user transmission consent naming provider, model, corpora, and allowed data, plus verified isolated runner profiles) |
 
 ## Stage 0: Establish An Executable Experiment
@@ -126,3 +126,57 @@ round-trip SHA-256 verification without modifying the disposable corpora.
 - Note: `dubbo-impact` (`RandomLoadBalance extends AbstractLoadBalance`) is
   expected to exercise the closed/open supertype-chain check in real Dubbo
   source ([Follow-up 020](../followups/020_java_external_supertype_leaves_the_chain_open.md)).
+
+## Stage 1: Build The Required Local Driver
+
+Status: **completed** (2026-12-26).
+
+Implemented the opt-in local Zig measurement driver (Zig `0.17.1`, no
+`std.testing.io`, no production core/frontend/MCP changes, no default install
+or ordinary-lane dependencies):
+
+- `src/adoption/stdio.zig`: `BoundedChild` using `std.c.poll` to drain stdout
+  and stderr simultaneously while running a `250 ms` macOS `proc_pidinfo`
+  (`PROC_PIDTASKINFO`) child/driver RSS sampler even when stdout stays idle;
+  streaming log files (`*_stdout.log`, `*_stderr.log`, `rss_samples.jsonl`)
+  with a bounded reusable line buffer; `shutdown` deadline with `SIGKILL` +
+  `waitpid` reap; and dual-era `McpClient` (`2026-07-28` and `2025-06-18`).
+- `src/adoption/measure.zig`: relative-path escape checks, immutable server
+  SHA-256 verification, non-disposable root guard, pre/post SHA-256 edit splice
+  and inverse restore, exact nearest-rank quantile calculation
+  (`ceil(p * n) - 1`), and `probe` / `replay` mode implementations.
+- `src/adoption_measure.zig`: CLI entry point for
+  `--manifest --roots --server --mode probe|replay|memory [--phase pilot|measured] --output`.
+- `build.zig`: opt-in `adoption-measure` and `test-adoption-measure` steps
+  (no `installArtifact`, not attached to `test-core`, `test`, `test-mcp`, or
+  `preview-gate`).
+- `tests/adoption_measure_test.zig`: 7 tests covering the macOS concurrent
+  stdout/stderr + 250ms RSS idle-stdout deadline kill/reap probe, malformed
+  JSON, unexpected EOF, late non-zero exit (`17`), missing RSS failure
+  (`RssUnavailable`), bounded transcript retention over `2,000` streamed lines
+  (`max_stdout_buf_len < 65,536`), root escape / edit hash / binary hash
+  failures, pinned nearest-rank `p50`/`p95` (`n = 0, 1, 2, 10, 20, 30`), and
+  real `fixtures/vertical-slice` replay over both MCP eras (`2026-07-28` and
+  `2025-06-18`) including edit, `semidx_preflight_out_of_date` rejection, sync,
+  and restore back to the original `source_state_id`.
+- Updated `docs/agent-policy/tooling.md` (`Developer tools` table) and
+  `MEMORY.md` (`Main commands` and `Active work`).
+
+Verification results (immutable `<IMMUTABLE_SERVER_BIN>` SHA-256 verified
+unchanged at `63b1ab8fa14f914c7da3368d20e2416eced9c5cf3870763571cd631b2a607b2e`):
+
+| Command | Exit | Outcome |
+| --- | --- | --- |
+| `./scripts/check-zig-version.sh` | `0` | `Zig version 0.17.1 matches semidx target` |
+| `zig fmt --check build.zig build.zig.zon src tests` | `0` | Passed |
+| `zig build test-adoption-measure -Doptimize=ReleaseFast --summary all` | `0` | `12/12 steps succeeded; 7/7 tests passed` (`1s`, `MaxRSS: 19M`) |
+| `zig build adoption-measure -Doptimize=ReleaseFast -- --help` | `0` | Printed CLI usage |
+| `zig build test-core -Dgrammars-dir=/nonexistent -Dtree-sitter-prefix=/nonexistent --summary all` | `0` | `9/9 steps succeeded; 7/7 tests passed` (no driver dependency) |
+| `zig build test -Doptimize=ReleaseFast --summary all` | `0` | `31/31 steps succeeded; 15/15 tests passed` (cached suites + launcher + smoke/call-path; driver tests excluded) |
+| `zig build preview-gate -Doptimize=ReleaseFast --summary all` | `0` | `22/22 steps succeeded; 7/7 tests passed` (`dogfood` recovery over `158` units: `32` one-shot / `28` rebuilds, `32` sticky / `29` rebuilds) |
+
+Next handoff: Stage 2 scripted `probe` and `replay` can run locally against
+the frozen corpora via `semidx-adoption-measure`; the `memory` calibration
+driver branch (`--mode memory --phase pilot|measured`) remains to be wired
+for Stage 3, and the 24 paired agent sessions / real-client probes stay
+**blocked** pending explicit transmission consent and isolated runner profiles.
