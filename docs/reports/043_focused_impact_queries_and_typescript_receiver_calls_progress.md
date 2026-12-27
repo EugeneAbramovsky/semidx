@@ -303,3 +303,49 @@ initial review. The preview gate was run during the initial review.
 | Before and after | 2, both original budget reproductions report exhaustion | 2, the same fixture emits impact source text only before the fix |
 | Neighboring counterexample | 0, valid long locators and small proof budgets regress | 2, negative and unavailable results remain metadata-only |
 | Positive control | 2, the four default-budget cases remain intact | 2, definition lookup preserves the explicit opt-in |
+
+### Stage 1 Review Fix Cycle 2
+
+Status: **fixed, awaiting independent re-review** (2026-12-26).
+
+1. **Regression 1 (P2, fixed).** In `src/mcp/tools.zig`, `writeLocatorEcho`
+   no longer sets `ctx.budget_exhausted = true` before list emission. Instead
+   it returns `LocatorEchoResult { truncated, growth_to_full_echo }`, and
+   `impactChecked` applies `if (locator_truncated) ctx.budget_exhausted = true;`
+   only when writing the closing budget outcome (and on the early-return
+   unresolved-target branch). As a result, a valid 300-char locator still
+   reports `locator.truncated: true` and `budget_exhausted: true` without
+   suppressing `incoming_facts` that fit in the remaining response budget.
+2. **Regression 2 (P2, fixed).** `writeLocatorEcho` computes
+   `growth_to_full_echo` as the exact byte delta between the shrunk echo and
+   the stable `max_locator_echo_bytes`-capped echo (including the leading `,`
+   field separator). `impactChecked` adds `locator_echo_growth` to
+   `required_path_bytes` on `response_limit_reached`, so retrying once with
+   `next_step.max_response_bytes` fits both un-truncated locator echoes and the
+   whole proof.
+
+Added two MCP stdio regression tests in `tests/mcp_call_path_test.zig`:
+
+- `semidx_impact over stdio keeps incoming facts when a valid long locator echo is truncated` (300-char target + 240-char control)
+- `semidx_impact over stdio retry with next_step.max_response_bytes fits the whole proof in one retry`
+
+Before/after comparison (clean `git archive 7bbe3b7` and stdio fixtures):
+
+| Case | Before (`b3e6f23`) | After fix |
+| --- | --- | --- |
+| 300-char valid TS function (`max_response_bytes: 32000`) | `incoming_calls_total: 1`, `incoming_facts: []` | `resolved`, `locator.truncated: true`, `budget_exhausted: true`, `incoming_calls_total: 1`, `incoming_facts.len: 1`, `omitted_by_budget.incoming_facts: 0` |
+| 240-char control (`max_response_bytes: 32000`) | `incoming_facts.len: 1` | `resolved`, `locator.truncated` absent, `budget_exhausted: false`, `incoming_calls_total: 1`, `incoming_facts.len: 1` |
+| `C1` (`rebuild` → `levels`, `max_response_bytes: 128` → single retry) | Suggested `2312`; retry returned `response_limit_reached` again | Suggests `2353`; single retry at `2353` returns `found` with whole `2`-hop proof (`target_locator_truncated: false`, `from_locator_truncated: false`) |
+| `C3` (`rebuild` → `positions`, `max_response_bytes: 1800`) | `no_path`, `unresolved_example_omitted: true`, `budget_exhausted: true` | Preserved (`no_path`, `unresolved_example_omitted: true`, `budget_exhausted: true`, `omitted_by_budget.unresolved_example: 1`) |
+| Missing 4,096-byte target name (`max_response_bytes: 128`) | `not_found`, `locator.truncated: true`, `budget_exhausted: true` | Preserved (`574 B`, `locator.truncated: true`, `budget_exhausted: true`) |
+| `--allow-evidence-text` (`C1` and `semidx_find_definitions`) | `semidx_find_definitions`: `true`; `semidx_impact`: `false` | Preserved (`semidx_find_definitions`: `true`; `semidx_impact`: `false`) |
+
+Verification commands and outcomes:
+
+| Command | Outcome |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Passed (`Zig version 0.17.1 matches semidx target`) |
+| `zig fmt --check build.zig build.zig.zon src tests` | Passed |
+| `zig build --summary all` | Passed (`22/22 steps succeeded`) |
+| `zig build test-mcp --summary all` | Passed (`20/20 steps succeeded; 144/145 tests passed (1 skipped)`) |
+| `zig build test --summary all` | Passed (`31/31 steps succeeded; 15/15 tests passed`) |

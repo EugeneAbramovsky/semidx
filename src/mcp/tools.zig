@@ -3143,19 +3143,17 @@ fn resolveImpactLocator(ctx: *Context, loc: LocatorArg) Allocator.Error!LocatorL
     return .{ .ambiguous = matches.items };
 }
 
-fn writeLocatorEcho(ctx: *Context, s: *Stringify, loc: LocatorArg) Error!void {
-    // Bound echoed path/name fields so an oversized locator cannot bypass
-    // max_response_bytes unreported. When remaining response budget is tighter
-    // than max_locator_echo_bytes, shrink each field budget accordingly.
-    const remaining: usize = if (ctx.max_response_bytes) |max|
-        (if (max > s.writer.end) max - s.writer.end else 0)
-    else
-        max_locator_echo_bytes;
-    const per_field_budget: usize = @min(max_locator_echo_bytes, remaining / 2);
+const LocatorEchoResult = struct {
+    truncated: bool,
+    /// Additional bytes this locator echo would take when rendered at the
+    /// stable `max_locator_echo_bytes` cap instead of a tighter response budget.
+    growth_to_full_echo: usize,
+};
+
+fn writeLocatorEchoFields(s: *Stringify, loc: LocatorArg, per_field_budget: usize) Error!bool {
     const echoed_path = utf8Prefix(loc.path, per_field_budget);
     const echoed_name = utf8Prefix(loc.name, per_field_budget);
     const truncated = echoed_path.len < loc.path.len or echoed_name.len < loc.name.len;
-    if (truncated) ctx.budget_exhausted = true;
 
     try s.objectField("locator");
     try s.beginObject();
@@ -3172,13 +3170,46 @@ fn writeLocatorEcho(ctx: *Context, s: *Stringify, loc: LocatorArg) Error!void {
         try s.write(true);
     }
     try s.endObject();
+    return truncated;
 }
 
-fn writeLocatorOutcome(ctx: *Context, s: *Stringify, loc: LocatorArg, lookup: LocatorLookup) Error!void {
+fn writeLocatorEcho(ctx: *Context, s: *Stringify, loc: LocatorArg) Error!LocatorEchoResult {
+    // Bound echoed path/name fields so an oversized locator cannot bypass
+    // max_response_bytes unreported. Do not set ctx.budget_exhausted here:
+    // truncating the echoed locator must not suppress later list items that
+    // still fit in the remaining response budget.
+    const remaining: usize = if (ctx.max_response_bytes) |max|
+        (if (max > s.writer.end) max - s.writer.end else 0)
+    else
+        max_locator_echo_bytes;
+    const per_field_budget: usize = @min(max_locator_echo_bytes, remaining / 2);
+
+    const start_end = s.writer.end;
+    const truncated = try writeLocatorEchoFields(s, loc, per_field_budget);
+    const actual_len = s.writer.end - start_end;
+
+    var growth: usize = 0;
+    if (per_field_budget < max_locator_echo_bytes) {
+        var full_buf: Writer.Allocating = .init(ctx.arena);
+        var full_s: Stringify = .{ .writer = &full_buf.writer };
+        try full_s.beginObject();
+        try full_s.objectField("_");
+        try full_s.write(0);
+        const full_start = full_buf.written().len;
+        _ = try writeLocatorEchoFields(&full_s, loc, max_locator_echo_bytes);
+        const full_len = full_buf.written().len - full_start;
+        try full_s.endObject();
+        if (full_len > actual_len) growth = full_len - actual_len;
+    }
+
+    return .{ .truncated = truncated, .growth_to_full_echo = growth };
+}
+
+fn writeLocatorOutcome(ctx: *Context, s: *Stringify, loc: LocatorArg, lookup: LocatorLookup) Error!LocatorEchoResult {
     try s.beginObject();
     try s.objectField("status");
     try s.write(@tagName(lookup));
-    try writeLocatorEcho(ctx, s, loc);
+    const echo = try writeLocatorEcho(ctx, s, loc);
     switch (lookup) {
         .resolved => |entity| {
             try s.objectField("definition");
@@ -3235,6 +3266,7 @@ fn writeLocatorOutcome(ctx: *Context, s: *Stringify, loc: LocatorArg, lookup: Lo
         },
     }
     try s.endObject();
+    return echo;
 }
 
 fn writeImpactIncomingFact(ctx: *Context, s: *Stringify, assertion: model.Assertion) Error!void {
@@ -3327,18 +3359,25 @@ fn impactChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void
     ctx.evidence_text = false;
     defer ctx.evidence_text = prev_evidence_text;
 
+    var locator_truncated = false;
+    var locator_echo_growth: usize = 0;
+
     try beginSnapshotResult(ctx, s, false);
     try s.objectField("target");
-    try writeLocatorOutcome(ctx, s, target_loc, target_lookup);
+    const target_echo = try writeLocatorOutcome(ctx, s, target_loc, target_lookup);
+    locator_truncated = locator_truncated or target_echo.truncated;
+    locator_echo_growth += target_echo.growth_to_full_echo;
     if (from_opt) |from_loc| {
         try s.objectField("from");
-        try writeLocatorOutcome(ctx, s, from_loc, from_lookup.?);
+        const from_echo = try writeLocatorOutcome(ctx, s, from_loc, from_lookup.?);
+        locator_truncated = locator_truncated or from_echo.truncated;
+        locator_echo_growth += from_echo.growth_to_full_echo;
     }
 
     const target_entity = switch (target_lookup) {
         .resolved => |entity| entity,
         else => {
-            if (s.writer.end >= max_bytes) ctx.budget_exhausted = true;
+            if (locator_truncated or s.writer.end >= max_bytes) ctx.budget_exhausted = true;
             try s.objectField("budget_exhausted");
             try s.write(ctx.budget_exhausted);
             if (ctx.budget_exhausted) {
@@ -3394,7 +3433,7 @@ fn impactChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void
                         path_json = rendered.json;
                     } else {
                         outcome = .response_limit_reached;
-                        required_bytes = @as(u64, s.writer.end + call_path_envelope_overhead) + rendered.size.?;
+                        required_bytes = @as(u64, s.writer.end + locator_echo_growth + call_path_envelope_overhead) + rendered.size.?;
                         ctx.budget_exhausted = true;
                     }
                 },
@@ -3588,6 +3627,7 @@ fn impactChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void
     try s.objectField("candidate_unresolved_mentions_truncated");
     try s.write(mention_returned < mention_total);
 
+    if (locator_truncated) ctx.budget_exhausted = true;
     try writeBudgetOutcome(ctx, s, .{
         .incoming_facts = incoming_omitted,
         .candidate_unresolved_mentions = mention_omitted,

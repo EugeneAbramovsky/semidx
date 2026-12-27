@@ -464,3 +464,111 @@ test "semidx_impact over stdio omits source_text even with --allow-evidence-text
     try testing.expectEqual(@as(usize, 1), impact.get("candidate_unresolved_mentions").?.array.items.len);
     try testing.expectEqualStrings("found", impact.get("call_path").?.object.get("outcome").?.string);
 }
+
+test "semidx_impact over stdio keeps incoming facts when a valid long locator echo is truncated" {
+    const gpa = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const long_name = try arena.alloc(u8, 300);
+    @memset(long_name, 'a');
+    const control_name = try arena.alloc(u8, 240);
+    @memset(control_name, 'b');
+
+    const source = try std.fmt.allocPrint(
+        arena,
+        \\export function {s}(): number {{ return 1; }}
+        \\export function callLong(): number {{ return {s}(); }}
+        \\export function {s}(): number {{ return 2; }}
+        \\export function callControl(): number {{ return {s}(); }}
+        \\
+    ,
+        .{ long_name, long_name, control_name, control_name },
+    );
+
+    var root_dir = testing.tmpDir(.{});
+    defer root_dir.cleanup();
+    try root_dir.dir.writeFile(io, .{ .sub_path = "probe.ts", .data = source });
+    const root = try root_dir.dir.realPathFileAlloc(io, ".", arena);
+
+    const server = try Server.start(gpa, root, &.{});
+    defer server.stop(gpa);
+
+    _ = try server.call("semidx_sync", "{}");
+
+    // 300-char valid name: locator echo is truncated and budget_exhausted is
+    // reported, yet the fitting incoming fact is still returned.
+    const long_args = try std.fmt.allocPrint(
+        arena,
+        "{{\"target\":{{\"path\":\"probe.ts\",\"name\":\"{s}\"}},\"max_response_bytes\":32000}}",
+        .{long_name},
+    );
+    const long_res = try server.call("semidx_impact", long_args);
+    const long_target = long_res.get("target").?.object;
+    try testing.expectEqualStrings("resolved", long_target.get("status").?.string);
+    try testing.expect(long_target.get("locator").?.object.get("truncated").?.bool);
+    try testing.expect(long_res.get("budget_exhausted").?.bool);
+    try testing.expectEqual(@as(i64, 1), long_res.get("incoming_calls_total").?.integer);
+    try testing.expectEqual(@as(usize, 1), long_res.get("incoming_facts").?.array.items.len);
+    try testing.expect(!long_res.get("incoming_facts_truncated").?.bool);
+    try testing.expectEqual(@as(i64, 0), long_res.get("omitted_by_budget").?.object.get("incoming_facts").?.integer);
+
+    // 240-char control: locator fits verbatim and budget_exhausted stays false.
+    const ctrl_args = try std.fmt.allocPrint(
+        arena,
+        "{{\"target\":{{\"path\":\"probe.ts\",\"name\":\"{s}\"}},\"max_response_bytes\":32000}}",
+        .{control_name},
+    );
+    const ctrl_res = try server.call("semidx_impact", ctrl_args);
+    const ctrl_target = ctrl_res.get("target").?.object;
+    try testing.expectEqualStrings("resolved", ctrl_target.get("status").?.string);
+    try testing.expect(ctrl_target.get("locator").?.object.get("truncated") == null);
+    try testing.expect(!ctrl_res.get("budget_exhausted").?.bool);
+    try testing.expectEqual(@as(i64, 1), ctrl_res.get("incoming_calls_total").?.integer);
+    try testing.expectEqual(@as(usize, 1), ctrl_res.get("incoming_facts").?.array.items.len);
+}
+
+test "semidx_impact over stdio retry with next_step.max_response_bytes fits the whole proof in one retry" {
+    const gpa = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var root_dir = testing.tmpDir(.{});
+    defer root_dir.cleanup();
+    for (units) |unit| {
+        const data = try fixture(arena, &.{ "units", unit });
+        try root_dir.dir.writeFile(io, .{ .sub_path = unit, .data = data });
+    }
+    const root = try root_dir.dir.realPathFileAlloc(io, ".", arena);
+
+    const server = try Server.start(gpa, root, &.{});
+    defer server.stop(gpa);
+
+    _ = try server.call("semidx_sync", "{}");
+
+    const tight = try server.call(
+        "semidx_impact",
+        "{\"target\":{\"path\":\"finish.zig\",\"name\":\"arrive\"},\"from\":{\"path\":\"start.zig\",\"name\":\"begin\"},\"max_response_bytes\":128}",
+    );
+    const tight_cp = tight.get("call_path").?.object;
+    try testing.expectEqualStrings("response_limit_reached", tight_cp.get("outcome").?.string);
+    try testing.expect(tight_cp.get("path") == null);
+    try testing.expect(tight.get("budget_exhausted").?.bool);
+    const next = tight_cp.get("next_step").?.object;
+    try testing.expectEqualStrings("increase_max_response_bytes", next.get("action").?.string);
+    const suggested = next.get("max_response_bytes").?.integer;
+
+    // One retry with the advertised budget must return the whole 2-hop proof.
+    const retry_args = try std.fmt.allocPrint(
+        arena,
+        "{{\"target\":{{\"path\":\"finish.zig\",\"name\":\"arrive\"}},\"from\":{{\"path\":\"start.zig\",\"name\":\"begin\"}},\"max_response_bytes\":{d}}}",
+        .{suggested},
+    );
+    const retried = try server.call("semidx_impact", retry_args);
+    const retried_cp = retried.get("call_path").?.object;
+    try testing.expectEqualStrings("found", retried_cp.get("outcome").?.string);
+    try testing.expectEqual(@as(i64, 2), retried_cp.get("path").?.object.get("hops").?.integer);
+    try expectNames(arena, retried_cp, &.{ "begin", "relay", "arrive" });
+}
