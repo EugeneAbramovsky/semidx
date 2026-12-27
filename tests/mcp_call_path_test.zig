@@ -363,3 +363,104 @@ test "semidx_impact over stdio uses one preflight scan per request and matches s
     try testing.expectEqualStrings(try signature(arena, legacy), try signature(arena, impact_cp));
     try expectCallSites(gpa, root_dir.dir, impact_cp);
 }
+
+test "semidx_impact over stdio reports budget exhaustion for omitted examples and oversized locators" {
+    const gpa = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var root_dir = testing.tmpDir(.{});
+    defer root_dir.cleanup();
+    for (units) |unit| {
+        const data = try fixture(arena, &.{ "units", unit });
+        try root_dir.dir.writeFile(io, .{ .sub_path = unit, .data = data });
+    }
+    const root = try root_dir.dir.realPathFileAlloc(io, ".", arena);
+
+    const server = try Server.start(gpa, root, &.{});
+    defer server.stop(gpa);
+
+    _ = try server.call("semidx_sync", "{}");
+
+    // 1. Tight budget on no_path omits unresolved_example AND sets budget_exhausted.
+    const tight_neg = try server.call(
+        "semidx_impact",
+        "{\"target\":{\"path\":\"finish.zig\",\"name\":\"elsewhere\"},\"from\":{\"path\":\"start.zig\",\"name\":\"begin\"},\"max_response_bytes\":1200}",
+    );
+    const cp = tight_neg.get("call_path").?.object;
+    try testing.expectEqualStrings("no_path", cp.get("outcome").?.string);
+    try testing.expect(cp.get("unresolved_example") == null);
+    try testing.expect(cp.get("unresolved_example_omitted").?.bool);
+    try testing.expect(tight_neg.get("budget_exhausted").?.bool);
+    try testing.expectEqual(@as(i64, 1), tight_neg.get("omitted_by_budget").?.object.get("unresolved_example").?.integer);
+    try testing.expect(tight_neg.get("narrowing_hints") != null);
+
+    // 2. Oversized missing target name (4096 bytes) under max_response_bytes: 128
+    // bounds the echoed locator and reports budget_exhausted: true.
+    const huge_name = try arena.alloc(u8, 4096);
+    @memset(huge_name, 'x');
+    const huge_args = try std.fmt.allocPrint(
+        arena,
+        "{{\"target\":{{\"path\":\"start.zig\",\"name\":\"{s}\"}},\"max_response_bytes\":128}}",
+        .{huge_name},
+    );
+    const huge_res = try server.call("semidx_impact", huge_args);
+    const encoded = try std.json.Stringify.valueAlloc(arena, std.json.Value{ .object = huge_res }, .{});
+    try testing.expect(encoded.len < 1024);
+    try testing.expect(huge_res.get("budget_exhausted").?.bool);
+    try testing.expect(huge_res.get("narrowing_hints") != null);
+    const target_obj = huge_res.get("target").?.object;
+    try testing.expectEqualStrings("not_found", target_obj.get("status").?.string);
+    const echoed_loc = target_obj.get("locator").?.object;
+    try testing.expect(echoed_loc.get("truncated").?.bool);
+    try testing.expect(echoed_loc.get("name").?.string.len < huge_name.len);
+}
+
+test "semidx_impact over stdio omits source_text even with --allow-evidence-text while other tools keep opt-in" {
+    const gpa = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var root_dir = testing.tmpDir(.{});
+    defer root_dir.cleanup();
+    try root_dir.dir.writeFile(io, .{
+        .sub_path = "sample.ts",
+        .data =
+        \\export function callee(): number {
+        \\  return 42;
+        \\}
+        \\export function caller(svc: { callee(): number }): number {
+        \\  svc.callee();
+        \\  return callee();
+        \\}
+        \\
+        ,
+    });
+    const root = try root_dir.dir.realPathFileAlloc(io, ".", arena);
+
+    const server = try Server.start(gpa, root, &.{"--allow-evidence-text"});
+    defer server.stop(gpa);
+
+    _ = try server.call("semidx_sync", "{}");
+
+    // Other tools preserve `--allow-evidence-text`.
+    const found = try server.call("semidx_find_definitions", "{\"path\":\"sample.ts\",\"name\":\"callee\"}");
+    const found_json = try std.json.Stringify.valueAlloc(arena, std.json.Value{ .object = found }, .{});
+    try testing.expect(std.mem.indexOf(u8, found_json, "\"source_text\"") != null);
+
+    // `semidx_impact` never emits `source_text` on resolved target, from,
+    // incoming_facts, candidate_unresolved_mentions, or call_path.
+    const impact = try server.call(
+        "semidx_impact",
+        "{\"target\":{\"path\":\"sample.ts\",\"name\":\"callee\"},\"from\":{\"path\":\"sample.ts\",\"name\":\"caller\"}}",
+    );
+    const impact_json = try std.json.Stringify.valueAlloc(arena, std.json.Value{ .object = impact }, .{});
+    try testing.expect(std.mem.indexOf(u8, impact_json, "\"source_text\"") == null);
+    try testing.expectEqualStrings("resolved", impact.get("target").?.object.get("status").?.string);
+    try testing.expectEqualStrings("resolved", impact.get("from").?.object.get("status").?.string);
+    try testing.expectEqual(@as(usize, 1), impact.get("incoming_facts").?.array.items.len);
+    try testing.expectEqual(@as(usize, 1), impact.get("candidate_unresolved_mentions").?.array.items.len);
+    try testing.expectEqualStrings("found", impact.get("call_path").?.object.get("outcome").?.string);
+}

@@ -871,7 +871,12 @@ reached unresolved call whose designator name equals `target.name` within the
 same budget, reporting `unresolved_example_matched_target_name`.
 
 `budget_exhausted`, `omitted_by_budget`, and `narrowing_hints` report section
-truncation. Like `semidx_call_path`, `semidx_impact` emits no source text.
+truncation, including `locator.truncated: true` when an oversized locator echo
+is bounded (at most 256 bytes per field, or less when remaining
+`max_response_bytes` is smaller) and `omitted_by_budget.unresolved_example` when
+`unresolved_example_omitted: true`. Like `semidx_call_path`, `semidx_impact`
+never emits `source_text`, even when the server is started with
+`--allow-evidence-text`.
 
 ## Source Text
 

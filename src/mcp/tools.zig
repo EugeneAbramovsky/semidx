@@ -1206,16 +1206,21 @@ fn writeEvidence(ctx: *Context, s: *Stringify, evidence: ?model.SourceEvidence, 
     try s.endObject();
 }
 
+fn utf8Prefix(bytes: []const u8, max_len: usize) []const u8 {
+    var end = @min(bytes.len, max_len);
+    while (end > 0 and end < bytes.len and (bytes[end] & 0xC0) == 0x80) end -= 1;
+    return bytes[0..end];
+}
+
 fn writeSourceText(ctx: *Context, s: *Stringify, observed: model.SourceEvidence) Error!void {
     if (ctx.evidence_text) {
-        var end = @min(observed.text.len, max_evidence_text_bytes);
-        while (end > 0 and end < observed.text.len and (observed.text[end] & 0xC0) == 0x80) end -= 1;
+        const prefix = utf8Prefix(observed.text, max_evidence_text_bytes);
         try s.objectField("source_text");
         try s.beginObject();
         try s.objectField("text");
-        try protocol.writeString(s, observed.text[0..end]);
+        try protocol.writeString(s, prefix);
         try s.objectField("truncated");
-        try s.write(end < observed.text.len);
+        try s.write(prefix.len < observed.text.len);
         try s.endObject();
     }
 }
@@ -3096,6 +3101,7 @@ const impact_allocation_failure = "semidx_impact_allocation_failed: the server c
 
 const max_ambiguous_candidates: usize = 20;
 const max_unavailable_diagnostics: usize = 5;
+const max_locator_echo_bytes: usize = 256;
 
 const LocatorLookup = union(enum) {
     resolved: model.Entity,
@@ -3137,16 +3143,33 @@ fn resolveImpactLocator(ctx: *Context, loc: LocatorArg) Allocator.Error!LocatorL
     return .{ .ambiguous = matches.items };
 }
 
-fn writeLocatorEcho(s: *Stringify, loc: LocatorArg) Error!void {
+fn writeLocatorEcho(ctx: *Context, s: *Stringify, loc: LocatorArg) Error!void {
+    // Bound echoed path/name fields so an oversized locator cannot bypass
+    // max_response_bytes unreported. When remaining response budget is tighter
+    // than max_locator_echo_bytes, shrink each field budget accordingly.
+    const remaining: usize = if (ctx.max_response_bytes) |max|
+        (if (max > s.writer.end) max - s.writer.end else 0)
+    else
+        max_locator_echo_bytes;
+    const per_field_budget: usize = @min(max_locator_echo_bytes, remaining / 2);
+    const echoed_path = utf8Prefix(loc.path, per_field_budget);
+    const echoed_name = utf8Prefix(loc.name, per_field_budget);
+    const truncated = echoed_path.len < loc.path.len or echoed_name.len < loc.name.len;
+    if (truncated) ctx.budget_exhausted = true;
+
     try s.objectField("locator");
     try s.beginObject();
     try s.objectField("path");
-    try protocol.writeString(s, loc.path);
+    try protocol.writeString(s, echoed_path);
     try s.objectField("name");
-    try protocol.writeString(s, loc.name);
+    try protocol.writeString(s, echoed_name);
     if (loc.line) |line| {
         try s.objectField("line");
         try s.write(line);
+    }
+    if (truncated) {
+        try s.objectField("truncated");
+        try s.write(true);
     }
     try s.endObject();
 }
@@ -3155,7 +3178,7 @@ fn writeLocatorOutcome(ctx: *Context, s: *Stringify, loc: LocatorArg, lookup: Lo
     try s.beginObject();
     try s.objectField("status");
     try s.write(@tagName(lookup));
-    try writeLocatorEcho(s, loc);
+    try writeLocatorEcho(ctx, s, loc);
     switch (lookup) {
         .resolved => |entity| {
             try s.objectField("definition");
@@ -3297,6 +3320,13 @@ fn impactChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void
     }
 
     ctx.rendered = .empty;
+    ctx.max_response_bytes = max_bytes;
+    // `semidx_impact` is metadata-only even when the server was launched with
+    // `--allow-evidence-text`; restore on exit so other tools keep the opt-in.
+    const prev_evidence_text = ctx.evidence_text;
+    ctx.evidence_text = false;
+    defer ctx.evidence_text = prev_evidence_text;
+
     try beginSnapshotResult(ctx, s, false);
     try s.objectField("target");
     try writeLocatorOutcome(ctx, s, target_loc, target_lookup);
@@ -3308,8 +3338,14 @@ fn impactChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void
     const target_entity = switch (target_lookup) {
         .resolved => |entity| entity,
         else => {
+            if (s.writer.end >= max_bytes) ctx.budget_exhausted = true;
             try s.objectField("budget_exhausted");
-            try s.write(false);
+            try s.write(ctx.budget_exhausted);
+            if (ctx.budget_exhausted) {
+                var early_hints: Hints = .{};
+                try early_hints.add(ctx.arena, "response", .raise, raisable(.semidx_impact, "max_response_bytes", max_bytes));
+                try early_hints.write(s);
+            }
             try s.objectField("budget");
             try s.write(.{ .limit = limit, .mention_limit = mention_limit, .max_response_bytes = max_bytes });
             try s.endObject();
@@ -3317,6 +3353,7 @@ fn impactChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void
         },
     };
 
+    var example_omitted = false;
     // When both endpoints resolve, run the call-path search in this snapshot
     // and emit the whole proof (or whole negative witness) before filling
     // supplementary caller lists, so caller lists never crowd out a fitting proof.
@@ -3344,7 +3381,6 @@ fn impactChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void
             var required_bytes: ?u64 = null;
             var example_json: ?[]const u8 = null;
             var example_matched = false;
-            var example_omitted = false;
             var unexamined_at_boundary = false;
 
             switch (path_result.outcome) {
@@ -3369,9 +3405,15 @@ fn impactChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void
                         example_matched = example.matched_target_name;
                         if (proof_budget > 0) {
                             const rendered = try renderBounded(ctx, proof_budget, false, writeUnresolvedExample, .{example});
-                            if (rendered.json) |json| example_json = json else example_omitted = true;
+                            if (rendered.json) |json| {
+                                example_json = json;
+                            } else {
+                                example_omitted = true;
+                                ctx.budget_exhausted = true;
+                            }
                         } else {
                             example_omitted = true;
+                            ctx.budget_exhausted = true;
                         }
                     }
                 },
@@ -3549,6 +3591,7 @@ fn impactChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void
     try writeBudgetOutcome(ctx, s, .{
         .incoming_facts = incoming_omitted,
         .candidate_unresolved_mentions = mention_omitted,
+        .unresolved_example = @as(usize, @intFromBool(example_omitted)),
     });
     var hints: Hints = .{};
     if (incoming_selected < incoming_total) {

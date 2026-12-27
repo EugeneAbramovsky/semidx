@@ -193,3 +193,49 @@ original result and source state.
 
 Stage 2 also requires accepted [ADR 034](../adr/034_typescript_same_class_private_this_calls.md).
 Its status at review is `proposed`.
+
+### Stage 1 Review Fix Cycle 1
+
+Status: **fixed, awaiting independent re-review** (2026-12-26).
+
+1. **Finding 1 (P2, fixed).** `src/mcp/tools.zig` now sets
+   `ctx.max_response_bytes = max_bytes` before rendering locators, bounds
+   echoed `locator.path` and `locator.name` via `utf8Prefix` (at most `256`
+   bytes per field, shrunk further when remaining `max_response_bytes` is
+   tighter) with `locator.truncated: true` and `ctx.budget_exhausted = true`,
+   marks `ctx.budget_exhausted = true` and emits `narrowing_hints` on the
+   early-return unresolved-target branch when over budget, and sets
+   `ctx.budget_exhausted = true` plus `omitted_by_budget.unresolved_example: 1`
+   whenever `unresolved_example_omitted: true`.
+2. **Finding 2 (P2, fixed).** `impactChecked` in `src/mcp/tools.zig` disables
+   `ctx.evidence_text` for the entire call and restores it with `defer`, so
+   every branch of `semidx_impact` omits `source_text` even when the server is
+   started with `--allow-evidence-text`, while all other MCP tools keep their
+   existing opt-in behavior.
+
+Updated `docs/mcp/local_preview.md` to document bounded locator echo and
+`omitted_by_budget.unresolved_example`. Added two MCP stdio regression tests in
+`tests/mcp_call_path_test.zig`:
+
+- `semidx_impact over stdio reports budget exhaustion for omitted examples and oversized locators`
+- `semidx_impact over stdio omits source_text even with --allow-evidence-text while other tools keep opt-in`
+
+Before/after comparison on clean `git archive 7bbe3b7` (`AISymphony`):
+
+| Case | Before (`2a13020`) | After fix |
+| --- | --- | --- |
+| `C1` (`rebuild` → `levels`, default `32000`) | `3,222 B`, `found` (`2` hops), `budget_exhausted: false` | `3,222 B`, `found` (`2` hops), `budget_exhausted: false`, `source_text` absent |
+| `C3` (`rebuild` → `positions`, default `32000`) | `2,385 B`, `no_path`, `unresolved_example` `has`, `budget_exhausted: false` | `2,385 B`, `no_path`, `unresolved_example` `has`, `budget_exhausted: false` |
+| `C3` (`rebuild` → `positions`, `max_response_bytes: 1800`) | `unresolved_example_omitted: true`, `budget_exhausted: false` | `2,020 B`, `no_path`, `unresolved_example_omitted: true`, `budget_exhausted: true`, `omitted_by_budget.unresolved_example: 1`, `narrowing_hints` present |
+| Missing 4,096-byte target name (`max_response_bytes: 128`) | `4,568 B`, `budget_exhausted: false` | `574 B`, `not_found`, `locator.truncated: true` (`path: ""`, `name: ""`), `budget_exhausted: true`, `narrowing_hints` present |
+| `--allow-evidence-text` (`C1`, `C2`, and `semidx_find_definitions`) | `semidx_impact` emitted `source_text` on resolved definitions, incoming facts, and candidate mentions | `semidx_find_definitions`: `source_text` present (`true`); `semidx_impact` `C1` and `C2`: `source_text` absent (`false`) |
+
+Verification commands and outcomes:
+
+| Command | Outcome |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Passed (`Zig version 0.17.1 matches semidx target`) |
+| `zig fmt --check build.zig build.zig.zon src tests` | Passed |
+| `zig build --summary all` | Passed (`22/22 steps succeeded`) |
+| `zig build test-mcp --summary all` | Passed (`20/20 steps succeeded; 142/143 tests passed (1 skipped)`) |
+| `zig build test --summary all` | Passed (`31/31 steps succeeded; 13/13 tests passed`) |
