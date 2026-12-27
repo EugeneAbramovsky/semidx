@@ -4,11 +4,11 @@ doc_type: "idea"
 lifecycle: "concept"
 status: "proposed"
 agent_action: "use_as_input_for_future_plan_only"
-updated: "2026-12-19"
+updated: "2026-12-26"
 summary: "Connect cross-language calls and contract boundaries in polyglot monorepositories (for example TypeScript frontend to Go or Python backend, or host-language SQL queries to database schemas) while keeping exact, unresolved, and approximate assertions distinct."
 origin: "conversation"
 claims: "none"
-related: ["ARCHITECTURE_CONSTITUTION.md", "CORE.md", "SPEC.md", "docs/ideas/001_document_config_graph_frontend.md", "docs/adr/032_add_minimal_typescript_frontend.md"]
+related: ["ARCHITECTURE_CONSTITUTION.md", "CORE.md", "SPEC.md", "docs/ideas/001_document_config_graph_frontend.md", "docs/adr/032_add_minimal_typescript_frontend.md", "docs/adr/034_typescript_same_class_private_this_calls.md", "docs/reports/043_focused_impact_queries_and_typescript_receiver_calls_progress.md"]
 promote_when: "A real polyglot monorepo workflow is selected and at least one concrete cross-language boundary (such as OpenAPI, protobuf/gRPC, GraphQL, or FFI) demonstrates measurable impact-analysis value without blurring facts and heuristics."
 ---
 
@@ -70,11 +70,22 @@ Cross-language edges must obey
 ## Current Reality And Not Yet Decided
 
 - The current preview slice covers Java, Clojure, Zig, Python, Elixir, Kotlin,
-  and Swift; Go does not exist yet, and a minimal TypeScript frontend is
-  proposed separately in [ADR 032](../adr/032_add_minimal_typescript_frontend.md)
-  ([Plan 039](../plans/039_minimal_typescript_frontend.md)). JVM interop
-  (Java/Kotlin/Clojure) or Zig/C FFI could still be evaluated earlier than
-  TS-to-backend HTTP boundaries.
+  Swift, and TypeScript ([ADR 032](../adr/032_add_minimal_typescript_frontend.md)/[Plan 039](../plans/039_minimal_typescript_frontend.md)
+  and [ADR 034](../adr/034_typescript_same_class_private_this_calls.md)/[Plan 043](../plans/043_focused_impact_queries_and_typescript_receiver_calls.md),
+  both completed); Go does not exist yet. JVM interop (Java/Kotlin/Clojure) or
+  Zig/C FFI could still be evaluated earlier than TS-to-backend HTTP boundaries.
+- **Leading pilot candidate (`AISymphony` `backlogChanged`, 2026-12-26):**
+  The `C4` cross-language boundary observed in
+  [Plan 043](../reports/043_focused_impact_queries_and_typescript_receiver_calls_progress.md)
+  (Elixir stdout JSON emission in `lib/ai_symphony/backlog/graph.ex` →
+  TypeScript handler in `vscode/src/extension.ts` → `registerBacklog` in
+  `vscode/src/backlog.ts`) is the leading candidate for a separate Idea 015
+  pilot. Its evaluation target is whether one query can establish the sender,
+  transport, and receiver, reducing manual reads from two to zero while
+  preserving accuracy (explicit exact vs. approximate provenance and zero false
+  facts) and fresh-index parity after edits.
+  [Plan 017](../plans/017_adoption_baseline_and_priority_selection.md) is
+  resumed as the next priority, and this pilot stays separate.
 - **Standalone SQL frontend is intentionally deferred here (2026-12-19):**
   Evaluating a polyglot Elixir + TypeScript + PostgreSQL/ParadeDB repository
   (`AISymphony`) showed that indexing `.sql` migration files in isolation gives

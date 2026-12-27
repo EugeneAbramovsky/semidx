@@ -2,9 +2,9 @@
 title: "Adoption baseline and priority selection"
 doc_type: "plan"
 lifecycle: "active"
-status: "planned"
+status: "in_progress"
 agent_action: "reference_for_context"
-updated: "2026-11-29"
+updated: "2026-12-26"
 ---
 
 # 017: Adoption Baseline And Priority Selection
@@ -133,9 +133,10 @@ mapping; record placeholders in committed commands. Reports never need secrets.
 
 ### Build, Roots, And Consent
 
-Record the clean source commit to measure, product version, exact Zig 0.16.0,
-OS/architecture, RAM, parser inputs, and client versions. Product version is
-informational: preview.4 also labels post-Plan-016 source. The build identity is
+Record the clean source commit to measure, product version, exact Zig version
+from `.zigversion` (`0.17.1`), OS/architecture, RAM, parser inputs, and client
+versions. Product version is informational: `0.2.0` also labels post-Plan-043
+source on `dev`. The build identity is
 full source commit + SHA-256 of the executable + build mode + parser inputs.
 
 Run `./scripts/check-zig-version.sh`, `zig build -Doptimize=ReleaseFast`,
@@ -307,7 +308,7 @@ Implement `src/adoption_measure.zig` (CLI), `src/adoption/stdio.zig` (bounded
 subprocess I/O), and `src/adoption/measure.zig` (replay, edit validation, counters,
 RSS sampling, and summaries). Add opt-in `adoption-measure` and
 `test-adoption-measure` steps to `build.zig`; neither default install, ordinary
-tests, hooks, nor MCP launchers may depend on them. The driver uses Zig 0.16.0
+tests, hooks, nor MCP launchers may depend on them. The driver uses the pinned Zig version from `.zigversion` (`0.17.1`)
 and existing OS interfaces only. First measurement target is macOS; RSS comes
 from process information for the child pid, in bytes, sampled every 250 ms.
 Unsupported platforms or unavailable RSS fail the memory lane explicitly; do

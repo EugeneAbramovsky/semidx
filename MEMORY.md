@@ -331,10 +331,9 @@ documents that own history, rationale, and evidence.
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.
-- Active work: broad baseline and priority ownership sits with
-  [Plan 017](docs/plans/017_adoption_baseline_and_priority_selection.md)
-  (Plan 043 closed), alongside
-  [Plan 015](docs/plans/015_optional_jev_ranking_projection.md) Stages 4A-4C (4D blocked; ADR 013 proposed; [Idea 003](docs/ideas/003_graph_decision_model.md)).
+- Active work: [Plan 017](docs/plans/017_adoption_baseline_and_priority_selection.md)
+  (`in_progress`, [log](docs/reports/017_adoption_baseline_and_priority_selection_progress.md))
+  resumes next; `AISymphony` `backlogChanged` leads a separate [Idea 015](docs/ideas/015_cross_language_edges.md) pilot (1 query: sender/transport/receiver, 2->0 reads, fresh parity); [Plan 015](docs/plans/015_optional_jev_ranking_projection.md) Stages 4A-4C (4D blocked; ADR 013 proposed; [Idea 003](docs/ideas/003_graph_decision_model.md)).
 - Text fallback duplication stays for compatibility ([Follow-up 010](docs/followups/010_mcp_text_fallback_client_measurement.md) open; [ADR 007](docs/adr/007_text_fallback_migration_flag.md) proposed).
 - Move-plus-edit identity needs VCS/IDE move evidence, and storage/persistence remain [SPEC.md](SPEC.md)-owned unresolved areas.
 - Keep frontend coverage tied to stated risk in the [capability matrix](docs/spec/capability_matrix.md), never as broad language-support claims; remove the inert `scripts/git-hooks/pre-push` `code-context.md` block once replaced.
