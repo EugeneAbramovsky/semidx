@@ -1,0 +1,81 @@
+{
+  "schema_version": "017-edits-v1",
+  "edits": [
+    {
+      "edit_id": "petclinic-edit",
+      "corpus": "petclinic",
+      "path": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+      "initial_sha256": "1a8a8097ff334b85d3a62c4df79ec52c2dbee8777925970e140081cff7e7c25e",
+      "byte_offset": 5973,
+      "delete_len": 0,
+      "replacement_utf8": "// semidx evaluation body edit\n",
+      "final_sha256": "d52ca8d0f76024db907a55214afa71b12a0b5e4fc1994667f881e96156f373d9",
+      "inverse": {
+        "byte_offset": 5973,
+        "delete_len": 31,
+        "replacement_utf8": "",
+        "expected_initial_sha256": "d52ca8d0f76024db907a55214afa71b12a0b5e4fc1994667f881e96156f373d9",
+        "expected_final_sha256": "1a8a8097ff334b85d3a62c4df79ec52c2dbee8777925970e140081cff7e7c25e"
+      },
+      "line_ending": "LF",
+      "verification": "roundtrip_sha256_verified_in_memory"
+    },
+    {
+      "edit_id": "dubbo-edit",
+      "corpus": "dubbo",
+      "path": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring/SpringXmlConfigTest.java",
+      "initial_sha256": "8efe4f97913a7c577ef6b08bb13405967065259ee058f4e90889466b3f97ceb6",
+      "byte_offset": 1993,
+      "delete_len": 0,
+      "replacement_utf8": "// semidx evaluation body edit\n",
+      "final_sha256": "7957340e111ef7f7b3cfa637d1b2363dcbd31cee13b805672415bc2ee85cc3ed",
+      "inverse": {
+        "byte_offset": 1993,
+        "delete_len": 31,
+        "replacement_utf8": "",
+        "expected_initial_sha256": "7957340e111ef7f7b3cfa637d1b2363dcbd31cee13b805672415bc2ee85cc3ed",
+        "expected_final_sha256": "8efe4f97913a7c577ef6b08bb13405967065259ee058f4e90889466b3f97ceb6"
+      },
+      "line_ending": "LF",
+      "verification": "roundtrip_sha256_verified_in_memory"
+    },
+    {
+      "edit_id": "hadoop-edit",
+      "corpus": "hadoop",
+      "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+      "initial_sha256": "4706dfe84afebbfed4e82ec3a4f3d2497b532f9c1464f829d5198aa109ecd3fc",
+      "byte_offset": 7350,
+      "delete_len": 0,
+      "replacement_utf8": "// semidx evaluation body edit\n",
+      "final_sha256": "4c191d02ba819c040f830bd7341b751fa7b21ff00c7915ce727f6350f291a67d",
+      "inverse": {
+        "byte_offset": 7350,
+        "delete_len": 31,
+        "replacement_utf8": "",
+        "expected_initial_sha256": "4c191d02ba819c040f830bd7341b751fa7b21ff00c7915ce727f6350f291a67d",
+        "expected_final_sha256": "4706dfe84afebbfed4e82ec3a4f3d2497b532f9c1464f829d5198aa109ecd3fc"
+      },
+      "line_ending": "LF",
+      "verification": "roundtrip_sha256_verified_in_memory"
+    },
+    {
+      "edit_id": "semidx-edit",
+      "corpus": "semidx",
+      "path": "src/core/reconcile.zig",
+      "initial_sha256": "41379ddc8dfc302ec9029b97344aa83b8bcb071adf66b3c7fec83033803c1cdb",
+      "byte_offset": 11993,
+      "delete_len": 0,
+      "replacement_utf8": "// semidx evaluation body edit\n",
+      "final_sha256": "04e0c2afd01b7d37b59b77190efbb1498c84528e896a170df06c0562980bf6ea",
+      "inverse": {
+        "byte_offset": 11993,
+        "delete_len": 31,
+        "replacement_utf8": "",
+        "expected_initial_sha256": "04e0c2afd01b7d37b59b77190efbb1498c84528e896a170df06c0562980bf6ea",
+        "expected_final_sha256": "41379ddc8dfc302ec9029b97344aa83b8bcb071adf66b3c7fec83033803c1cdb"
+      },
+      "line_ending": "LF",
+      "verification": "roundtrip_sha256_verified_in_memory"
+    }
+  ]
+}

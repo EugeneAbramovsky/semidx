@@ -19,12 +19,110 @@ Reproducible inputs and structured records live under
 | Item | State |
 | --- | --- |
 | Starting revision | `2c1c8a1823dd9c2305de18e4c51a191a1a285d89` on `dev`, clean working tree |
+| Measured baseline commit | `f99ce8b42aa79b380a2c0348881f7f29647260dd` (docs-only kickoff over `2c1c8a1`; code identical) |
 | Operator priority decision | Resumed Plan 017 as the next priority after Plan 043 closure. Kept `AISymphony`'s `backlogChanged` boundary as the leading candidate for a separate [Idea 015](../ideas/015_cross_language_edges.md) pilot (target: one query establishing sender, transport, and receiver, reducing manual reads from two to zero while preserving accuracy and fresh-index parity after edits). |
 | Plan refresh | Updated the pinned Zig reference from `0.16.0` to `.zigversion` (`0.17.1`) and noted product version `0.2.0` on post-Plan-043 `dev`. Frozen Java/Zig replay templates, prompts, corpus commits, and Stage 4 decision rules remain unchanged. |
-| `local_inputs` | `in_progress` (Stage 0 building pinned `ReleaseFast` binary, cloning pinned external corpora, selecting deterministic cards, and recording `manifest.json`, `cards.json`, and `edits.json`) |
-| `stage_1_driver` | `planned` (follows Stage 0 freeze) |
-| `hosted_agent_and_client_lanes` | `blocked` (missing explicit user transmission consent naming provider, model, corpora, and allowed data, plus verified isolated runner profiles) |
+| `local_inputs` (Stage 0) | **`ready`** (`manifest.json`, `cards.json`, `edits.json`, `001_prompts.md`, `002_client_profiles.md`, immutable `ReleaseFast` binary, and all 5 disposable corpus roots verified) |
+| `stage_1_driver` | `planned` (next step) |
+| `hosted_agent_and_client_lanes` | **`blocked`** (missing explicit user transmission consent naming provider, model, corpora, and allowed data, plus verified isolated runner profiles) |
 
 ## Stage 0: Establish An Executable Experiment
 
-Status: **in_progress** (2026-12-26).
+Status: **completed for local inputs; hosted agent/client lanes blocked** (2026-12-26).
+
+### Build, Toolchain, And Host Verification
+
+- Host: `Darwin 27.2.0 arm64` (`RELEASE_ARM64_T8132`), physical RAM
+  `17,179,869,184` B (`16 GiB`), server RSS ceiling
+  `H = min(25% RAM, 8 GiB) = 4,294,967,296` B (`4 GiB`).
+- Installed clients (presence only): `claude 2.1.332`, `codex-cli 0.179.0`.
+- Product version (`build.zig.zon`): `0.2.0`; Zig `0.17.1`.
+- Parser pins (`scripts/setup-tree-sitter-grammars.sh`,
+  `scripts/tree-sitter-translate-c.rev`): recorded in
+  [`manifest.json`](017_adoption_baseline/manifest.json).
+- Immutable binary: `<IMMUTABLE_SERVER_BIN>` (`ReleaseFast`), SHA-256
+  `63b1ab8fa14f914c7da3368d20e2416eced9c5cf3870763571cd631b2a607b2e`.
+
+| Command | Exit | Outcome |
+| --- | --- | --- |
+| `./scripts/check-zig-version.sh` | `0` | `Zig version 0.17.1 matches semidx target` |
+| `zig build -Doptimize=ReleaseFast --summary all` | `0` | `22/22 steps succeeded` |
+| `zig build test -Doptimize=ReleaseFast --summary all` | `0` | `31/31 steps succeeded; 589/590 tests passed (1 skipped)` |
+| `zig build preview-gate -Doptimize=ReleaseFast --summary all` | `0` | `22/22 steps succeeded; 7/7 tests passed` (`dogfood` recovery over `154` units: `32` one-shot / `28` rebuilds, `32` sticky / `29` rebuilds) |
+
+### Pinned Corpora Verification
+
+| Corpus | Pinned commit | Role | Tracked language files | Tracked bytes | `pom.xml` | Match |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| `petclinic` | `818c4136ea971c21674525f9053de0d9c7ad8cfe` | Paired tasks + replay | `50` | `138,117` | `1` | Exact |
+| `dubbo` | `df9c5e13bc014ef492ec20824f8623a5e092a5b1` | Paired tasks + replay + memory | `4,050` | `18,446,742` | `119` | Exact |
+| `hadoop` | `8545d5e3a949746f5f23a9587d5cad8e72d2e741` | Completeness + replay | `12,624` | `108,974,540` | `121` | Exact |
+| `camel` | `3ebbf2fd4b7d3a2231f36afc45d831e9c75953d8` | Known-boundary probe only | `27,326` | `165,655,631` (blob) | `716` | Exact (`+12,683` B on disk from 4 `docs/components/modules/ROOT/examples/` symlinks; `semidx` never follows symlinks) |
+| `semidx` | `f99ce8b42aa79b380a2c0348881f7f29647260dd` | Scripted control replay | `104` (`.zig`) | `3,747,064` | — | Clean `git archive` |
+
+### Selection-Rule Revisions Applied Before Freezing Cards
+
+No `semidx` output was consulted during selection or oracle verification.
+
+1. **`semidx` control 64 KiB waiver:** Every multi-file `src/` directory in
+   `semidx` exceeds 64 KiB (`src/source` `79,219` B, `src/core` `241,004` B,
+   `src/mcp` `562,565` B, `src/` `846,852` B, `src/frontends` `1,487,713` B);
+   only `src/frontend/` fits (`31,231` B, 1 file). Because `semidx` runs
+   scripted replay only (no agent sessions), the 64 KiB agent-scope byte cap
+   was waived for `semidx` only while keeping deterministic hash order,
+   20-file lexical subtree scope, target-in-scope check, top-level `fn` rule,
+   and 1–10 direct call occurrences.
+2. **Candidate inspection cap `50` → `100` files:** In `hadoop`, candidates
+   `[0..49]` yielded `0` eligible non-overridden direct-call declarations
+   (`29/50` exceeded 64 KiB or missed the 20-file lexical slice; `21/50` were
+   enums, `package-info.java`, exceptions, DTOs, or `@Override` methods).
+   Raising the cap uniformly to `100` files left `petclinic`, `dubbo`, and
+   `semidx` unchanged (all qualify within `[0..4]`) and qualified 3 static
+   methods in `hadoop` candidate `[58]` (`DockerCommandExecutor.java`).
+
+### Frozen 12 Cards (Exact Oracles In `cards.json` And `edits.json`)
+
+| Card ID | Role | Target | Scope (files / bytes) | Direct occurrences |
+| --- | --- | --- | --- | --- |
+| `petclinic-locate` | Paired + replay | `OwnerController.addPaginationModel` (`L124`) | `12 / 34,377 B` | 1 (`L121`, context) |
+| `petclinic-impact` | Paired + replay | `OwnerController.findPaginatedForOwnersLastName` (`L133`) | `12 / 34,377 B` | 1 (`L107`) |
+| `petclinic-edit` | Paired + replay | `PetController.updatePetDetails` (`L186`) | `12 / 34,377 B` | 1 (`L168` pre / `L168` post; edit @ byte `5973`) |
+| `dubbo-locate` | Paired + replay | `CertScopeModelInitializer.isSupported` (`L27`) | `7 / 29,590 B` | 1 (`L40`, context) |
+| `dubbo-impact` | Paired + replay | `RandomLoadBalance.needWeightLoadBalance` (`L108`) | `7 / 38,466 B` | 1 (`L60`) |
+| `dubbo-edit` | Paired + replay | `SpringXmlConfigTest.startProvider` (`L52`) | `4 / 18,546 B` | 1 (`L60` pre / `L61` post; edit @ byte `1993`) |
+| `hadoop-locate` | Replay only | `DockerCommandExecutor.executeDockerCommand` (`L75`) | `15 / 45,697 B` | 1 (`L188`, context) |
+| `hadoop-impact` | Replay only | `DockerCommandExecutor.parseContainerStatus` (`L137`) | `15 / 45,697 B` | 1 (`L118`) |
+| `hadoop-edit` | Replay only | `DockerCommandExecutor.executeStatusCommand` (`L181`) | `15 / 45,697 B` | 1 (`L116` pre / `L116` post; edit @ byte `7350`) |
+| `semidx-locate` | Replay only | `reconcile.integrate` (`L48`) | `9 / 241,004 B` | 8 (4 helper `fn`s + 4 `test` blocks) |
+| `semidx-impact` | Replay only | `reconcile.checkExternalTargets` (`L255`) | `9 / 241,004 B` | 1 (`L52`) |
+| `semidx-edit` | Replay only | `reconcile.declaresProvider` (`L279`) | `9 / 241,004 B` | 1 (`L266` pre / `L266` post; edit @ byte `11993`) |
+
+Semantic-boundary probes (`cards.json#semantic_boundary_probes`):
+`petclinic` constructor (`OwnerController.java:55`), `dubbo` constructor
+(`DefaultMetricsReporterFactory.java:25`), and `hadoop` top-level `enum`
+(`ResourceStatusType.java:25`).
+
+All four `edits.json` records passed in-memory UTF-8 LF insertion and inverse
+round-trip SHA-256 verification without modifying the disposable corpora.
+
+### Existing Java Fixture And Test Inventory
+
+- Fixture roots: `fixtures/vertical-slice/java/` (`Circle.java`, `Greeter.java`,
+  `Shape.java`, `edits/`), `fixtures/repository-scale/`, `fixtures/call_path/`,
+  and `fixtures/working_copy_sync/`.
+- Test coverage in `tests/vertical_slice_test.zig`:
+  - Entities/relationships/identity/edit-history: lines `60`, `134`, `271`,
+    `297`, `320`, `356`, `515`, `684`, `807`, `842`, `887`, `911`, `958`, `996`,
+    `1030`, `1052`.
+  - Scoping, visibility, single-type/on-demand/static imports: lines `1310`,
+    `1511`, `1559`, `1652`, `1716`, `1749`, `1804`, `1832`, `1851`, `1968`,
+    `2010`, `2048`, `2084`, `2116`, `2156`, `2211`, `2239`, `4814`, `4895`,
+    `5066`, `5087`, `5136`, `5184`.
+  - Static calls, interfaces, hierarchy chains, value receivers, designators:
+    lines `2396`, `2644`, `2766`, `2869`, `2985`, `3041`, `3066`, `3094`,
+    `3131`, `3203`, `5274`, `5336`, `5402`, `5491`, `5542`, `5618`, `5701`,
+    `5775`, `5831`, `5902`, `6070`, `6207`, `6330`, `6442`, `6481`, `6563`,
+    `6596`.
+- Note: `dubbo-impact` (`RandomLoadBalance extends AbstractLoadBalance`) is
+  expected to exercise the closed/open supertype-chain check in real Dubbo
+  source ([Follow-up 020](../followups/020_java_external_supertype_leaves_the_chain_open.md)).

@@ -1,0 +1,1854 @@
+{
+  "schema_version": "017-cards-v1",
+  "selection_seed": "017-v1",
+  "selection_order_formula": "sha256(\"017-v1\\n\" + repo + \"\\n\" + path), tie-break lexical path",
+  "measured_source_commit": "f99ce8b42aa79b380a2c0348881f7f29647260dd",
+  "selection_revisions": [
+    {
+      "date": "2026-12-26",
+      "scope": "semidx control corpus",
+      "change": "Waived the 64 KiB agent-scope byte cap for the scripted-only semidx control corpus because every multi-file src/ directory exceeds 64 KiB (src/source 79,219 B through src/frontends 1,487,713 B); kept 20-file lexical subtree scope, target-in-scope check, deterministic ordering, and 1-10 direct call occurrence rule."
+    },
+    {
+      "date": "2026-12-26",
+      "scope": "all corpora (motivated by hadoop)",
+      "change": "Raised candidate inspection cap uniformly from 50 to 100 files because hadoop yielded zero eligible non-overridden direct-call declarations within [0..49] (29/50 exceeded 64 KiB or missed the 20-file slice; 21/50 were enums, package-info, exceptions, DTOs, or @Override methods). Petclinic, dubbo, and semidx were unaffected (all qualify within [0..4])."
+    }
+  ],
+  "candidate_selection_traces": {
+    "petclinic": {
+      "note": "First 5 ordered candidates inspected; 3 eligible declarations selected from [1] OwnerController.java and [4] PetController.java. [0] package-info.java and [2] system/package-info.java have no declarations; [3] BaseEntity.java methods have 0 direct callers inside model/.",
+      "candidates": [
+        {
+          "ordinal": 0,
+          "hash_prefix": "031e2d0bddd894cb",
+          "path": "src/main/java/org/springframework/samples/petclinic/package-info.java",
+          "scope_files": 20,
+          "scope_bytes": 44816,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 1,
+          "hash_prefix": "0e8ae490618cc6e0",
+          "path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+          "scope_files": 12,
+          "scope_bytes": 34377,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 2,
+          "hash_prefix": "0fc791d9d1da0773",
+          "path": "src/main/java/org/springframework/samples/petclinic/system/package-info.java",
+          "scope_files": 5,
+          "scope_bytes": 6739,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 3,
+          "hash_prefix": "14f474a0989e853e",
+          "path": "src/main/java/org/springframework/samples/petclinic/model/BaseEntity.java",
+          "scope_files": 4,
+          "scope_bytes": 4897,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 4,
+          "hash_prefix": "192a4786da686e9d",
+          "path": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+          "scope_files": 12,
+          "scope_bytes": 34377,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 5,
+          "hash_prefix": "1a14f4b003740ee0",
+          "path": "src/main/java/org/springframework/samples/petclinic/owner/VisitController.java",
+          "scope_files": 12,
+          "scope_bytes": 34377,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        }
+      ]
+    },
+    "dubbo": {
+      "note": "First 5 ordered candidates inspected; [0] DefaultMetricsReporterFactory.createMetricsReporter has 0 direct callers in scope; [1] ObservabilityUtils.java exceeds 64 KiB (82,528 B); [2] CertScopeModelInitializer.isSupported, [3] RandomLoadBalance.needWeightLoadBalance (doSelect rejected as polymorphic @Override dispatch), and [4] SpringXmlConfigTest.startProvider (beforeAll/afterAll/test rejected as JUnit declarations without direct calls) qualify.",
+      "candidates": [
+        {
+          "ordinal": 0,
+          "hash_prefix": "00377c77dbf57dbb",
+          "path": "dubbo-metrics/dubbo-metrics-default/src/main/java/org/apache/dubbo/metrics/report/DefaultMetricsReporterFactory.java",
+          "scope_files": 5,
+          "scope_bytes": 17297,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 1,
+          "hash_prefix": "003a0349991c8bfa",
+          "path": "dubbo-spring-boot-project/dubbo-spring-boot-autoconfigure/src/main/java/org/apache/dubbo/spring/boot/autoconfigure/observability/ObservabilityUtils.java",
+          "scope_files": 16,
+          "scope_bytes": 82528,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 2,
+          "hash_prefix": "0040e5063cfeff71",
+          "path": "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert/CertScopeModelInitializer.java",
+          "scope_files": 7,
+          "scope_bytes": 29590,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 3,
+          "hash_prefix": "005c57fd8b279548",
+          "path": "dubbo-cluster/src/main/java/org/apache/dubbo/rpc/cluster/loadbalance/RandomLoadBalance.java",
+          "scope_files": 7,
+          "scope_bytes": 38466,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 4,
+          "hash_prefix": "006f876072003c42",
+          "path": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring/SpringXmlConfigTest.java",
+          "scope_files": 4,
+          "scope_bytes": 18546,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 5,
+          "hash_prefix": "007d5b067e52a61d",
+          "path": "dubbo-plugin/dubbo-mcp/src/main/java/org/apache/dubbo/mcp/transport/DubboMcpStreamableTransportProvider.java",
+          "scope_files": 2,
+          "scope_bytes": 37787,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        }
+      ]
+    },
+    "hadoop": {
+      "note": "Candidates [0..49] yielded 0 eligible non-overridden direct-call declarations (recorded initial 50-file miss). Extending candidate cap to 100 inspected [50..58] and qualified 3 static methods in [58] DockerCommandExecutor.java (public final class, 15 files, 45,697 B): executeDockerCommand (L75), parseContainerStatus (L137), and executeStatusCommand (L181). getContainerStatus (L111) rejected: 0 direct calls to DockerCommandExecutor.getContainerStatus (DockerInspectCommand.getContainerStatus is a different class).",
+      "candidates_first_60_summary": {
+        "inspected_before_hit": 59,
+        "ok_scope_in_0_to_49": 21,
+        "skipped_scope_in_0_to_49": 29,
+        "eligible_in_0_to_49": 0
+      },
+      "candidates": [
+        {
+          "ordinal": 0,
+          "hash_prefix": "001573dd31b0a30b",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/api/protocolrecords/ResourceStatusType.java",
+          "scope_files": 8,
+          "scope_bytes": 23907,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 1,
+          "hash_prefix": "0017eecf1bad17e5",
+          "path": "hadoop-common-project/hadoop-common/src/main/java/org/apache/hadoop/io/compress/CompressorStream.java",
+          "scope_files": 20,
+          "scope_bytes": 103716,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 2,
+          "hash_prefix": "0019a67e7ac65ac8",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-resourcemanager/src/main/java/org/apache/hadoop/yarn/server/resourcemanager/monitor/invariants/package-info.java",
+          "scope_files": 5,
+          "scope_bytes": 14614,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 3,
+          "hash_prefix": "001af3f4872e8e7d",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-api/src/main/java/org/apache/hadoop/yarn/exceptions/InvalidAuxServiceException.java",
+          "scope_files": 20,
+          "scope_bytes": 35566,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 4,
+          "hash_prefix": "002dc5044e89db8f",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-api/src/main/java/org/apache/hadoop/yarn/api/records/QueueStatistics.java",
+          "scope_files": 20,
+          "scope_bytes": 121156,
+          "target_in_scope": false,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 5,
+          "hash_prefix": "00394ff300b25b7f",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-timeline-pluginstorage/src/main/java/org/apache/hadoop/yarn/server/timeline/EntityCacheItem.java",
+          "scope_files": 7,
+          "scope_bytes": 84507,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 6,
+          "hash_prefix": "003e723e3464c549",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-api/src/main/java/org/apache/hadoop/yarn/server/api/protocolrecords/SaveFederationQueuePolicyResponse.java",
+          "scope_files": 20,
+          "scope_bytes": 44737,
+          "target_in_scope": false,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 7,
+          "hash_prefix": "004c35f5b9df8ffe",
+          "path": "hadoop-common-project/hadoop-nfs/src/main/java/org/apache/hadoop/nfs/nfs3/response/SYMLINK3Response.java",
+          "scope_files": 20,
+          "scope_bytes": 56935,
+          "target_in_scope": false,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 8,
+          "hash_prefix": "005e640dcd668bea",
+          "path": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/namenode/DefaultAuditLogger.java",
+          "scope_files": 20,
+          "scope_bytes": 190964,
+          "target_in_scope": false,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 9,
+          "hash_prefix": "006a49d59a019a94",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-common/src/main/java/org/apache/hadoop/yarn/server/webapp/dao/RemoteLogPathEntry.java",
+          "scope_files": 10,
+          "scope_bytes": 28995,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 10,
+          "hash_prefix": "006b1798406cb1c0",
+          "path": "hadoop-tools/hadoop-resourceestimator/src/main/java/org/apache/hadoop/resourceestimator/translator/validator/ParserValidator.java",
+          "scope_files": 2,
+          "scope_bytes": 2291,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 11,
+          "hash_prefix": "006dec379efcd6e9",
+          "path": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-common/src/main/java/org/apache/hadoop/mapreduce/v2/api/package-info.java",
+          "scope_files": 20,
+          "scope_bytes": 56663,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 12,
+          "hash_prefix": "0072ebf47971290c",
+          "path": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-common/src/main/java/org/apache/hadoop/mapreduce/v2/api/records/Locality.java",
+          "scope_files": 20,
+          "scope_bytes": 39532,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 13,
+          "hash_prefix": "007541bf5f32cc63",
+          "path": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-common/src/main/java/org/apache/hadoop/mapreduce/v2/api/records/JobState.java",
+          "scope_files": 20,
+          "scope_bytes": 39532,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 14,
+          "hash_prefix": "008f0661046c5da0",
+          "path": "hadoop-tools/hadoop-azure/src/main/java/org/apache/hadoop/fs/azurebfs/contracts/services/StorageErrorResponseSchema.java",
+          "scope_files": 20,
+          "scope_bytes": 109233,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 15,
+          "hash_prefix": "009063e20b51fdc5",
+          "path": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-app/src/main/java/org/apache/hadoop/mapreduce/v2/app/commit/CommitterEvent.java",
+          "scope_files": 8,
+          "scope_bytes": 21482,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 16,
+          "hash_prefix": "00940942c98d3d77",
+          "path": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapreduce/task/ReduceContextImpl.java",
+          "scope_files": 20,
+          "scope_bytes": 143287,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 17,
+          "hash_prefix": "009d7b154f00bfb1",
+          "path": "hadoop-common-project/hadoop-common/src/main/java/org/apache/hadoop/crypto/CryptoOutputStream.java",
+          "scope_files": 20,
+          "scope_bytes": 130355,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 18,
+          "hash_prefix": "009e4f4eeb5211ab",
+          "path": "hadoop-hdfs-project/hadoop-hdfs-httpfs/src/main/java/org/apache/hadoop/fs/http/server/metrics/HttpFSServerMetrics.java",
+          "scope_files": 2,
+          "scope_bytes": 6215,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 19,
+          "hash_prefix": "009f5f382696be7e",
+          "path": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-app/src/main/java/org/apache/hadoop/mapreduce/v2/app/TaskAttemptListener.java",
+          "scope_files": 20,
+          "scope_bytes": 144808,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 20,
+          "hash_prefix": "00a849e6a03b4aa0",
+          "path": "hadoop-common-project/hadoop-common/src/main/java/org/apache/hadoop/util/DirectBufferPool.java",
+          "scope_files": 20,
+          "scope_bytes": 111652,
+          "target_in_scope": false,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 21,
+          "hash_prefix": "00b540791bf1e833",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-common/src/main/java/org/apache/hadoop/yarn/server/federation/store/records/DeleteSubClusterPoliciesConfigurationsResponse.java",
+          "scope_files": 20,
+          "scope_bytes": 50153,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 22,
+          "hash_prefix": "00b59c7e4fd54d9a",
+          "path": "hadoop-common-project/hadoop-registry/src/main/java/org/apache/hadoop/registry/server/integration/SelectByYarnPersistence.java",
+          "scope_files": 2,
+          "scope_bytes": 3186,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 23,
+          "hash_prefix": "00bb83f2e779a3da",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/CMgrSignalContainersEvent.java",
+          "scope_files": 20,
+          "scope_bytes": 246771,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 24,
+          "hash_prefix": "00c16d28a8f2fc8d",
+          "path": "hadoop-common-project/hadoop-common/src/main/java/org/apache/hadoop/io/erasurecode/rawcoder/DummyRawEncoder.java",
+          "scope_files": 20,
+          "scope_bytes": 59293,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 25,
+          "hash_prefix": "00c3dc4858697ef8",
+          "path": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-common/src/main/java/org/apache/hadoop/mapreduce/v2/api/protocolrecords/GetCountersResponse.java",
+          "scope_files": 20,
+          "scope_bytes": 23081,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 26,
+          "hash_prefix": "00caf06efa82ca33",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-applications/hadoop-yarn-applications-distributedshell/src/main/java/org/apache/hadoop/yarn/applications/distributedshell/DistributedShellTimelinePlugin.java",
+          "scope_files": 7,
+          "scope_bytes": 148459,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 27,
+          "hash_prefix": "00cec702737988ec",
+          "path": "hadoop-tools/hadoop-azure/src/main/java/org/apache/hadoop/fs/azurebfs/services/FixedSASTokenProvider.java",
+          "scope_files": 20,
+          "scope_bytes": 414382,
+          "target_in_scope": false,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 28,
+          "hash_prefix": "00cf081086bc9ca6",
+          "path": "hadoop-tools/hadoop-aws/src/main/java/org/apache/hadoop/fs/s3a/impl/logging/Log4JController.java",
+          "scope_files": 4,
+          "scope_bytes": 8381,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 29,
+          "hash_prefix": "00db6b0477265eb5",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-common/src/main/java/org/apache/hadoop/yarn/server/federation/store/records/GetSubClusterInfoResponse.java",
+          "scope_files": 20,
+          "scope_bytes": 50153,
+          "target_in_scope": false,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 30,
+          "hash_prefix": "00e3eb4b54aea3df",
+          "path": "hadoop-cloud-storage-project/hadoop-bos/src/main/java/org/apache/hadoop/fs/bos/BaiduBosConstants.java",
+          "scope_files": 20,
+          "scope_bytes": 168953,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 31,
+          "hash_prefix": "00e471f6ae8d84ea",
+          "path": "hadoop-tools/hadoop-azure/src/main/java/org/apache/hadoop/fs/azurebfs/services/AbfsRestOperation.java",
+          "scope_files": 20,
+          "scope_bytes": 414382,
+          "target_in_scope": false,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 32,
+          "hash_prefix": "00f5f8d6c556173a",
+          "path": "hadoop-common-project/hadoop-common/src/main/java/org/apache/hadoop/security/KerberosAuthException.java",
+          "scope_files": 20,
+          "scope_bytes": 87042,
+          "target_in_scope": false,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 33,
+          "hash_prefix": "00f9fcfad7187e0a",
+          "path": "hadoop-tools/hadoop-aws/src/main/java/org/apache/hadoop/fs/s3a/tools/MarkerToolOperationsImpl.java",
+          "scope_files": 5,
+          "scope_bytes": 45615,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 34,
+          "hash_prefix": "011ec467029e1140",
+          "path": "hadoop-tools/hadoop-azure/src/main/java/org/apache/hadoop/fs/azurebfs/services/AbfsTailLatencyTrackerFactory.java",
+          "scope_files": 20,
+          "scope_bytes": 414382,
+          "target_in_scope": false,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 35,
+          "hash_prefix": "012b4e509fb72e77",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-csi/src/main/java/org/apache/hadoop/yarn/csi/translator/NodeUnpublishVolumeRequestProtoTranslator.java",
+          "scope_files": 8,
+          "scope_bytes": 19350,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 36,
+          "hash_prefix": "013eec1b55c02049",
+          "path": "hadoop-tools/hadoop-azure/src/main/java/org/apache/hadoop/fs/azurebfs/services/AbfsOutputStreamStatistics.java",
+          "scope_files": 20,
+          "scope_bytes": 414382,
+          "target_in_scope": false,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 37,
+          "hash_prefix": "01409fb2f2e93f50",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-common/src/main/java/org/apache/hadoop/yarn/nodelabels/NodeAttributeStore.java",
+          "scope_files": 20,
+          "scope_bytes": 94818,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 38,
+          "hash_prefix": "01596230087467d4",
+          "path": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-app/src/main/java/org/apache/hadoop/mapreduce/v2/app/speculate/forecast/package-info.java",
+          "scope_files": 2,
+          "scope_bytes": 8615,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 39,
+          "hash_prefix": "01596c504d875d03",
+          "path": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapred/QueueAclsInfo.java",
+          "scope_files": 20,
+          "scope_bytes": 168220,
+          "target_in_scope": false,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 40,
+          "hash_prefix": "0174a706e57da60a",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-client/src/main/java/org/apache/hadoop/yarn/client/api/impl/SharedCacheClientImpl.java",
+          "scope_files": 9,
+          "scope_bytes": 150842,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 41,
+          "hash_prefix": "017981a3cb7207e2",
+          "path": "hadoop-common-project/hadoop-common/src/main/java/org/apache/hadoop/io/VIntWritable.java",
+          "scope_files": 20,
+          "scope_bytes": 92420,
+          "target_in_scope": false,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 42,
+          "hash_prefix": "017f548e815fd6b9",
+          "path": "hadoop-hdfs-project/hadoop-hdfs-client/src/main/java/org/apache/hadoop/hdfs/web/resources/AccessTimeParam.java",
+          "scope_files": 20,
+          "scope_bytes": 39413,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 43,
+          "hash_prefix": "0181b60ae4aec149",
+          "path": "hadoop-hdfs-project/hadoop-hdfs-client/src/main/java/org/apache/hadoop/hdfs/web/resources/OverwriteParam.java",
+          "scope_files": 20,
+          "scope_bytes": 39413,
+          "target_in_scope": false,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 44,
+          "hash_prefix": "01847b9e62f6681d",
+          "path": "hadoop-common-project/hadoop-common/src/main/java/org/apache/hadoop/ipc/AlignmentContext.java",
+          "scope_files": 20,
+          "scope_bytes": 190365,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 45,
+          "hash_prefix": "018747d93935a4d6",
+          "path": "hadoop-common-project/hadoop-common/src/main/java/org/apache/hadoop/fs/permission/RawParser.java",
+          "scope_files": 15,
+          "scope_bytes": 69154,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 46,
+          "hash_prefix": "018e0e26c73176b4",
+          "path": "hadoop-mapreduce-project/hadoop-mapreduce-examples/src/main/java/org/apache/hadoop/examples/RandomWriter.java",
+          "scope_files": 20,
+          "scope_bytes": 192504,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 47,
+          "hash_prefix": "018ed5af46249716",
+          "path": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/protocol/NNHAStatusHeartbeat.java",
+          "scope_files": 20,
+          "scope_bytes": 59101,
+          "target_in_scope": false,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 48,
+          "hash_prefix": "01a077ec17d30f0b",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-common/src/main/java/org/apache/hadoop/yarn/server/federation/policies/manager/WeightedHomePolicyManager.java",
+          "scope_files": 10,
+          "scope_bytes": 33465,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 49,
+          "hash_prefix": "01a5db6d5869c642",
+          "path": "hadoop-hdfs-project/hadoop-hdfs-rbf/src/main/java/org/apache/hadoop/hdfs/server/federation/store/protocol/AddMountTableEntriesResponse.java",
+          "scope_files": 20,
+          "scope_bytes": 34648,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 50,
+          "hash_prefix": "01a5e2e64d97b5d0",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-sharedcachemanager/src/main/java/org/apache/hadoop/yarn/server/sharedcachemanager/RemoteAppChecker.java",
+          "scope_files": 19,
+          "scope_bytes": 100269,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 51,
+          "hash_prefix": "01abf553c3b393db",
+          "path": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/protocol/DropSPSWorkCommand.java",
+          "scope_files": 20,
+          "scope_bytes": 59101,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 52,
+          "hash_prefix": "01b231200ce10e64",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-client/src/main/java/org/apache/hadoop/yarn/client/api/package-info.java",
+          "scope_files": 20,
+          "scope_bytes": 285751,
+          "target_in_scope": false,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 53,
+          "hash_prefix": "01b623d26bf717b1",
+          "path": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapreduce/jobhistory/HistoryEventHandler.java",
+          "scope_files": 20,
+          "scope_bytes": 148998,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 54,
+          "hash_prefix": "01c4e75e5b1a9c0e",
+          "path": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapreduce/task/MapContextImpl.java",
+          "scope_files": 20,
+          "scope_bytes": 143287,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 55,
+          "hash_prefix": "01c84b7520e854f3",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-api/src/main/java/org/apache/hadoop/yarn/api/protocolrecords/CommitResponse.java",
+          "scope_files": 20,
+          "scope_bytes": 78263,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 56,
+          "hash_prefix": "01cd5830dfc1754d",
+          "path": "hadoop-hdfs-project/hadoop-hdfs-rbf/src/main/java/org/apache/hadoop/hdfs/server/federation/router/Quota.java",
+          "scope_files": 20,
+          "scope_bytes": 166906,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 57,
+          "hash_prefix": "01db925b1450f036",
+          "path": "hadoop-tools/hadoop-aws/src/main/java/org/apache/hadoop/fs/s3a/AWSClientIOException.java",
+          "scope_files": 20,
+          "scope_bytes": 183222,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 58,
+          "hash_prefix": "01e1df99416681c7",
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+          "scope_files": 15,
+          "scope_bytes": 45697,
+          "target_in_scope": true,
+          "within_64k_cap": true
+        },
+        {
+          "ordinal": 59,
+          "hash_prefix": "01e3cc53b9a99836",
+          "path": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapreduce/lib/output/FileOutputFormat.java",
+          "scope_files": 20,
+          "scope_bytes": 163114,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        }
+      ]
+    },
+    "semidx": {
+      "note": "With the 64 KiB waiver for scripted-only control, [0] src/core/reconcile.zig (9 files, 241,004 B) qualifies all 3 top-level fn targets: integrate (L48), checkExternalTargets (L255), and declaresProvider (L279). Note: frontend.zig skips calls inside test blocks, so integrate's tool_expectation records 4 CALLS/fact edges (helper fns) while source_oracle records all 8 direct calls (4 helper fns + 4 test blocks).",
+      "candidates": [
+        {
+          "ordinal": 0,
+          "hash_prefix": "0020197934845b0a",
+          "path": "src/core/reconcile.zig",
+          "scope_files": 9,
+          "scope_bytes": 241004,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 1,
+          "hash_prefix": "02ea4b8ae93a13d2",
+          "path": "src/mcp/tools.zig",
+          "scope_files": 11,
+          "scope_bytes": 562565,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 2,
+          "hash_prefix": "075c69f1fe7b4f38",
+          "path": "src/frontends/closed_roots.zig",
+          "scope_files": 20,
+          "scope_bytes": 1487713,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 3,
+          "hash_prefix": "0a356951541a6410",
+          "path": "src/frontends/elixir.zig",
+          "scope_files": 20,
+          "scope_bytes": 1487713,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        },
+        {
+          "ordinal": 4,
+          "hash_prefix": "0b4f097b37793b9c",
+          "path": "src/mcp/main.zig",
+          "scope_files": 11,
+          "scope_bytes": 562565,
+          "target_in_scope": true,
+          "within_64k_cap": false
+        }
+      ]
+    }
+  },
+  "semantic_boundary_probes": [
+    {
+      "corpus": "petclinic",
+      "candidate_ordinal": 1,
+      "path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+      "line": 55,
+      "construct": "constructor declaration (public OwnerController(OwnerRepository owners))",
+      "capability_matrix_rule": "docs/spec/capability_matrix.md#java (Unsupported: class or interface members other than methods, including constructors)",
+      "expected_tool_behavior": "No definition entity emitted for the constructor; reported under unsupported_construct."
+    },
+    {
+      "corpus": "dubbo",
+      "candidate_ordinal": 0,
+      "path": "dubbo-metrics/dubbo-metrics-default/src/main/java/org/apache/dubbo/metrics/report/DefaultMetricsReporterFactory.java",
+      "line": 25,
+      "construct": "constructor declaration (public DefaultMetricsReporterFactory(ApplicationModel applicationModel))",
+      "capability_matrix_rule": "docs/spec/capability_matrix.md#java (Unsupported: constructors)",
+      "expected_tool_behavior": "No definition entity emitted for the constructor; reported under unsupported_construct."
+    },
+    {
+      "corpus": "hadoop",
+      "candidate_ordinal": 0,
+      "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/api/protocolrecords/ResourceStatusType.java",
+      "line": 25,
+      "construct": "top-level enum declaration",
+      "capability_matrix_rule": "docs/spec/capability_matrix.md#java (Unsupported: top-level enums, records, and annotation types)",
+      "expected_tool_behavior": "No definition entity emitted for the enum; reported under unsupported_construct."
+    }
+  ],
+  "canonical_replay_parameters": {
+    "protocol_era": "2026-07-28",
+    "detail": "compact",
+    "max_response_bytes": 32000,
+    "references_limit": 100,
+    "references_mention_limit": 50,
+    "context_depth": 2,
+    "context_relationship_limit": 50,
+    "blocks_per_card": 2,
+    "warmups_per_block": 5,
+    "measured_reps_per_block": 15,
+    "startup_fresh_processes_per_root": 3
+  },
+  "cards": [
+    {
+      "card_id": "petclinic-locate",
+      "corpus": "petclinic",
+      "language": "java",
+      "role": "paired_agent_and_replay",
+      "card_type": "locate",
+      "target": {
+        "path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+        "container": "OwnerController",
+        "name": "addPaginationModel"
+      },
+      "scope": {
+        "parent_dir": "src/main/java/org/springframework/samples/petclinic/owner",
+        "file_count": 12,
+        "total_bytes": 34377,
+        "byte_cap": 65536,
+        "target_in_scope": true,
+        "files": [
+          "src/main/java/org/springframework/samples/petclinic/owner/Owner.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/OwnerRepository.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/Pet.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetType.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetTypeFormatter.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetTypeRepository.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetValidator.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/Visit.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/VisitController.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/package-info.java"
+        ]
+      },
+      "source_oracle": {
+        "required_items": [
+          {
+            "kind": "definition",
+            "path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+            "container": "OwnerController",
+            "name": "addPaginationModel",
+            "start_byte": 4093,
+            "end_byte": 4479,
+            "name_token_byte_start": 4109,
+            "name_token_byte_end": 4127,
+            "name_token_line": 124,
+            "enclosing_start_line": 124,
+            "enclosing_end_line": 131,
+            "open_brace_byte": 4174,
+            "body_insert_byte": 4176
+          }
+        ],
+        "in_scope_direct_occurrences_context": [
+          {
+            "path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+            "name_token_byte_start": 4041,
+            "name_token_byte_end": 4059,
+            "call_start_byte": 4041,
+            "call_end_byte": 4087,
+            "name_token_line": 121,
+            "enclosing_start_line": 95,
+            "enclosing_end_line": 122,
+            "call_end_line": 121,
+            "target_name": "addPaginationModel"
+          }
+        ],
+        "forbidden_targets": [
+          "OwnerController.findPaginatedForOwnersLastName",
+          "PetController.updatePetDetails"
+        ]
+      },
+      "tool_expectation": {
+        "category": "correct_fact",
+        "note": "Definition OwnerController.addPaginationModel at line 124 with current line evidence."
+      },
+      "replay": {
+        "outline_path_prefix": "src/main/java/org/springframework/samples/petclinic/owner",
+        "repo_map_path_prefix": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+        "find_definitions": {
+          "path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+          "name": "addPaginationModel"
+        }
+      }
+    },
+    {
+      "card_id": "petclinic-impact",
+      "corpus": "petclinic",
+      "language": "java",
+      "role": "paired_agent_and_replay",
+      "card_type": "impact",
+      "target": {
+        "path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+        "container": "OwnerController",
+        "name": "findPaginatedForOwnersLastName"
+      },
+      "scope": {
+        "parent_dir": "src/main/java/org/springframework/samples/petclinic/owner",
+        "file_count": 12,
+        "total_bytes": 34377,
+        "byte_cap": 65536,
+        "target_in_scope": true,
+        "files": [
+          "src/main/java/org/springframework/samples/petclinic/owner/Owner.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/OwnerRepository.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/Pet.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetType.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetTypeFormatter.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetTypeRepository.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetValidator.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/Visit.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/VisitController.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/package-info.java"
+        ]
+      },
+      "source_oracle": {
+        "definition_context": {
+          "path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+          "start_byte": 4481,
+          "end_byte": 4706,
+          "name_token_byte_start": 4502,
+          "name_token_byte_end": 4532,
+          "name_token_line": 133,
+          "enclosing_start_line": 133,
+          "enclosing_end_line": 137,
+          "open_brace_byte": 4560,
+          "body_insert_byte": 4562
+        },
+        "required_items": [
+          {
+            "kind": "call",
+            "path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+            "name_token_byte_start": 3643,
+            "name_token_byte_end": 3673,
+            "call_start_byte": 3643,
+            "call_end_byte": 3689,
+            "name_token_line": 107,
+            "enclosing_start_line": 95,
+            "enclosing_end_line": 122,
+            "call_end_line": 107,
+            "target_name": "findPaginatedForOwnersLastName"
+          }
+        ],
+        "forbidden_targets": [
+          "OwnerController.addPaginationModel",
+          "OwnerRepository.findByLastNameStartingWith"
+        ]
+      },
+      "tool_expectation": {
+        "category": "correct_fact",
+        "note": "Incoming unqualified same-class CALLS / fact from OwnerController.processFindForm at line 107 (unique method name in class)."
+      },
+      "replay": {
+        "find_definitions": {
+          "path": "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+          "name": "findPaginatedForOwnersLastName"
+        }
+      }
+    },
+    {
+      "card_id": "petclinic-edit",
+      "corpus": "petclinic",
+      "language": "java",
+      "role": "paired_agent_and_replay",
+      "card_type": "edit",
+      "edit_id": "petclinic-edit",
+      "target": {
+        "path": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+        "container": "PetController",
+        "name": "updatePetDetails"
+      },
+      "scope": {
+        "parent_dir": "src/main/java/org/springframework/samples/petclinic/owner",
+        "file_count": 12,
+        "total_bytes": 34377,
+        "byte_cap": 65536,
+        "target_in_scope": true,
+        "files": [
+          "src/main/java/org/springframework/samples/petclinic/owner/Owner.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/OwnerRepository.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/Pet.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetType.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetTypeFormatter.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetTypeRepository.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/PetValidator.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/Visit.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/VisitController.java",
+          "src/main/java/org/springframework/samples/petclinic/owner/package-info.java"
+        ]
+      },
+      "source_oracle": {
+        "pre_edit_definition": {
+          "path": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+          "start_byte": 5918,
+          "end_byte": 6372,
+          "name_token_byte_start": 5932,
+          "name_token_byte_end": 5948,
+          "name_token_line": 186,
+          "enclosing_start_line": 186,
+          "enclosing_end_line": 200,
+          "open_brace_byte": 5971,
+          "body_insert_byte": 5973
+        },
+        "required_items": [
+          {
+            "kind": "definition",
+            "path": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+            "container": "PetController",
+            "name": "updatePetDetails",
+            "start_byte": 5918,
+            "end_byte": 6403,
+            "name_token_byte_start": 5932,
+            "name_token_byte_end": 5948,
+            "name_token_line": 186,
+            "enclosing_start_line": 186,
+            "enclosing_end_line": 201,
+            "open_brace_byte": 5971,
+            "body_insert_byte": 5973
+          },
+          {
+            "kind": "call",
+            "path": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+            "name_token_byte_start": 5375,
+            "name_token_byte_end": 5391,
+            "call_start_byte": 5375,
+            "call_end_byte": 5403,
+            "name_token_line": 168,
+            "enclosing_start_line": 145,
+            "enclosing_end_line": 178,
+            "call_end_line": 168,
+            "target_name": "updatePetDetails"
+          }
+        ],
+        "forbidden_targets": [
+          "PetController.isDuplicatePetNameViolation"
+        ]
+      },
+      "tool_expectation": {
+        "category": "correct_fact",
+        "note": "Body-only edit preserves entity identity after sync; pre-sync context fails closed with semidx_preflight_out_of_date; post-sync incoming CALLS / fact from processUpdateForm at line 168."
+      },
+      "replay": {
+        "find_definitions": {
+          "path": "src/main/java/org/springframework/samples/petclinic/owner/PetController.java",
+          "name": "updatePetDetails"
+        },
+        "edit_id": "petclinic-edit"
+      }
+    },
+    {
+      "card_id": "dubbo-locate",
+      "corpus": "dubbo",
+      "language": "java",
+      "role": "paired_agent_and_replay",
+      "card_type": "locate",
+      "target": {
+        "path": "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert/CertScopeModelInitializer.java",
+        "container": "CertScopeModelInitializer",
+        "name": "isSupported"
+      },
+      "scope": {
+        "parent_dir": "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert",
+        "file_count": 7,
+        "total_bytes": 29590,
+        "byte_cap": 65536,
+        "target_in_scope": true,
+        "files": [
+          "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert/CertConfig.java",
+          "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert/CertDeployerListener.java",
+          "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert/CertPair.java",
+          "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert/CertScopeModelInitializer.java",
+          "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert/Constants.java",
+          "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert/DubboCertManager.java",
+          "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert/DubboCertProvider.java"
+        ]
+      },
+      "source_oracle": {
+        "required_items": [
+          {
+            "kind": "definition",
+            "path": "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert/CertScopeModelInitializer.java",
+            "container": "CertScopeModelInitializer",
+            "name": "isSupported",
+            "start_byte": 1236,
+            "end_byte": 1542,
+            "name_token_byte_start": 1262,
+            "name_token_byte_end": 1273,
+            "name_token_line": 27,
+            "enclosing_start_line": 27,
+            "enclosing_end_line": 35,
+            "open_brace_byte": 1276,
+            "body_insert_byte": 1278
+          }
+        ],
+        "in_scope_direct_occurrences_context": [
+          {
+            "path": "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert/CertScopeModelInitializer.java",
+            "name_token_byte_start": 1716,
+            "name_token_byte_end": 1727,
+            "call_start_byte": 1716,
+            "call_end_byte": 1729,
+            "name_token_line": 40,
+            "enclosing_start_line": 38,
+            "enclosing_end_line": 43,
+            "call_end_line": 40,
+            "target_name": "isSupported"
+          }
+        ],
+        "forbidden_targets": [
+          "CertScopeModelInitializer.initializeFrameworkModel"
+        ]
+      },
+      "tool_expectation": {
+        "category": "correct_fact",
+        "note": "Definition CertScopeModelInitializer.isSupported at line 27."
+      },
+      "replay": {
+        "outline_path_prefix": "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert",
+        "repo_map_path_prefix": "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert/CertScopeModelInitializer.java",
+        "find_definitions": {
+          "path": "dubbo-plugin/dubbo-security/src/main/java/org/apache/dubbo/security/cert/CertScopeModelInitializer.java",
+          "name": "isSupported"
+        }
+      }
+    },
+    {
+      "card_id": "dubbo-impact",
+      "corpus": "dubbo",
+      "language": "java",
+      "role": "paired_agent_and_replay",
+      "card_type": "impact",
+      "target": {
+        "path": "dubbo-cluster/src/main/java/org/apache/dubbo/rpc/cluster/loadbalance/RandomLoadBalance.java",
+        "container": "RandomLoadBalance",
+        "name": "needWeightLoadBalance"
+      },
+      "scope": {
+        "parent_dir": "dubbo-cluster/src/main/java/org/apache/dubbo/rpc/cluster/loadbalance",
+        "file_count": 7,
+        "total_bytes": 38466,
+        "byte_cap": 65536,
+        "target_in_scope": true,
+        "files": [
+          "dubbo-cluster/src/main/java/org/apache/dubbo/rpc/cluster/loadbalance/AbstractLoadBalance.java",
+          "dubbo-cluster/src/main/java/org/apache/dubbo/rpc/cluster/loadbalance/AdaptiveLoadBalance.java",
+          "dubbo-cluster/src/main/java/org/apache/dubbo/rpc/cluster/loadbalance/ConsistentHashLoadBalance.java",
+          "dubbo-cluster/src/main/java/org/apache/dubbo/rpc/cluster/loadbalance/LeastActiveLoadBalance.java",
+          "dubbo-cluster/src/main/java/org/apache/dubbo/rpc/cluster/loadbalance/RandomLoadBalance.java",
+          "dubbo-cluster/src/main/java/org/apache/dubbo/rpc/cluster/loadbalance/RoundRobinLoadBalance.java",
+          "dubbo-cluster/src/main/java/org/apache/dubbo/rpc/cluster/loadbalance/ShortestResponseLoadBalance.java"
+        ]
+      },
+      "source_oracle": {
+        "definition_context": {
+          "path": "dubbo-cluster/src/main/java/org/apache/dubbo/rpc/cluster/loadbalance/RandomLoadBalance.java",
+          "start_byte": 4347,
+          "end_byte": 5342,
+          "name_token_byte_start": 4371,
+          "name_token_byte_end": 4392,
+          "name_token_line": 108,
+          "enclosing_start_line": 108,
+          "enclosing_end_line": 128,
+          "open_brace_byte": 4443,
+          "body_insert_byte": 4445
+        },
+        "required_items": [
+          {
+            "kind": "call",
+            "path": "dubbo-cluster/src/main/java/org/apache/dubbo/rpc/cluster/loadbalance/RandomLoadBalance.java",
+            "name_token_byte_start": 2479,
+            "name_token_byte_end": 2500,
+            "call_start_byte": 2479,
+            "call_end_byte": 2522,
+            "name_token_line": 60,
+            "enclosing_start_line": 56,
+            "enclosing_end_line": 106,
+            "call_end_line": 60,
+            "target_name": "needWeightLoadBalance"
+          }
+        ],
+        "forbidden_targets": [
+          "RandomLoadBalance.doSelect",
+          "AbstractLoadBalance.select"
+        ]
+      },
+      "tool_expectation": {
+        "category": "correct_fact",
+        "note": "Note: RandomLoadBalance extends AbstractLoadBalance (closed chain check in Dubbo determines whether unqualified CALLS resolves to fact or stays unresolved with open-chain explanation)."
+      },
+      "replay": {
+        "find_definitions": {
+          "path": "dubbo-cluster/src/main/java/org/apache/dubbo/rpc/cluster/loadbalance/RandomLoadBalance.java",
+          "name": "needWeightLoadBalance"
+        }
+      }
+    },
+    {
+      "card_id": "dubbo-edit",
+      "corpus": "dubbo",
+      "language": "java",
+      "role": "paired_agent_and_replay",
+      "card_type": "edit",
+      "edit_id": "dubbo-edit",
+      "target": {
+        "path": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring/SpringXmlConfigTest.java",
+        "container": "SpringXmlConfigTest",
+        "name": "startProvider"
+      },
+      "scope": {
+        "parent_dir": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring",
+        "file_count": 4,
+        "total_bytes": 18546,
+        "byte_cap": 65536,
+        "target_in_scope": true,
+        "files": [
+          "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring/SpringAnnotationBeanTest.java",
+          "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring/SpringJavaConfigBeanTest.java",
+          "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring/SpringXmlConfigTest.java",
+          "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring/context/MockSpringInitCustomizer.java"
+        ]
+      },
+      "source_oracle": {
+        "pre_edit_definition": {
+          "path": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring/SpringXmlConfigTest.java",
+          "start_byte": 1958,
+          "end_byte": 2095,
+          "name_token_byte_start": 1975,
+          "name_token_byte_end": 1988,
+          "name_token_line": 52,
+          "enclosing_start_line": 52,
+          "enclosing_end_line": 54,
+          "open_brace_byte": 1991,
+          "body_insert_byte": 1993
+        },
+        "required_items": [
+          {
+            "kind": "definition",
+            "path": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring/SpringXmlConfigTest.java",
+            "container": "SpringXmlConfigTest",
+            "name": "startProvider",
+            "start_byte": 1958,
+            "end_byte": 2126,
+            "name_token_byte_start": 1975,
+            "name_token_byte_end": 1988,
+            "name_token_line": 52,
+            "enclosing_start_line": 52,
+            "enclosing_end_line": 55,
+            "open_brace_byte": 1991,
+            "body_insert_byte": 1993
+          },
+          {
+            "kind": "call",
+            "path": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring/SpringXmlConfigTest.java",
+            "name_token_byte_start": 2262,
+            "name_token_byte_end": 2275,
+            "call_start_byte": 2262,
+            "call_end_byte": 2277,
+            "name_token_line": 61,
+            "enclosing_start_line": 58,
+            "enclosing_end_line": 87,
+            "call_end_line": 61,
+            "target_name": "startProvider"
+          }
+        ],
+        "forbidden_targets": [
+          "SpringXmlConfigTest.beforeAll",
+          "SpringXmlConfigTest.afterAll"
+        ]
+      },
+      "tool_expectation": {
+        "category": "correct_fact",
+        "note": "Body-only edit preserves entity identity after sync; pre-sync context fails closed with semidx_preflight_out_of_date; post-sync incoming CALLS / fact from SpringXmlConfigTest.test at line 60."
+      },
+      "replay": {
+        "find_definitions": {
+          "path": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring/SpringXmlConfigTest.java",
+          "name": "startProvider"
+        },
+        "edit_id": "dubbo-edit"
+      }
+    },
+    {
+      "card_id": "hadoop-locate",
+      "corpus": "hadoop",
+      "language": "java",
+      "role": "scripted_replay_only",
+      "card_type": "locate",
+      "target": {
+        "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+        "container": "DockerCommandExecutor",
+        "name": "executeDockerCommand"
+      },
+      "scope": {
+        "parent_dir": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker",
+        "file_count": 15,
+        "total_bytes": 45697,
+        "byte_cap": 65536,
+        "target_in_scope": true,
+        "files": [
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerClient.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerExecCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerImagesCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerInspectCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerKillCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerLoadCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerPullCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerRmCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerRunCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerStartCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerStopCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerVolumeCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/package-info.java"
+        ]
+      },
+      "source_oracle": {
+        "required_items": [
+          {
+            "kind": "definition",
+            "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+            "container": "DockerCommandExecutor",
+            "name": "executeDockerCommand",
+            "start_byte": 2741,
+            "end_byte": 3751,
+            "name_token_byte_start": 2764,
+            "name_token_byte_end": 2784,
+            "name_token_line": 75,
+            "enclosing_start_line": 75,
+            "enclosing_end_line": 100,
+            "open_brace_byte": 3025,
+            "body_insert_byte": 3027
+          }
+        ],
+        "in_scope_direct_occurrences_context": [
+          {
+            "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+            "name_token_byte_start": 7511,
+            "name_token_byte_end": 7531,
+            "call_start_byte": 7511,
+            "call_end_byte": 7628,
+            "name_token_line": 188,
+            "enclosing_start_line": 181,
+            "enclosing_end_line": 194,
+            "call_end_line": 189,
+            "target_name": "executeDockerCommand"
+          }
+        ],
+        "forbidden_targets": [
+          "DockerCommandExecutor.executeStatusCommand"
+        ]
+      },
+      "tool_expectation": {
+        "category": "correct_fact",
+        "note": "Definition DockerCommandExecutor.executeDockerCommand at line 75."
+      },
+      "replay": {
+        "outline_path_prefix": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker",
+        "repo_map_path_prefix": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+        "find_definitions": {
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+          "name": "executeDockerCommand"
+        }
+      }
+    },
+    {
+      "card_id": "hadoop-impact",
+      "corpus": "hadoop",
+      "language": "java",
+      "role": "scripted_replay_only",
+      "card_type": "impact",
+      "target": {
+        "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+        "container": "DockerCommandExecutor",
+        "name": "parseContainerStatus"
+      },
+      "scope": {
+        "parent_dir": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker",
+        "file_count": 15,
+        "total_bytes": 45697,
+        "byte_cap": 65536,
+        "target_in_scope": true,
+        "files": [
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerClient.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerExecCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerImagesCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerInspectCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerKillCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerLoadCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerPullCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerRmCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerRunCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerStartCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerStopCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerVolumeCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/package-info.java"
+        ]
+      },
+      "source_oracle": {
+        "definition_context": {
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+          "start_byte": 5176,
+          "end_byte": 6784,
+          "name_token_byte_start": 5214,
+          "name_token_byte_end": 5234,
+          "name_token_line": 137,
+          "enclosing_start_line": 137,
+          "enclosing_end_line": 170,
+          "open_brace_byte": 5269,
+          "body_insert_byte": 5271
+        },
+        "required_items": [
+          {
+            "kind": "call",
+            "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+            "name_token_byte_start": 4562,
+            "name_token_byte_end": 4582,
+            "call_start_byte": 4562,
+            "call_end_byte": 4617,
+            "name_token_line": 118,
+            "enclosing_start_line": 111,
+            "enclosing_end_line": 129,
+            "call_end_line": 119,
+            "target_name": "parseContainerStatus"
+          }
+        ],
+        "forbidden_targets": [
+          "DockerCommandExecutor.getContainerStatus"
+        ]
+      },
+      "tool_expectation": {
+        "category": "correct_fact",
+        "note": "Incoming unqualified same-class CALLS / fact from DockerCommandExecutor.getContainerStatus at line 118."
+      },
+      "replay": {
+        "find_definitions": {
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+          "name": "parseContainerStatus"
+        }
+      }
+    },
+    {
+      "card_id": "hadoop-edit",
+      "corpus": "hadoop",
+      "language": "java",
+      "role": "scripted_replay_only",
+      "card_type": "edit",
+      "edit_id": "hadoop-edit",
+      "target": {
+        "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+        "container": "DockerCommandExecutor",
+        "name": "executeStatusCommand"
+      },
+      "scope": {
+        "parent_dir": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker",
+        "file_count": 15,
+        "total_bytes": 45697,
+        "byte_cap": 65536,
+        "target_in_scope": true,
+        "files": [
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerClient.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerExecCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerImagesCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerInspectCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerKillCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerLoadCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerPullCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerRmCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerRunCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerStartCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerStopCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerVolumeCommand.java",
+          "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/package-info.java"
+        ]
+      },
+      "source_oracle": {
+        "pre_edit_definition": {
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+          "start_byte": 7154,
+          "end_byte": 7733,
+          "name_token_byte_start": 7178,
+          "name_token_byte_end": 7198,
+          "name_token_line": 181,
+          "enclosing_start_line": 181,
+          "enclosing_end_line": 193,
+          "open_brace_byte": 7348,
+          "body_insert_byte": 7350
+        },
+        "required_items": [
+          {
+            "kind": "definition",
+            "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+            "container": "DockerCommandExecutor",
+            "name": "executeStatusCommand",
+            "start_byte": 7154,
+            "end_byte": 7764,
+            "name_token_byte_start": 7178,
+            "name_token_byte_end": 7198,
+            "name_token_line": 181,
+            "enclosing_start_line": 181,
+            "enclosing_end_line": 194,
+            "open_brace_byte": 7348,
+            "body_insert_byte": 7350
+          },
+          {
+            "kind": "call",
+            "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+            "name_token_byte_start": 4425,
+            "name_token_byte_end": 4445,
+            "call_start_byte": 4425,
+            "call_end_byte": 4508,
+            "name_token_line": 116,
+            "enclosing_start_line": 111,
+            "enclosing_end_line": 129,
+            "call_end_line": 117,
+            "target_name": "executeStatusCommand"
+          }
+        ],
+        "forbidden_targets": [
+          "DockerCommandExecutor.isStoppable"
+        ]
+      },
+      "tool_expectation": {
+        "category": "correct_fact",
+        "note": "Body-only edit preserves entity identity after sync; pre-sync context fails closed with semidx_preflight_out_of_date; post-sync incoming CALLS / fact from getContainerStatus at line 116."
+      },
+      "replay": {
+        "find_definitions": {
+          "path": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-nodemanager/src/main/java/org/apache/hadoop/yarn/server/nodemanager/containermanager/linux/runtime/docker/DockerCommandExecutor.java",
+          "name": "executeStatusCommand"
+        },
+        "edit_id": "hadoop-edit"
+      }
+    },
+    {
+      "card_id": "semidx-locate",
+      "corpus": "semidx",
+      "language": "zig",
+      "role": "scripted_replay_only",
+      "card_type": "locate",
+      "target": {
+        "path": "src/core/reconcile.zig",
+        "container": null,
+        "name": "integrate"
+      },
+      "scope": {
+        "parent_dir": "src/core",
+        "file_count": 9,
+        "total_bytes": 241004,
+        "byte_cap": null,
+        "target_in_scope": true,
+        "files": [
+          "src/core/contract.zig",
+          "src/core/dependencies.zig",
+          "src/core/graph.zig",
+          "src/core/model.zig",
+          "src/core/reconcile.zig",
+          "src/core/relationship_index.zig",
+          "src/core/root.zig",
+          "src/core/scale_test.zig",
+          "src/core/strings.zig"
+        ]
+      },
+      "source_oracle": {
+        "required_items": [
+          {
+            "kind": "definition",
+            "path": "src/core/reconcile.zig",
+            "container": null,
+            "name": "integrate",
+            "start_byte": 1871,
+            "end_byte": 10475,
+            "name_token_byte_start": 1878,
+            "name_token_byte_end": 1887,
+            "name_token_line": 48,
+            "enclosing_start_line": 48,
+            "enclosing_end_line": 250,
+            "open_brace_byte": 1948,
+            "body_insert_byte": 1950
+          }
+        ],
+        "in_scope_direct_occurrences_context": [
+          {
+            "path": "src/core/reconcile.zig",
+            "name_token_byte_start": 15587,
+            "name_token_byte_end": 15596,
+            "call_start_byte": 15587,
+            "call_end_byte": 15620,
+            "name_token_line": 386,
+            "enclosing_start_line": 377,
+            "enclosing_end_line": 387,
+            "call_end_line": 386,
+            "target_name": "integrate",
+            "in_test_block": false
+          },
+          {
+            "path": "src/core/reconcile.zig",
+            "name_token_byte_start": 16049,
+            "name_token_byte_end": 16058,
+            "call_start_byte": 16049,
+            "call_end_byte": 16083,
+            "name_token_line": 398,
+            "enclosing_start_line": 389,
+            "enclosing_end_line": 418,
+            "call_end_line": 398,
+            "target_name": "integrate",
+            "in_test_block": true
+          },
+          {
+            "path": "src/core/reconcile.zig",
+            "name_token_byte_start": 23793,
+            "name_token_byte_end": 23802,
+            "call_start_byte": 23793,
+            "call_end_byte": 23826,
+            "name_token_line": 580,
+            "enclosing_start_line": 534,
+            "enclosing_end_line": 581,
+            "call_end_line": 580,
+            "target_name": "integrate",
+            "in_test_block": false
+          },
+          {
+            "path": "src/core/reconcile.zig",
+            "name_token_byte_start": 27295,
+            "name_token_byte_end": 27304,
+            "call_start_byte": 27295,
+            "call_end_byte": 27328,
+            "name_token_line": 661,
+            "enclosing_start_line": 657,
+            "enclosing_end_line": 662,
+            "call_end_line": 661,
+            "target_name": "integrate",
+            "in_test_block": false
+          },
+          {
+            "path": "src/core/reconcile.zig",
+            "name_token_byte_start": 34259,
+            "name_token_byte_end": 34268,
+            "call_start_byte": 34259,
+            "call_end_byte": 34293,
+            "name_token_line": 812,
+            "enclosing_start_line": 799,
+            "enclosing_end_line": 827,
+            "call_end_line": 812,
+            "target_name": "integrate",
+            "in_test_block": true
+          },
+          {
+            "path": "src/core/reconcile.zig",
+            "name_token_byte_start": 35663,
+            "name_token_byte_end": 35672,
+            "call_start_byte": 35663,
+            "call_end_byte": 35697,
+            "name_token_line": 841,
+            "enclosing_start_line": 829,
+            "enclosing_end_line": 850,
+            "call_end_line": 841,
+            "target_name": "integrate",
+            "in_test_block": true
+          },
+          {
+            "path": "src/core/reconcile.zig",
+            "name_token_byte_start": 36754,
+            "name_token_byte_end": 36763,
+            "call_start_byte": 36754,
+            "call_end_byte": 36788,
+            "name_token_line": 863,
+            "enclosing_start_line": 852,
+            "enclosing_end_line": 867,
+            "call_end_line": 863,
+            "target_name": "integrate",
+            "in_test_block": true
+          },
+          {
+            "path": "src/core/reconcile.zig",
+            "name_token_byte_start": 37932,
+            "name_token_byte_end": 37941,
+            "call_start_byte": 37932,
+            "call_end_byte": 37965,
+            "name_token_line": 890,
+            "enclosing_start_line": 872,
+            "enclosing_end_line": 891,
+            "call_end_line": 890,
+            "target_name": "integrate",
+            "in_test_block": false
+          }
+        ],
+        "forbidden_targets": [
+          "checkExternalTargets",
+          "declaresProvider"
+        ]
+      },
+      "tool_expectation": {
+        "category": "correct_fact",
+        "note": "Definition reconcile.integrate at line 48. Tool records the 4 helper-fn calls (lines 386, 580, 661, 890) and intentionally skips the 4 test-block calls (lines 398, 812, 841, 863) per capability_matrix.md#zig."
+      },
+      "replay": {
+        "outline_path_prefix": "src/core",
+        "repo_map_path_prefix": "src/core/reconcile.zig",
+        "find_definitions": {
+          "path": "src/core/reconcile.zig",
+          "name": "integrate"
+        }
+      }
+    },
+    {
+      "card_id": "semidx-impact",
+      "corpus": "semidx",
+      "language": "zig",
+      "role": "scripted_replay_only",
+      "card_type": "impact",
+      "target": {
+        "path": "src/core/reconcile.zig",
+        "container": null,
+        "name": "checkExternalTargets"
+      },
+      "scope": {
+        "parent_dir": "src/core",
+        "file_count": 9,
+        "total_bytes": 241004,
+        "byte_cap": null,
+        "target_in_scope": true,
+        "files": [
+          "src/core/contract.zig",
+          "src/core/dependencies.zig",
+          "src/core/graph.zig",
+          "src/core/model.zig",
+          "src/core/reconcile.zig",
+          "src/core/relationship_index.zig",
+          "src/core/root.zig",
+          "src/core/scale_test.zig",
+          "src/core/strings.zig"
+        ]
+      },
+      "source_oracle": {
+        "definition_context": {
+          "path": "src/core/reconcile.zig",
+          "start_byte": 10714,
+          "end_byte": 11890,
+          "name_token_byte_start": 10717,
+          "name_token_byte_end": 10737,
+          "name_token_line": 255,
+          "enclosing_start_line": 255,
+          "enclosing_end_line": 277,
+          "open_brace_byte": 10795,
+          "body_insert_byte": 10797
+        },
+        "required_items": [
+          {
+            "kind": "call",
+            "path": "src/core/reconcile.zig",
+            "name_token_byte_start": 2201,
+            "name_token_byte_end": 2221,
+            "call_start_byte": 2201,
+            "call_end_byte": 2235,
+            "name_token_line": 52,
+            "enclosing_start_line": 48,
+            "enclosing_end_line": 250,
+            "call_end_line": 52,
+            "target_name": "checkExternalTargets"
+          }
+        ],
+        "forbidden_targets": [
+          "declaresProvider"
+        ]
+      },
+      "tool_expectation": {
+        "category": "correct_fact",
+        "note": "Incoming bare same-unit CALLS / fact from integrate at line 52."
+      },
+      "replay": {
+        "find_definitions": {
+          "path": "src/core/reconcile.zig",
+          "name": "checkExternalTargets"
+        }
+      }
+    },
+    {
+      "card_id": "semidx-edit",
+      "corpus": "semidx",
+      "language": "zig",
+      "role": "scripted_replay_only",
+      "card_type": "edit",
+      "edit_id": "semidx-edit",
+      "target": {
+        "path": "src/core/reconcile.zig",
+        "container": null,
+        "name": "declaresProvider"
+      },
+      "scope": {
+        "parent_dir": "src/core",
+        "file_count": 9,
+        "total_bytes": 241004,
+        "byte_cap": null,
+        "target_in_scope": true,
+        "files": [
+          "src/core/contract.zig",
+          "src/core/dependencies.zig",
+          "src/core/graph.zig",
+          "src/core/model.zig",
+          "src/core/reconcile.zig",
+          "src/core/relationship_index.zig",
+          "src/core/root.zig",
+          "src/core/scale_test.zig",
+          "src/core/strings.zig"
+        ]
+      },
+      "source_oracle": {
+        "pre_edit_definition": {
+          "path": "src/core/reconcile.zig",
+          "start_byte": 11892,
+          "end_byte": 12110,
+          "name_token_byte_start": 11895,
+          "name_token_byte_end": 11911,
+          "name_token_line": 279,
+          "enclosing_start_line": 279,
+          "enclosing_end_line": 284,
+          "open_brace_byte": 11991,
+          "body_insert_byte": 11993
+        },
+        "required_items": [
+          {
+            "kind": "definition",
+            "path": "src/core/reconcile.zig",
+            "container": null,
+            "name": "declaresProvider",
+            "start_byte": 11892,
+            "end_byte": 12141,
+            "name_token_byte_start": 11895,
+            "name_token_byte_end": 11911,
+            "name_token_line": 279,
+            "enclosing_start_line": 279,
+            "enclosing_end_line": 285,
+            "open_brace_byte": 11991,
+            "body_insert_byte": 11993
+          },
+          {
+            "kind": "call",
+            "path": "src/core/reconcile.zig",
+            "name_token_byte_start": 11238,
+            "name_token_byte_end": 11254,
+            "call_start_byte": 11238,
+            "call_end_byte": 11293,
+            "name_token_line": 266,
+            "enclosing_start_line": 255,
+            "enclosing_end_line": 277,
+            "call_end_line": 266,
+            "target_name": "declaresProvider"
+          }
+        ],
+        "forbidden_targets": [
+          "checkExternalTargets"
+        ]
+      },
+      "tool_expectation": {
+        "category": "correct_fact",
+        "note": "Body-only edit preserves entity identity after sync; pre-sync context fails closed with semidx_preflight_out_of_date; post-sync incoming CALLS / fact from checkExternalTargets at line 266."
+      },
+      "replay": {
+        "find_definitions": {
+          "path": "src/core/reconcile.zig",
+          "name": "declaresProvider"
+        },
+        "edit_id": "semidx-edit"
+      }
+    }
+  ]
+}
