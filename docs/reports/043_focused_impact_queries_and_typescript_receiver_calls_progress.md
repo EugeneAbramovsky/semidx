@@ -677,3 +677,71 @@ Verification lanes:
 | `zig build test --summary all` | Passed (`31/31 steps succeeded; 327/327 tests passed`) |
 | `zig build --summary all` | Passed (`22/22 steps succeeded`) |
 | `zig build preview-gate --summary all` | Passed (`22/22 steps succeeded; 7/7 tests passed`; `dogfood` recovery over `154` units: `32` one-shot / `28` rebuilds, `32` sticky / `29` rebuilds) |
+
+#### Independent Stage 2 Re-review
+
+Decision **blocked** on `61928f4` (review fix cycle 2, 2026-12-26).
+The three findings from review of `641e70d` are fixed. Both newly observed
+regressions reproduced on `61928f4` and passed on a build from `641e70d`.
+
+1. **P1, open. Assignment to an outer binding is lost at block exit.**
+   Use this body in `C.request()`, with `private start() { return 1; }`.
+
+   ```ts
+   let self: C;
+   { self = this; }
+   Object.assign(self, { start: () => 2 });
+   return this.start();
+   ```
+
+   TypeScript 5.9.3 accepts it under `--strict --noEmit` and Bun returns `2`.
+   The same result holds with `const k = 'start'; self[k] = () => 2` in place
+   of `Object.assign`. In both cases `semidx_impact` for `request` to `start`
+   changed from `no_path` with an unresolved mutation to `found` with one
+   current `frontend.typescript` `calls / fact` at the final invocation.
+   The walker appends a block-local alias entry for the assignment and drops
+   it at block exit even though the existing binding belongs to the enclosing
+   scope. Track the assignment on the resolved binding and keep the shadowing
+   controls. [Assignment](../../src/frontends/typescript.zig#L3144),
+   [block exit](../../src/frontends/typescript.zig#L3029).
+2. **P1, open. A direct alias declared in a `switch` case is missed.**
+   In the same method, execute
+   `switch (1 as number) { case 1: const self = this; Object.assign(self, { start: () => 2 }); break; }`
+   before `return this.start()`. Strict type checking succeeds and Bun returns
+   `2`. The MCP result changed from mutation `unresolved` to the same false
+   `calls / fact`. The walker enters `switch_body` but never registers lexical
+   declarations under the cases. Register them within the switch's shared
+   lexical scope and cover the case with a negative fixture.
+   [Scope entry](../../src/frontends/typescript.zig#L3114).
+
+Independent stdio checks on 18 strict TypeScript fixtures confirmed `unresolved`
+for escaped alias references and declarations, brace-form escapes, and
+parenthesized `Object`/`Reflect`. The ordinary call and both block and arrow
+shadowing controls retained their facts. The prior `Object?.assign` and direct
+alias reproductions remained fixed. Six edit/sync/restore cycles agreed with a
+fresh index, including reproduction of the outer-binding error on both indices.
+MCP refused reads after an edit and before sync. Restoring the original bytes
+recovered the original source-state identity and fact.
+
+Replay of `git archive 7bbe3b7` reproduced C1 `found` (two hops), C2 `found`
+(one current fact at `vscode/src/extension.ts:86`, identical to the legacy
+`semidx_call_path` proof), and C3/C4 `no_path`. Outgoing references kept
+`backlogChanged()` and the two `place()` calls unresolved. With Zig `0.17.1`,
+the build and formatting check passed. The independent reruns of `test-core`,
+`test-mcp`, and `test` passed 9/9, 20/20, and 31/31 build steps respectively,
+with cached steps. The recorded final-candidate `preview-gate` log passed
+22/22 steps and its one-shot and sticky allocation recovery checks.
+
+| Implementation criterion | Score | Evidence |
+| --- | --- | --- |
+| Semantic correctness | 1 | The original three issues are resolved. Block assignment and `switch` now emit a false fact. |
+| Supported coverage | 1 | C1–C4 and ordinary calls hold. Two same-method alias forms supported by the base revision regress. |
+| Incremental equivalence | 2 | Six edit histories matched fresh indices and restored the original source-state identity. |
+| Failure handling | 2 | Pre-sync requests failed closed. The final-candidate preview gate passed allocation failure recovery. |
+
+| Fix criterion | Score | Evidence |
+| --- | --- | --- |
+| Root cause | 2 | Decode identifier escapes, unwrap the mutation API receiver, and distinguish block and parameter bindings. |
+| Before and after | 2 | The three reported reproductions behave as required on `61928f4`, with `641e70d` as the comparison. |
+| Neighboring counterexample | 0 | The outer-binding and `switch` fixtures emit facts after mutating the private method. |
+| Positive control | 2 | Ordinary calls and independently bound block and arrow variables retain the current fact. |
