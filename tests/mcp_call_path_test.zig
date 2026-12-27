@@ -321,3 +321,45 @@ test "the candidate budget can be lowered at startup and never raised" {
         try testing.expect(std.mem.indexOf(u8, result.stderr, "--call-path-max-candidates") != null);
     }
 }
+
+test "semidx_impact over stdio uses one preflight scan per request and matches semidx_call_path proof" {
+    const gpa = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var root_dir = testing.tmpDir(.{});
+    defer root_dir.cleanup();
+    for (units) |unit| {
+        try root_dir.dir.writeFile(io, .{ .sub_path = unit, .data = try fixture(arena, &.{ "units", unit }) });
+    }
+    const root = try root_dir.dir.realPathFileAlloc(io, ".", arena);
+
+    const server = try Server.start(gpa, root, &.{});
+    defer server.stop(gpa);
+
+    _ = try server.call("semidx_sync", "{}");
+    const h0 = try server.call("semidx_health", "{\"detail\":\"full\"}");
+    const scans_0 = h0.get("preflight_scans").?.integer;
+
+    const impact = try server.call(
+        "semidx_impact",
+        "{\"target\":{\"path\":\"finish.zig\",\"name\":\"arrive\"},\"from\":{\"path\":\"start.zig\",\"name\":\"begin\"}}",
+    );
+    const h1 = try server.call("semidx_health", "{\"detail\":\"full\"}");
+    const scans_1 = h1.get("preflight_scans").?.integer;
+    // `scans_1 - scans_0` counts 1 preflight scan for `semidx_impact` + 1 for `semidx_health`.
+    try testing.expectEqual(@as(i64, 2), scans_1 - scans_0);
+
+    // Compare against the legacy 3-call sequence (`find_definitions` x2 + `call_path`), which runs 3 preflight scans.
+    const legacy = try server.route(begin, arrive);
+    const h2 = try server.call("semidx_health", "{\"detail\":\"full\"}");
+    const scans_2 = h2.get("preflight_scans").?.integer;
+    try testing.expectEqual(@as(i64, 4), scans_2 - scans_1);
+
+    const impact_cp = impact.get("call_path").?.object;
+    try testing.expectEqualStrings("found", impact_cp.get("outcome").?.string);
+    try testing.expectEqual(legacy.get("inspected_candidates").?.integer, impact_cp.get("inspected_candidates").?.integer);
+    try testing.expectEqualStrings(try signature(arena, legacy), try signature(arena, impact_cp));
+    try expectCallSites(gpa, root_dir.dir, impact_cp);
+}

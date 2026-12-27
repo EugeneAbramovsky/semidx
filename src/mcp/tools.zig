@@ -48,6 +48,10 @@ pub const Tool = enum {
     /// Advertised and callable only when the server was started with a
     /// call-path configuration (Plan 032); see `byName` and `writeToolList`.
     semidx_call_path,
+    /// Experimental single-request bounded impact query (Plan 043): path-qualified
+    /// target/from lookup, incoming facts (CALLS preferred), unresolved candidate
+    /// mentions, and internal call-path search over one preflight-checked snapshot.
+    semidx_impact,
 };
 
 pub const Definition = struct {
@@ -86,6 +90,15 @@ pub const ParamType = union(enum) {
     bound: struct { maximum: u32 },
     /// One of an enum's tag names.
     choice: struct { values: []const []const u8, default: ?[]const u8 },
+    /// A definition locator `{path, name, line?}` with an exact normalized
+    /// root-relative unit path, exact definition name, and optional 1-based line.
+    locator,
+};
+
+pub const LocatorArg = struct {
+    path: []const u8,
+    name: []const u8,
+    line: ?u32 = null,
 };
 
 fn countParam(comptime name: []const u8, comptime default: u32, comptime maximum: u32, comptime description: ?[]const u8) Param {
@@ -161,6 +174,14 @@ fn inputSchema(comptime params: []const Param) []const u8 {
                     break :choice "\"type\":\"string\",\"enum\":[" ++ values ++ "]" ++
                         (if (choice.default) |default| ",\"default\":" ++ jsonString(default) else "");
                 },
+                .locator => std.fmt.comptimePrint(
+                    "\"type\":\"object\",\"additionalProperties\":false,\"properties\":{{" ++
+                        "\"path\":{{\"type\":\"string\",\"description\":\"Exact, normalized root-relative path of the source unit.\"}}," ++
+                        "\"name\":{{\"type\":\"string\",\"description\":\"Exact definition name.\"}}," ++
+                        "\"line\":{{\"type\":\"integer\",\"minimum\":1,\"maximum\":{d},\"description\":\"Optional 1-based line inside the declaration to disambiguate same-name definitions in one unit.\"}}" ++
+                        "}},\"required\":[\"path\",\"name\"]",
+                    .{std.math.maxInt(u32)},
+                ),
             };
             out = out ++ jsonString(param.name) ++ ":{" ++ body ++
                 (if (param.description) |description| ",\"description\":" ++ jsonString(description) else "") ++ "}";
@@ -306,6 +327,23 @@ pub const definitions = [_]Definition{
         countParam("max_response_bytes", 32_000, 2_000_000, "Most bytes of the encoded path or unresolved_example. A proof " ++
             "that does not fit is never cut: it is omitted, and response_limit_reached reports its exact size."),
     }),
+    define(.semidx_impact, "Focused impact query (experimental)", "Answer a bounded impact question over the published snapshot in " ++
+        "one preflight-checked request without a separate definition-lookup or snapshot-token round-trip. Resolve target " ++
+        "({path, name, line?}) and optional from ({path, name, line?}) to current definitions in current units (returning " ++
+        "resolved, not_found, ambiguous with bounded candidate locations, or unavailable with unit analysis state and " ++
+        "diagnostics). For a resolved target, return bounded incoming current facts (direct CALLS before REFERENCES, with " ++
+        "repeated entity metadata deduplicated to {id} while preserving distinct call sites) and bounded " ++
+        "candidate_unresolved_mentions (same-language unresolved claims matching target.name, labelled as candidates that " ++
+        "establish no edge). When from is also resolved, run the shortest current fact CALLS search from from to target in the " ++
+        "same snapshot, returning the whole proof or, on no_path, an unresolved_example preferring a reached unresolved call " ++
+        "that wrote target.name within the same candidate budget.", &.{
+        .{ .name = "target", .type = .locator, .required = true, .description = "The changed or queried definition ({path, name, line?})." },
+        .{ .name = "from", .type = .locator, .description = "Optional calling entry definition ({path, name, line?}) to test reachability toward target." },
+        .{ .name = "max_hops", .type = .{ .bound = .{ .maximum = std.math.maxInt(u32) } }, .description = "Optional maximum call hops when from is given." },
+        countParam("limit", 50, 500, "Maximum incoming current CALLS and REFERENCES facts returned for target (CALLS preferred)."),
+        countParam("mention_limit", 50, 500, "Maximum candidate_unresolved_mentions returned for target."),
+        shared_params.max_response_bytes,
+    }),
 };
 
 /// The secret a server generates per process to authenticate its cursors.
@@ -321,7 +359,7 @@ pub const Availability = struct {
     fn offers(self: Availability, tool: Tool) bool {
         return switch (tool) {
             .semidx_rank_context => self.jev_ranking,
-            .semidx_call_path => self.call_path,
+            .semidx_call_path, .semidx_impact => self.call_path,
             else => true,
         };
     }
@@ -392,6 +430,7 @@ pub const Status = struct {
     root: []const u8,
     languages: []const LanguageStatus,
     last_scan: semidx.Index.ScanOutcome,
+    preflight_scans: u64 = 0,
     recovery: Recovery,
     /// The opt-in closed roots the published snapshot was analyzed under.
     closed_roots: semidx.frontends.closed_roots.Report = .{},
@@ -690,7 +729,64 @@ fn Args(comptime tool: Tool) type {
             };
             return std.meta.stringToEnum(E, text) orelse self.ctx.fail("argument \"{s}\" has unsupported value \"{s}\"", .{ name, text });
         }
+
+        fn locator(self: Self, comptime name: []const u8) Error!?LocatorArg {
+            _ = comptime declared(name, .locator);
+            const obj = switch (self.value(name) orelse return null) {
+                .object => |o| o,
+                else => return self.ctx.fail("argument \"{s}\" must be an object", .{name}),
+            };
+            var keys = obj.iterator();
+            while (keys.next()) |entry| {
+                const k = entry.key_ptr.*;
+                if (!std.mem.eql(u8, k, "path") and !std.mem.eql(u8, k, "name") and !std.mem.eql(u8, k, "line")) {
+                    return self.ctx.fail("argument \"{s}\" has unknown field \"{s}\"", .{ name, k });
+                }
+            }
+            const path_val = obj.get("path") orelse return self.ctx.fail("argument \"{s}\" is missing required field \"path\"", .{name});
+            const path_str = switch (path_val) {
+                .string => |s| s,
+                else => return self.ctx.fail("argument \"{s}.path\" must be a string", .{name}),
+            };
+            if (!isValidNormalizedRelativePath(path_str)) {
+                return self.ctx.fail("argument \"{s}.path\" must be an exact, normalized root-relative path within the repository root", .{name});
+            }
+            const name_val = obj.get("name") orelse return self.ctx.fail("argument \"{s}\" is missing required field \"name\"", .{name});
+            const name_str = switch (name_val) {
+                .string => |s| s,
+                else => return self.ctx.fail("argument \"{s}.name\" must be a string", .{name}),
+            };
+            if (name_str.len == 0) {
+                return self.ctx.fail("argument \"{s}.name\" must not be empty", .{name});
+            }
+            var line_num: ?u32 = null;
+            if (obj.get("line")) |line_val| {
+                const n = switch (line_val) {
+                    .integer => |n| n,
+                    else => return self.ctx.fail("argument \"{s}.line\" must be an integer", .{name}),
+                };
+                if (n < 1 or n > std.math.maxInt(u32)) {
+                    return self.ctx.fail("argument \"{s}.line\" must be between 1 and {d}", .{ name, std.math.maxInt(u32) });
+                }
+                line_num = @intCast(n);
+            }
+            return .{ .path = path_str, .name = name_str, .line = line_num };
+        }
     };
+}
+
+fn isValidNormalizedRelativePath(path: []const u8) bool {
+    if (path.len == 0) return false;
+    if (path.len >= 2 and std.ascii.isAlphabetic(path[0]) and path[1] == ':') return false;
+    for (path) |ch| {
+        if (ch == '\\' or ch == 0) return false;
+    }
+    var segments = std.mem.splitScalar(u8, path, '/');
+    while (segments.next()) |seg| {
+        if (seg.len == 0) return false;
+        if (std.mem.eql(u8, seg, ".") or std.mem.eql(u8, seg, "..")) return false;
+    }
+    return true;
 }
 
 /// Refuses any argument, for tools that take none.
@@ -876,7 +972,7 @@ fn canonicalArguments(comptime tool: Tool, map: ?ObjectMap, arena: Allocator) Al
                     try kind.writeString(&out, arena, default)
                 else
                     try out.append(arena, kind.absent),
-                .string, .entity_id, .bound => try out.append(arena, kind.absent),
+                .string, .entity_id, .bound, .locator => try out.append(arena, kind.absent),
             }
         }
     }
@@ -1494,6 +1590,15 @@ pub fn health(ctx: *Context, s: *Stringify, arguments: ?ObjectMap, status: Statu
     if (detail == .full) {
         try s.objectField("last_scan");
         try s.write(status.last_scan);
+        try s.objectField("preflight_scans");
+        try s.write(status.preflight_scans);
+        try s.objectField("call_path");
+        try s.beginObject();
+        try s.objectField("enabled");
+        try s.write(ctx.call_path != null);
+        try s.objectField("candidate_budget");
+        if (ctx.call_path) |cp| try s.write(cp.max_candidates) else try s.write(null);
+        try s.endObject();
         try s.objectField("closed_roots");
         try s.beginObject();
         try s.objectField("kotlin");
@@ -2984,6 +3089,492 @@ fn callPathChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!vo
     try s.endObject();
 }
 
+// -- semidx_impact (Plan 043) ------------------------------------------------
+
+const impact_allocation_failure = "semidx_impact_allocation_failed: the server could not allocate memory for this request; " ++
+    "retry with a smaller max_response_bytes, limit, mention_limit, or max_hops";
+
+const max_ambiguous_candidates: usize = 20;
+const max_unavailable_diagnostics: usize = 5;
+
+const LocatorLookup = union(enum) {
+    resolved: model.Entity,
+    not_found: enum { unit_not_indexed, no_matching_definition },
+    ambiguous: []const model.Entity,
+    unavailable: semidx.core.graph.SourceUnitView,
+};
+
+fn lessEntityByLocation(_: void, a: model.Entity, b: model.Entity) bool {
+    const ar = a.evidence.?.range;
+    const br = b.evidence.?.range;
+    if (ar.start_row != br.start_row) return ar.start_row < br.start_row;
+    if (ar.start_byte != br.start_byte) return ar.start_byte < br.start_byte;
+    return @backingInt(a.id) < @backingInt(b.id);
+}
+
+fn resolveImpactLocator(ctx: *Context, loc: LocatorArg) Allocator.Error!LocatorLookup {
+    const view = ctx.snapshot.unitByPath(loc.path) orelse return .{ .not_found = .unit_not_indexed };
+    if (view.analysis() != .current) return .{ .unavailable = view };
+
+    var matches: std.ArrayList(model.Entity) = .empty;
+    var found = ctx.snapshot.entitiesMatching(.{
+        .kind = .definition,
+        .name = loc.name,
+        .path = loc.path,
+        .freshness = .current,
+    });
+    while (found.next()) |entity| {
+        const eligible = call_path.eligibleDefinition(ctx.snapshot, entity.id) catch continue;
+        if (loc.line) |wanted_line| {
+            const range = eligible.evidence.?.range;
+            if (wanted_line < range.start_row + 1 or wanted_line > range.end_row + 1) continue;
+        }
+        try matches.append(ctx.arena, eligible);
+    }
+    if (matches.items.len == 0) return .{ .not_found = .no_matching_definition };
+    std.mem.sort(model.Entity, matches.items, {}, lessEntityByLocation);
+    if (matches.items.len == 1) return .{ .resolved = matches.items[0] };
+    return .{ .ambiguous = matches.items };
+}
+
+fn writeLocatorEcho(s: *Stringify, loc: LocatorArg) Error!void {
+    try s.objectField("locator");
+    try s.beginObject();
+    try s.objectField("path");
+    try protocol.writeString(s, loc.path);
+    try s.objectField("name");
+    try protocol.writeString(s, loc.name);
+    if (loc.line) |line| {
+        try s.objectField("line");
+        try s.write(line);
+    }
+    try s.endObject();
+}
+
+fn writeLocatorOutcome(ctx: *Context, s: *Stringify, loc: LocatorArg, lookup: LocatorLookup) Error!void {
+    try s.beginObject();
+    try s.objectField("status");
+    try s.write(@tagName(lookup));
+    try writeLocatorEcho(s, loc);
+    switch (lookup) {
+        .resolved => |entity| {
+            try s.objectField("definition");
+            try writeEntity(ctx, s, entity, .focus);
+            _ = try ctx.renderOnce(entity.id);
+        },
+        .not_found => |reason| {
+            try s.objectField("reason");
+            try s.write(@tagName(reason));
+        },
+        .ambiguous => |candidates| {
+            const shown = candidates[0..@min(candidates.len, max_ambiguous_candidates)];
+            try s.objectField("candidates");
+            try s.beginArray();
+            for (shown) |candidate| {
+                try s.beginObject();
+                try s.objectField("id");
+                try s.write(@backingInt(candidate.id));
+                try s.objectField("role");
+                try protocol.writeString(s, candidate.identity.role);
+                try s.objectField("name");
+                if (candidate.identity.name) |name| try protocol.writeString(s, name) else try s.write(null);
+                try s.objectField("container_path");
+                try s.beginArray();
+                for (candidate.identity.container_path) |segment| try protocol.writeString(s, segment);
+                try s.endArray();
+                try writeLocation(ctx, s, candidate.evidence.?);
+                try s.endObject();
+            }
+            try s.endArray();
+            try s.objectField("candidates_total");
+            try s.write(candidates.len);
+            try s.objectField("candidates_truncated");
+            try s.write(shown.len < candidates.len);
+        },
+        .unavailable => |view| {
+            try s.objectField("unit_analysis");
+            try s.write(@tagName(view.analysis()));
+            var diag_total: usize = 0;
+            try s.objectField("diagnostics");
+            try s.beginArray();
+            for (ctx.snapshot.diagnostics) |diagnostic| {
+                const uid = diagnostic.unit orelse continue;
+                if (uid != view.id) continue;
+                diag_total += 1;
+                if (diag_total > max_unavailable_diagnostics) continue;
+                try writeDiagnostic(ctx, s, diagnostic, .compact);
+            }
+            try s.endArray();
+            try s.objectField("diagnostics_total");
+            try s.write(diag_total);
+            try s.objectField("diagnostics_truncated");
+            try s.write(diag_total > max_unavailable_diagnostics);
+        },
+    }
+    try s.endObject();
+}
+
+fn writeImpactIncomingFact(ctx: *Context, s: *Stringify, assertion: model.Assertion) Error!void {
+    const relationship = assertion.relationship().?;
+    const already_rendered = try ctx.renderOnce(relationship.source);
+    try s.beginObject();
+    try s.objectField("assertion_id");
+    try s.write(@backingInt(assertion.id));
+    try s.objectField("kind");
+    try s.write(@tagName(relationship.kind));
+    try s.objectField("source");
+    try writeEntityRef(ctx, s, relationship.source, if (already_rendered) .id else .focus);
+    try s.objectField("resolution");
+    try writeResolution(s, assertion.resolution, .compact);
+    try s.objectField("producer");
+    try writeProducer(s, assertion.producer, .compact);
+    try s.objectField("freshness");
+    try s.write(@tagName(ctx.snapshot.assertionFreshness(assertion)));
+    try s.objectField("evidence");
+    try writeEvidence(ctx, s, assertion.evidence, .compact);
+    try s.endObject();
+}
+
+fn writeImpactCandidateMention(ctx: *Context, s: *Stringify, assertion: model.Assertion) Error!void {
+    const relationship = assertion.relationship().?;
+    const already_rendered = try ctx.renderOnce(relationship.source);
+    try s.beginObject();
+    try s.objectField("candidate");
+    try s.write(true);
+    try s.objectField("assertion_id");
+    try s.write(@backingInt(assertion.id));
+    try s.objectField("kind");
+    try s.write(@tagName(relationship.kind));
+    try s.objectField("source");
+    try writeEntityRef(ctx, s, relationship.source, if (already_rendered) .id else .focus);
+    try writeDesignator(s, relationship.target.designator);
+    try s.objectField("resolution");
+    try writeResolutionExplained(s, assertion.resolution, true);
+    try s.objectField("producer");
+    try writeProducer(s, assertion.producer, .compact);
+    try s.objectField("freshness");
+    try s.write(@tagName(ctx.snapshot.assertionFreshness(assertion)));
+    try s.objectField("evidence");
+    try writeEvidence(ctx, s, assertion.evidence, .compact);
+    try s.endObject();
+}
+
+pub fn impact(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void {
+    return impactChecked(ctx, s, arguments) catch |err| switch (err) {
+        error.OutOfMemory, error.WriteFailed => {
+            ctx.failure = impact_allocation_failure;
+            return error.ToolFailed;
+        },
+        error.ToolFailed => return error.ToolFailed,
+    };
+}
+
+fn impactChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void {
+    const limits = ctx.call_path orelse return ctx.fail("semidx_impact is not offered by this server", .{});
+    const args = try Args(.semidx_impact).init(ctx, arguments);
+    const target_opt = try args.locator("target");
+    const from_opt = try args.locator("from");
+    const max_hops = try args.bound("max_hops");
+    const limit = try args.count("limit");
+    const mention_limit = try args.count("mention_limit");
+    const max_bytes = try args.count("max_response_bytes");
+    const target_loc = try args.require("target", target_opt);
+
+    if (max_hops != null and from_opt == null) {
+        return ctx.fail("argument \"max_hops\" requires \"from\"", .{});
+    }
+
+    const target_lookup = try resolveImpactLocator(ctx, target_loc);
+    const from_lookup: ?LocatorLookup = if (from_opt) |from_loc| try resolveImpactLocator(ctx, from_loc) else null;
+
+    if (target_lookup == .resolved and from_lookup != null and from_lookup.? == .resolved) {
+        if (target_lookup.resolved.id == from_lookup.?.resolved.id) {
+            return ctx.fail("from and target resolve to the same definition (\"{s}\" in \"{s}\"); a call path needs two distinct definitions", .{
+                target_loc.name,
+                target_loc.path,
+            });
+        }
+    }
+
+    ctx.rendered = .empty;
+    try beginSnapshotResult(ctx, s, false);
+    try s.objectField("target");
+    try writeLocatorOutcome(ctx, s, target_loc, target_lookup);
+    if (from_opt) |from_loc| {
+        try s.objectField("from");
+        try writeLocatorOutcome(ctx, s, from_loc, from_lookup.?);
+    }
+
+    const target_entity = switch (target_lookup) {
+        .resolved => |entity| entity,
+        else => {
+            try s.objectField("budget_exhausted");
+            try s.write(false);
+            try s.objectField("budget");
+            try s.write(.{ .limit = limit, .mention_limit = mention_limit, .max_response_bytes = max_bytes });
+            try s.endObject();
+            return;
+        },
+    };
+
+    // When both endpoints resolve, run the call-path search in this snapshot
+    // and emit the whole proof (or whole negative witness) before filling
+    // supplementary caller lists, so caller lists never crowd out a fitting proof.
+    if (from_lookup) |fl| {
+        if (fl == .resolved) {
+            const from_entity = fl.resolved;
+            const path_result = try call_path.searchWithExamplePreference(
+                ctx.arena,
+                ctx.snapshot,
+                from_entity.id,
+                target_entity.id,
+                .{ .max_hops = max_hops, .max_candidates = limits.max_candidates },
+                target_entity.identity.name,
+            );
+
+            const Outcome = enum { found, no_path, search_limit_reached, response_limit_reached };
+            const call_path_envelope_overhead: usize = 256;
+            const proof_budget: usize = if (max_bytes > s.writer.end + call_path_envelope_overhead)
+                max_bytes - s.writer.end - call_path_envelope_overhead
+            else
+                0;
+
+            var outcome: Outcome = undefined;
+            var path_json: ?[]const u8 = null;
+            var required_bytes: ?u64 = null;
+            var example_json: ?[]const u8 = null;
+            var example_matched = false;
+            var example_omitted = false;
+            var unexamined_at_boundary = false;
+
+            switch (path_result.outcome) {
+                .found => |path| {
+                    const rendered = if (proof_budget > 0)
+                        try renderBounded(ctx, proof_budget, true, writePath, .{path})
+                    else
+                        try renderBounded(ctx, 1, true, writePath, .{path});
+                    if (proof_budget > 0 and rendered.json != null) {
+                        outcome = .found;
+                        path_json = rendered.json;
+                    } else {
+                        outcome = .response_limit_reached;
+                        required_bytes = @as(u64, s.writer.end + call_path_envelope_overhead) + rendered.size.?;
+                        ctx.budget_exhausted = true;
+                    }
+                },
+                .no_path => |none| {
+                    outcome = .no_path;
+                    unexamined_at_boundary = none.unexamined_at_boundary;
+                    if (none.example) |example| {
+                        example_matched = example.matched_target_name;
+                        if (proof_budget > 0) {
+                            const rendered = try renderBounded(ctx, proof_budget, false, writeUnresolvedExample, .{example});
+                            if (rendered.json) |json| example_json = json else example_omitted = true;
+                        } else {
+                            example_omitted = true;
+                        }
+                    }
+                },
+                .search_limit_reached => outcome = .search_limit_reached,
+            }
+
+            try s.objectField("call_path");
+            try s.beginObject();
+            try s.objectField("from_entity_id");
+            try s.write(@backingInt(from_entity.id));
+            try s.objectField("to_entity_id");
+            try s.write(@backingInt(target_entity.id));
+            try s.objectField("max_hops");
+            try s.write(max_hops);
+            try s.objectField("candidate_budget");
+            try s.write(limits.max_candidates);
+            try s.objectField("inspected_candidates");
+            try s.write(path_result.inspected);
+            try s.objectField("outcome");
+            try s.write(@tagName(outcome));
+            if (path_json) |json| {
+                try s.objectField("path");
+                try writeRaw(s, json);
+            }
+            if (example_json) |json| {
+                try s.objectField("unresolved_example");
+                try writeRaw(s, json);
+                try s.objectField("unresolved_example_matched_target_name");
+                try s.write(example_matched);
+            }
+            if (example_omitted) {
+                try s.objectField("unresolved_example_omitted");
+                try s.write(true);
+            }
+            if (required_bytes) |bytes| {
+                try s.objectField("required_path_bytes");
+                try s.write(bytes);
+            }
+            const inspect_callers = .{ .action = "inspect_callers", .entity_id = @backingInt(target_entity.id) };
+            switch (outcome) {
+                .found => {},
+                .no_path => if (max_hops != null and unexamined_at_boundary) {
+                    try s.objectField("next_step");
+                    try s.write(.{ .action = "retry_without_max_hops" });
+                },
+                .search_limit_reached => {
+                    try s.objectField("next_step");
+                    try s.write(inspect_callers);
+                },
+                .response_limit_reached => {
+                    try s.objectField("next_step");
+                    if (required_bytes.? <= Args(.semidx_impact).maximum("max_response_bytes")) {
+                        try s.write(.{ .action = "increase_max_response_bytes", .max_response_bytes = required_bytes.? });
+                    } else {
+                        try s.write(inspect_callers);
+                    }
+                },
+            }
+            try s.endObject();
+        }
+    }
+
+    ctx.max_response_bytes = max_bytes;
+    // The target summary (and any call_path block) is already in the buffer, so
+    // list items strictly respect `max_response_bytes`.
+    ctx.admitted = 1;
+    if (s.writer.end >= max_bytes) ctx.budget_exhausted = true;
+
+    // Collect incoming current facts, partitioning direct CALLS ahead of REFERENCES.
+    var seen_incoming: std.AutoHashMapUnmanaged(model.AssertionId, void) = .empty;
+    var incoming_calls: std.ArrayList(model.Assertion) = .empty;
+    var incoming_refs: std.ArrayList(model.Assertion) = .empty;
+    {
+        var found = ctx.snapshot.relationships(.{
+            .target = target_entity.id,
+            .reference_query = true,
+            .freshness = .current,
+        });
+        while (found.next()) |assertion| {
+            if (!assertion.resolution.isFact()) continue;
+            if (!call_path.evidenceIsCurrent(ctx.snapshot, assertion)) continue;
+            if ((try seen_incoming.getOrPut(ctx.arena, assertion.id)).found_existing) continue;
+            const rel = assertion.relationship().?;
+            if (rel.kind == .calls) {
+                try incoming_calls.append(ctx.arena, assertion);
+            } else {
+                try incoming_refs.append(ctx.arena, assertion);
+            }
+        }
+    }
+
+    const incoming_total = incoming_calls.items.len + incoming_refs.items.len;
+    var incoming_selected: usize = 0;
+    var incoming_returned: usize = 0;
+    var incoming_omitted: usize = 0;
+    try s.objectField("incoming_facts");
+    try s.beginArray();
+    for ([_][]const model.Assertion{ incoming_calls.items, incoming_refs.items }) |bucket| {
+        for (bucket) |assertion| {
+            if (incoming_selected >= limit) break;
+            incoming_selected += 1;
+            if (try ctx.append(s, writeImpactIncomingFact, .{assertion})) {
+                incoming_returned += 1;
+            } else {
+                incoming_omitted += 1;
+            }
+        }
+    }
+    try s.endArray();
+    try s.objectField("incoming_calls_total");
+    try s.write(incoming_calls.items.len);
+    try s.objectField("incoming_references_total");
+    try s.write(incoming_refs.items.len);
+    try s.objectField("incoming_facts_total");
+    try s.write(incoming_total);
+    try s.objectField("incoming_facts_truncated");
+    try s.write(incoming_returned < incoming_total);
+
+    // Collect same-language unresolved candidate mentions (CALLS preferred before REFERENCES).
+    var seen_mentions: std.AutoHashMapUnmanaged(model.AssertionId, void) = .empty;
+    var mention_calls: std.ArrayList(model.Assertion) = .empty;
+    var mention_refs: std.ArrayList(model.Assertion) = .empty;
+    if (target_entity.identity.name) |anchor| {
+        if (target_entity.identity.language) |language| {
+            var found = ctx.snapshot.relationships(.{
+                .designator = anchor,
+                .reference_query = true,
+                .freshness = .current,
+            });
+            while (found.next()) |assertion| {
+                if (assertion.resolution.category() != .unresolved) continue;
+                if (!call_path.evidenceIsCurrent(ctx.snapshot, assertion)) continue;
+                const relationship = assertion.relationship().?;
+                const designator = switch (relationship.target) {
+                    .designator => |value| value,
+                    .entity => continue,
+                };
+                if (!std.mem.eql(u8, designator.name, anchor)) continue;
+                const writer_entity = ctx.snapshot.entityById(relationship.source) orelse continue;
+                const writer_language = writer_entity.identity.language orelse continue;
+                if (writer_language != language) continue;
+                if ((try seen_mentions.getOrPut(ctx.arena, assertion.id)).found_existing) continue;
+                if (relationship.kind == .calls) {
+                    try mention_calls.append(ctx.arena, assertion);
+                } else {
+                    try mention_refs.append(ctx.arena, assertion);
+                }
+            }
+        }
+    }
+
+    const mention_total = mention_calls.items.len + mention_refs.items.len;
+    var mention_selected: usize = 0;
+    var mention_returned: usize = 0;
+    var mention_omitted: usize = 0;
+    try s.objectField("candidate_unresolved_mentions");
+    try s.beginArray();
+    for ([_][]const model.Assertion{ mention_calls.items, mention_refs.items }) |bucket| {
+        for (bucket) |assertion| {
+            if (mention_selected >= mention_limit) break;
+            mention_selected += 1;
+            if (try ctx.append(s, writeImpactCandidateMention, .{assertion})) {
+                mention_returned += 1;
+            } else {
+                mention_omitted += 1;
+            }
+        }
+    }
+    try s.endArray();
+    try s.objectField("candidate_unresolved_mentions_total");
+    try s.write(mention_total);
+    try s.objectField("candidate_unresolved_mentions_truncated");
+    try s.write(mention_returned < mention_total);
+
+    try writeBudgetOutcome(ctx, s, .{
+        .incoming_facts = incoming_omitted,
+        .candidate_unresolved_mentions = mention_omitted,
+    });
+    var hints: Hints = .{};
+    if (incoming_selected < incoming_total) {
+        try hints.add(ctx.arena, "incoming_facts", .raise, raisable(.semidx_impact, "limit", limit));
+    }
+    if (mention_selected < mention_total) {
+        try hints.add(ctx.arena, "candidate_unresolved_mentions", .raise, raisable(.semidx_impact, "mention_limit", mention_limit));
+    }
+    if (ctx.budget_exhausted) {
+        try hints.add(ctx.arena, "response", .raise, raisable(.semidx_impact, "max_response_bytes", max_bytes));
+        var lowerable: std.ArrayList([]const u8) = .empty;
+        if (limit > 1) try lowerable.append(ctx.arena, "limit");
+        if (mention_limit > 1) try lowerable.append(ctx.arena, "mention_limit");
+        try hints.add(ctx.arena, "response", .lower, lowerable.items);
+    }
+    try hints.write(s);
+    try s.objectField("budget");
+    try s.write(.{
+        .limit = limit,
+        .mention_limit = mention_limit,
+        .candidate_budget = limits.max_candidates,
+        .max_response_bytes = max_bytes,
+    });
+    try s.endObject();
+}
+
 test "every tool schema is one line of valid JSON naming exactly the declared arguments" {
     for (definitions) |definition| {
         try std.testing.expect(std.mem.indexOfScalar(u8, definition.input_schema, '\n') == null);
@@ -3022,6 +3613,18 @@ test "every tool schema is one line of valid JSON naming exactly the declared ar
                     if (choice.default) |default| {
                         try std.testing.expectEqualStrings(default, property.get("default").?.string);
                     } else try std.testing.expect(property.get("default") == null);
+                },
+                .locator => {
+                    try std.testing.expectEqualStrings("object", property.get("type").?.string);
+                    try std.testing.expect(!property.get("additionalProperties").?.bool);
+                    const loc_props = property.get("properties").?.object;
+                    try std.testing.expectEqual(@as(usize, 3), loc_props.count());
+                    try std.testing.expectEqualStrings("string", loc_props.get("path").?.object.get("type").?.string);
+                    try std.testing.expectEqualStrings("string", loc_props.get("name").?.object.get("type").?.string);
+                    try std.testing.expectEqualStrings("integer", loc_props.get("line").?.object.get("type").?.string);
+                    try std.testing.expectEqual(@as(i64, 1), loc_props.get("line").?.object.get("minimum").?.integer);
+                    const loc_req = property.get("required").?.array.items;
+                    try std.testing.expectEqual(@as(usize, 2), loc_req.len);
                 },
             }
         }

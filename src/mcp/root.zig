@@ -95,6 +95,7 @@ pub const Server = struct {
     /// How many times the index was rebuilt after a failed refresh.
     rebuilds: u32,
     last_scan: semidx.Index.ScanOutcome,
+    preflight_scans: u64 = 0,
     /// The source-state identity paired with `snapshot`
     /// ([ADR 014](../../docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
     /// D2-D3): the identity of the scan that last actually reconciled into the
@@ -421,7 +422,7 @@ pub const Server = struct {
         var rendered_retained: [semidx.source.identity.hex_len]u8 = undefined;
         var rendered_observed: [semidx.source.identity.hex_len]u8 = undefined;
         const fails_closed = switch (tool) {
-            .semidx_outline, .semidx_repo_map, .semidx_find_definitions, .semidx_references, .semidx_context, .semidx_rank_context, .semidx_call_path => true,
+            .semidx_outline, .semidx_repo_map, .semidx_find_definitions, .semidx_references, .semidx_context, .semidx_rank_context, .semidx_call_path, .semidx_impact => true,
             else => false,
         };
         var preflight_failure: ?tools.Error = null;
@@ -465,6 +466,7 @@ pub const Server = struct {
                 .categories = .{ "query-text", "graph-metadata" },
             }),
             .semidx_call_path => tools.callPath(&ctx, &body_stringify, arguments),
+            .semidx_impact => tools.impact(&ctx, &body_stringify, arguments),
         };
 
         try protocol.beginResult(s, request.id, era);
@@ -518,6 +520,7 @@ pub const Server = struct {
             .root = self.options.root,
             .languages = statuses,
             .last_scan = self.last_scan,
+            .preflight_scans = self.preflight_scans,
             .recovery = .{
                 .rebuilds = self.rebuilds,
                 .rebuilt_index_unpublished = self.retired != null,
@@ -630,6 +633,7 @@ pub const Server = struct {
     /// ([ADR 014](../../docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
     /// D4-D5). Never mutates the index, snapshot, or `source_state_id`.
     fn preflight(self: *Server) Allocator.Error!sync.Preflight {
+        self.preflight_scans += 1;
         return sync.preflight(self.gpa, self.io, self.options.root, self.source_state_id);
     }
 };
@@ -755,7 +759,7 @@ test "one dispatcher serves modern requests statelessly and legacy requests afte
 
     // This harness enables neither Jev ranking nor call paths, so their two
     // gated tools are never advertised; every other declared tool always is.
-    const advertised_tools = tools.definitions.len - 2;
+    const advertised_tools = tools.definitions.len - 3;
 
     // A modern tools/list needs no handshake, and says nothing legacy-shaped.
     const modern_list = (try h.send(arena, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{" ++ modern_meta ++ "}}")).?;
@@ -822,11 +826,21 @@ test "every declared argument is validated as its advertised schema says, and an
     h.server.options.call_path = .{ .max_candidates = 1_000 };
     const greet_lookup = (try h.callTool(arena, "semidx_find_definitions", "{\"name\":\"greet\"}")).object.get("structuredContent").?.object;
     const greeting_lookup = (try h.callTool(arena, "semidx_find_definitions", "{\"name\":\"greeting\"}")).object.get("structuredContent").?.object;
+    const greet_def = greet_lookup.get("definitions").?.array.items[0].object;
+    const greeting_def = greeting_lookup.get("definitions").?.array.items[0].object;
+    const greet_path = greet_def.get("evidence").?.object.get("unit").?.object.get("path").?.string;
+    const greeting_path = greeting_def.get("evidence").?.object.get("unit").?.object.get("path").?.string;
     const path_required = [_][2][]const u8{
-        .{ "from_entity_id", try std.fmt.allocPrint(arena, "{d}", .{greet_lookup.get("definitions").?.array.items[0].object.get("id").?.integer}) },
-        .{ "to_entity_id", try std.fmt.allocPrint(arena, "{d}", .{greeting_lookup.get("definitions").?.array.items[0].object.get("id").?.integer}) },
+        .{ "from_entity_id", try std.fmt.allocPrint(arena, "{d}", .{greet_def.get("id").?.integer}) },
+        .{ "to_entity_id", try std.fmt.allocPrint(arena, "{d}", .{greeting_def.get("id").?.integer}) },
         .{ "snapshot_token", try std.fmt.allocPrint(arena, "\"{s}\"", .{greet_lookup.get("snapshot").?.object.get("token").?.string}) },
     };
+    const impact_target_only = try std.fmt.allocPrint(arena, "\"target\":{{\"path\":\"{s}\",\"name\":\"greeting\"}},", .{greeting_path});
+    const impact_both = try std.fmt.allocPrint(
+        arena,
+        "\"target\":{{\"path\":\"{s}\",\"name\":\"greeting\"}},\"from\":{{\"path\":\"{s}\",\"name\":\"greet\"}},",
+        .{ greeting_path, greet_path },
+    );
 
     const Check = struct {
         fn call(harness: *Harness, a: Allocator, tool: tools.Tool, base: []const u8, argument: []const u8, value: []const u8) !std.json.Value {
@@ -851,6 +865,7 @@ test "every declared argument is validated as its advertised schema says, and an
             .semidx_references, .semidx_context => "\"name\":\"greet\",",
             .semidx_rank_context => "\"query\":\"q\",\"name\":\"greet\",",
             .semidx_call_path => try requiredExcept(arena, &path_required, ""),
+            .semidx_impact => impact_both,
             else => "",
         };
         try Check.refused(try Check.call(&h, arena, definition.tool, base, "bogus_argument", "1"), "unknown argument \"bogus_argument\"");
@@ -858,6 +873,8 @@ test "every declared argument is validated as its advertised schema says, and an
             const is_rank = definition.tool == .semidx_rank_context;
             const own_base = if (definition.tool == .semidx_call_path)
                 try requiredExcept(arena, &path_required, param.name)
+            else if (definition.tool == .semidx_impact)
+                (if (std.mem.eql(u8, param.name, "target")) "" else if (std.mem.eql(u8, param.name, "from")) impact_target_only else impact_both)
             else if (is_rank and std.mem.eql(u8, param.name, "query"))
                 "\"name\":\"greet\","
             else if (std.mem.eql(u8, param.name, "name") or std.mem.eql(u8, param.name, "entity_id"))
@@ -893,6 +910,14 @@ test "every declared argument is validated as its advertised schema says, and an
                         const quoted = try std.fmt.allocPrint(arena, "\"{s}\"", .{value});
                         try Check.accepted(try Check.call(&h, arena, definition.tool, own_base, param.name, quoted));
                     }
+                },
+                .locator => {
+                    try Check.refused(try Check.call(&h, arena, definition.tool, own_base, param.name, "1"), "must be an object");
+                    try Check.refused(try Check.call(&h, arena, definition.tool, own_base, param.name, "{}"), "missing required field \"path\"");
+                    try Check.refused(try Check.call(&h, arena, definition.tool, own_base, param.name, "{\"path\":\"../escape.zig\",\"name\":\"x\"}"), "normalized root-relative path");
+                    try Check.refused(try Check.call(&h, arena, definition.tool, own_base, param.name, "{\"path\":\"a.zig\",\"name\":\"x\",\"bogus\":1}"), "unknown field");
+                    try Check.refused(try Check.call(&h, arena, definition.tool, own_base, param.name, "{\"path\":\"a.zig\",\"name\":\"x\",\"line\":0}"), "must be between 1 and");
+                    try Check.accepted(try Check.call(&h, arena, definition.tool, own_base, param.name, "{\"path\":\"absent.zig\",\"name\":\"absent\"}"));
                 },
             }
         }
@@ -974,20 +999,27 @@ test "semidx_call_path and the snapshot token exist only with a call-path config
     const list = (try h.send(arena, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{" ++ modern_meta ++ "}}")).?;
     for (list.object.get("result").?.object.get("tools").?.array.items) |tool| {
         try testing.expect(!std.mem.eql(u8, "semidx_call_path", tool.object.get("name").?.string));
+        try testing.expect(!std.mem.eql(u8, "semidx_impact", tool.object.get("name").?.string));
     }
     const refused = (try h.send(arena, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{" ++ modern_meta ++
         ",\"name\":\"semidx_call_path\",\"arguments\":{}}}")).?;
     try testing.expectEqual(@as(i64, -32602), errorCode(refused));
+    const impact_refused = (try h.send(arena, "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"tools/call\",\"params\":{" ++ modern_meta ++
+        ",\"name\":\"semidx_impact\",\"arguments\":{}}}")).?;
+    try testing.expectEqual(@as(i64, -32602), errorCode(impact_refused));
     const found = (try h.callTool(arena, "semidx_find_definitions", "{\"name\":\"alpha\"}")).object.get("structuredContent").?.object;
     try testing.expect(found.get("snapshot").?.object.get("token") == null);
 
     h.server.options.call_path = .{ .max_candidates = 1_000 };
     const offered = (try h.send(arena, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{" ++ modern_meta ++ "}}")).?;
     var listed = false;
+    var impact_listed = false;
     for (offered.object.get("result").?.object.get("tools").?.array.items) |tool| {
         if (std.mem.eql(u8, "semidx_call_path", tool.object.get("name").?.string)) listed = true;
+        if (std.mem.eql(u8, "semidx_impact", tool.object.get("name").?.string)) impact_listed = true;
     }
     try testing.expect(listed);
+    try testing.expect(impact_listed);
     const alpha = try lookupDefinition(&h, arena, "alpha");
     try testing.expectEqual(@as(usize, tools.snapshot_token_len), alpha.token.len);
 }
@@ -3915,4 +3947,325 @@ test "Server validates clojure_closed_root, preserves source_state_id, scopes th
     try testing.expectEqualStrings("src", srv_scoped.index.clojureClosedRoot().?);
     const run_rebuilt = srv_scoped.snapshot.findDefinition("src/demo/caller.clj", "run").?;
     try testing.expectEqual(@as(usize, 1), srv_scoped.snapshot.countRelationships(.{ .kind = .calls, .source = run_rebuilt.id, .resolution = .fact }));
+}
+
+// -- semidx_impact (Plan 043 Stage 1) -----------------------------------------
+
+test "semidx_impact resolves both locators, matches semidx_call_path, prioritizes CALLS, and deduplicates caller metadata" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(test_io, "src");
+    try tmp.dir.writeFile(test_io, .{
+        .sub_path = "src/lib.ts",
+        .data =
+        \\export type Level = number;
+        \\export function levels(): Level {
+        \\  return 1;
+        \\}
+        \\
+        ,
+    });
+    try tmp.dir.writeFile(test_io, .{
+        .sub_path = "src/view.ts",
+        .data =
+        \\import { type Level, levels } from "./lib";
+        \\export function useTypeOnly(x: Level): Level {
+        \\  return x;
+        \\}
+        \\function layout(): Level {
+        \\  const a = levels();
+        \\  const b = levels();
+        \\  return a + b;
+        \\}
+        \\export function rebuild(): Level {
+        \\  return layout();
+        \\}
+        \\
+        ,
+    });
+    try tmp.dir.writeFile(test_io, .{
+        .sub_path = "src/candidate.ts",
+        .data =
+        \\export function probe(api: { levels(): number }): number {
+        \\  return api.levels();
+        \\}
+        \\
+        ,
+    });
+    const root = try tmp.dir.realPathFileAlloc(test_io, ".", arena);
+
+    var log_buf: Writer.Allocating = .init(testing.allocator);
+    defer log_buf.deinit();
+    var srv = try Server.init(testing.allocator, test_io, .{
+        .root = root,
+        .call_path = .{ .max_candidates = qualified_call_path_max_candidates },
+    }, &log_buf.writer, null);
+    defer srv.deinit();
+
+    const scans_before = srv.preflight_scans;
+    const impact_res = try structuredResult(&srv, arena, "semidx_impact",
+        \\{"target":{"path":"src/lib.ts","name":"levels"},"from":{"path":"src/view.ts","name":"rebuild"}}
+    );
+    try testing.expectEqual(scans_before + 1, srv.preflight_scans);
+    const full_health = try structuredResult(&srv, arena, "semidx_health", "{\"detail\":\"full\"}");
+    try testing.expect(full_health.get("call_path").?.object.get("enabled").?.bool);
+    try testing.expectEqual(@as(i64, qualified_call_path_max_candidates), full_health.get("call_path").?.object.get("candidate_budget").?.integer);
+
+    try testing.expectEqualStrings("resolved", impact_res.get("target").?.object.get("status").?.string);
+    try testing.expectEqualStrings("resolved", impact_res.get("from").?.object.get("status").?.string);
+    const cp = impact_res.get("call_path").?.object;
+    try testing.expectEqualStrings("found", cp.get("outcome").?.string);
+    try testing.expectEqual(@as(i64, 2), cp.get("path").?.object.get("hops").?.integer);
+
+    const from_id = impact_res.get("from").?.object.get("definition").?.object.get("id").?.integer;
+    const to_id = impact_res.get("target").?.object.get("definition").?.object.get("id").?.integer;
+    const def_lookup = try structuredResult(&srv, arena, "semidx_find_definitions", "{\"path\":\"src/view.ts\",\"name\":\"rebuild\"}");
+    const token = def_lookup.get("snapshot").?.object.get("token").?.string;
+    const legacy_args = try std.fmt.allocPrint(
+        arena,
+        "{{\"from_entity_id\":{d},\"to_entity_id\":{d},\"snapshot_token\":\"{s}\"}}",
+        .{ from_id, to_id, token },
+    );
+    const legacy_cp = try structuredResult(&srv, arena, "semidx_call_path", legacy_args);
+    try testing.expectEqualStrings(legacy_cp.get("outcome").?.string, cp.get("outcome").?.string);
+    try testing.expectEqual(legacy_cp.get("inspected_candidates").?.integer, cp.get("inspected_candidates").?.integer);
+    try testing.expectEqual(
+        legacy_cp.get("path").?.object.get("hops").?.integer,
+        cp.get("path").?.object.get("hops").?.integer,
+    );
+
+    const incoming = impact_res.get("incoming_facts").?.array.items;
+    try testing.expectEqual(@as(usize, 2), incoming.len);
+    try testing.expectEqual(@as(i64, 2), impact_res.get("incoming_calls_total").?.integer);
+    try testing.expect(incoming[0].object.get("source").?.object.get("name") != null);
+    try testing.expect(incoming[1].object.get("source").?.object.get("name") == null);
+    try testing.expectEqual(
+        incoming[0].object.get("source").?.object.get("id").?.integer,
+        incoming[1].object.get("source").?.object.get("id").?.integer,
+    );
+    try testing.expect(
+        incoming[0].object.get("evidence").?.object.get("range").?.object.get("start_line").?.integer !=
+            incoming[1].object.get("evidence").?.object.get("range").?.object.get("start_line").?.integer,
+    );
+
+    const mentions = impact_res.get("candidate_unresolved_mentions").?.array.items;
+    try testing.expectEqual(@as(usize, 1), mentions.len);
+    try testing.expect(mentions[0].object.get("candidate").?.bool);
+    try testing.expectEqualStrings("unresolved", mentions[0].object.get("resolution").?.object.get("category").?.string);
+
+    try tmp.dir.writeFile(test_io, .{
+        .sub_path = "src/mixed.ts",
+        .data =
+        \\export class Worker {}
+        \\export function typed(w: Worker): Worker { return w; }
+        \\export function make(): number { return 1; }
+        \\export function callMake(): number { return make(); }
+        \\
+        ,
+    });
+    _ = try structuredResult(&srv, arena, "semidx_sync", "{}");
+    // Also test a symbol that has BOTH an incoming REFERENCES fact and an incoming CALLS fact (e.g. a Python class or TS function):
+    try tmp.dir.writeFile(test_io, .{
+        .sub_path = "src/py_mixed.py",
+        .data =
+        \\class Service:
+        \\    pass
+        \\def annotate(s: Service) -> Service:
+        \\    return s
+        \\def instantiate():
+        \\    return Service()
+        \\
+        ,
+    });
+    _ = try structuredResult(&srv, arena, "semidx_sync", "{}");
+    const prioritized = try structuredResult(&srv, arena, "semidx_impact",
+        \\{"target":{"path":"src/py_mixed.py","name":"Service"},"limit":1}
+    );
+    try testing.expect(prioritized.get("incoming_calls_total").?.integer >= 1);
+    try testing.expect(prioritized.get("incoming_references_total").?.integer >= 1);
+    try testing.expect(prioritized.get("incoming_facts_truncated").?.bool);
+    try testing.expect(prioritized.get("narrowing_hints") != null);
+    const first_in = prioritized.get("incoming_facts").?.array.items;
+    try testing.expectEqual(@as(usize, 1), first_in.len);
+    try testing.expectEqualStrings("calls", first_in[0].object.get("kind").?.string);
+}
+
+test "semidx_impact covers ambiguity with line disambiguation, negative target-matching example, unavailable units, invalid paths, drift, and whole-proof budgets" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(test_io, .{
+        .sub_path = "classes.ts",
+        .data =
+        \\class Alpha {
+        \\  start(): number {
+        \\    return 1;
+        \\  }
+        \\}
+        \\class Beta {
+        \\  private start(): number {
+        \\    return 2;
+        \\  }
+        \\  request(log: { trace(): void }): number {
+        \\    log.trace();
+        \\    return this.start();
+        \\  }
+        \\}
+        \\
+        ,
+    });
+    try tmp.dir.writeFile(test_io, .{
+        .sub_path = "broken.ts",
+        .data = "export function broken( {\n",
+    });
+    try tmp.dir.writeFile(test_io, .{
+        .sub_path = "chain.ts",
+        .data =
+        \\function d(): number { return 1; }
+        \\function c(): number { return d(); }
+        \\function b(): number { return c(); }
+        \\export function a(): number { return b(); }
+        \\
+        ,
+    });
+    try tmp.dir.writeFile(test_io, .{
+        .sub_path = "witness.ts",
+        .data =
+        \\export function finish(): number { return 9; }
+        \\export function entry(log: { trace(): void }, svc: { finish(): number }): number {
+        \\  log.trace();
+        \\  return svc.finish();
+        \\}
+        \\
+        ,
+    });
+    const root = try tmp.dir.realPathFileAlloc(test_io, ".", arena);
+
+    var log_buf: Writer.Allocating = .init(testing.allocator);
+    defer log_buf.deinit();
+    var srv = try Server.init(testing.allocator, test_io, .{
+        .root = root,
+        .call_path = .{ .max_candidates = qualified_call_path_max_candidates },
+    }, &log_buf.writer, null);
+    defer srv.deinit();
+
+    const amb = try structuredResult(&srv, arena, "semidx_impact",
+        \\{"target":{"path":"classes.ts","name":"start"}}
+    );
+    try testing.expectEqualStrings("ambiguous", amb.get("target").?.object.get("status").?.string);
+    try testing.expectEqual(@as(i64, 2), amb.get("target").?.object.get("candidates_total").?.integer);
+
+    const neg = try structuredResult(&srv, arena, "semidx_impact",
+        \\{"target":{"path":"witness.ts","name":"finish"},"from":{"path":"witness.ts","name":"entry"}}
+    );
+    const neg_cp = neg.get("call_path").?.object;
+    try testing.expectEqualStrings("no_path", neg_cp.get("outcome").?.string);
+    try testing.expect(neg_cp.get("unresolved_example_matched_target_name").?.bool);
+    try testing.expectEqualStrings(
+        "finish",
+        neg_cp.get("unresolved_example").?.object.get("call").?.object.get("designator").?.object.get("name").?.string,
+    );
+
+    const disamb = try structuredResult(&srv, arena, "semidx_impact",
+        \\{"target":{"path":"classes.ts","name":"start","line":7}}
+    );
+    try testing.expectEqualStrings("resolved", disamb.get("target").?.object.get("status").?.string);
+    try testing.expectEqualStrings(
+        "Beta",
+        disamb.get("target").?.object.get("definition").?.object.get("container_path").?.array.items[0].string,
+    );
+
+    const bad_from = try structuredResult(&srv, arena, "semidx_impact",
+        \\{"target":{"path":"witness.ts","name":"finish"},"from":{"path":"witness.ts","name":"missingFn"}}
+    );
+    try testing.expectEqualStrings("resolved", bad_from.get("target").?.object.get("status").?.string);
+    try testing.expectEqualStrings("not_found", bad_from.get("from").?.object.get("status").?.string);
+    try testing.expect(bad_from.get("call_path") == null);
+
+    const not_found = try structuredResult(&srv, arena, "semidx_impact",
+        \\{"target":{"path":"no_such_file.ts","name":"x"}}
+    );
+    try testing.expectEqualStrings("not_found", not_found.get("target").?.object.get("status").?.string);
+    try testing.expectEqualStrings("unit_not_indexed", not_found.get("target").?.object.get("reason").?.string);
+
+    const unavail = try structuredResult(&srv, arena, "semidx_impact",
+        \\{"target":{"path":"broken.ts","name":"broken"}}
+    );
+    try testing.expectEqualStrings("unavailable", unavail.get("target").?.object.get("status").?.string);
+    try testing.expect(unavail.get("target").?.object.get("diagnostics_total").?.integer >= 1);
+
+    for ([_][]const u8{
+        "../outside.ts",
+        "sub/../classes.ts",
+        "./classes.ts",
+        "/abs/classes.ts",
+        "classes.ts/",
+        "sub//classes.ts",
+        "sub\\classes.ts",
+    }) |bad_path| {
+        var req_buf: Writer.Allocating = .init(arena);
+        var req_s: Stringify = .{ .writer = &req_buf.writer };
+        try req_s.beginObject();
+        try req_s.objectField("target");
+        try req_s.beginObject();
+        try req_s.objectField("path");
+        try req_s.write(bad_path);
+        try req_s.objectField("name");
+        try req_s.write("x");
+        try req_s.endObject();
+        try req_s.endObject();
+
+        var out: Writer.Allocating = .init(arena);
+        const line = try std.fmt.allocPrint(
+            arena,
+            "{{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"tools/call\",\"params\":{{{s},\"name\":\"semidx_impact\",\"arguments\":{s}}}}}",
+            .{ modern_meta, req_buf.written() },
+        );
+        try srv.handleLine(line, &out.writer);
+        var parsed = try std.json.parseFromSlice(std.json.Value, arena, out.written(), .{});
+        try testing.expect(parsed.value.object.get("result").?.object.get("isError").?.bool);
+    }
+
+    const tight = try structuredResult(&srv, arena, "semidx_impact",
+        \\{"target":{"path":"chain.ts","name":"d"},"from":{"path":"chain.ts","name":"a"},"max_response_bytes":400}
+    );
+    const tight_cp = tight.get("call_path").?.object;
+    try testing.expectEqualStrings("response_limit_reached", tight_cp.get("outcome").?.string);
+    try testing.expect(tight_cp.get("path") == null);
+    try testing.expect(tight.get("budget_exhausted").?.bool);
+    const needed = tight_cp.get("required_path_bytes").?.integer;
+    const retry_args = try std.fmt.allocPrint(
+        arena,
+        "{{\"target\":{{\"path\":\"chain.ts\",\"name\":\"d\"}},\"from\":{{\"path\":\"chain.ts\",\"name\":\"a\"}},\"max_response_bytes\":{d}}}",
+        .{needed},
+    );
+    const retried = try structuredResult(&srv, arena, "semidx_impact", retry_args);
+    try testing.expectEqualStrings("found", retried.get("call_path").?.object.get("outcome").?.string);
+    try testing.expectEqual(@as(i64, 3), retried.get("call_path").?.object.get("path").?.object.get("hops").?.integer);
+
+    try tmp.dir.writeFile(test_io, .{
+        .sub_path = "chain.ts",
+        .data = "export function a(): number { return 0; }\n",
+    });
+    var drift_out: Writer.Allocating = .init(arena);
+    try srv.handleLine(
+        "{\"jsonrpc\":\"2.0\",\"id\":100,\"method\":\"tools/call\",\"params\":{" ++ modern_meta ++
+            ",\"name\":\"semidx_impact\",\"arguments\":{\"target\":{\"path\":\"chain.ts\",\"name\":\"a\"}}}}",
+        &drift_out.writer,
+    );
+    var drift_parsed = try std.json.parseFromSlice(std.json.Value, arena, drift_out.written(), .{});
+    const drift_res = drift_parsed.value.object.get("result").?.object;
+    try testing.expect(drift_res.get("isError").?.bool);
+    try testing.expect(std.mem.startsWith(
+        u8,
+        drift_res.get("content").?.array.items[0].object.get("text").?.string,
+        "semidx_preflight_out_of_date:",
+    ));
 }
