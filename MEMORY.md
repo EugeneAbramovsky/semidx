@@ -332,7 +332,7 @@ documents that own history, rationale, and evidence.
 - Active work: operator priority exception (2026-12-23) runs
   [Plan 043](docs/plans/043_focused_impact_queries_and_typescript_receiver_calls.md)
   ([log](docs/reports/043_focused_impact_queries_and_typescript_receiver_calls_progress.md);
-  [ADR 034](docs/adr/034_typescript_same_class_private_this_calls.md) proposed) ahead of
+  [ADR 034](docs/adr/034_typescript_same_class_private_this_calls.md) accepted for Stage 2) ahead of
   [Plan 017](docs/plans/017_adoption_baseline_and_priority_selection.md);
   [Plan 015](docs/plans/015_optional_jev_ranking_projection.md) Stages 4A-4C (4D blocked; ADR 013 proposed; [Idea 003](docs/ideas/003_graph_decision_model.md)).
 - Text fallback duplication stays for compatibility ([Follow-up 010](docs/followups/010_mcp_text_fallback_client_measurement.md) open; [ADR 007](docs/adr/007_text_fallback_migration_flag.md) proposed).

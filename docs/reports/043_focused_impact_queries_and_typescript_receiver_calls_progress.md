@@ -394,6 +394,6 @@ candidate check under Plan 043.
 | Fix neighboring counterexample | 2 | The quoted path and multibyte identifier fit on retry, and the shorter locator stays complete. |
 | Fix positive control | 2 | Default-budget replay and the definition lookup source-text opt-in retain their original behavior. |
 
-Plan 043 remains in progress. Stage 2 still requires acceptance of
-[ADR 034](../adr/034_typescript_same_class_private_this_calls.md), which is
-`proposed`.
+Plan 043 remains in progress. On 2026-12-26 the operator accepted
+[ADR 034](../adr/034_typescript_same_class_private_this_calls.md) in recorded
+message #49721, satisfying the decision prerequisite for Stage 2.

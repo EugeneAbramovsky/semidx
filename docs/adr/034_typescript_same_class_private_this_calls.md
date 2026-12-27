@@ -1,10 +1,10 @@
 ---
 title: "Resolve TypeScript same-class private this.method calls"
 doc_type: "adr"
-lifecycle: "active"
-status: "proposed"
+lifecycle: "accepted"
+status: "accepted"
 agent_action: "reference_for_context"
-updated: "2026-12-23"
+updated: "2026-12-26"
 ---
 
 # 034: Resolve TypeScript Same-Class Private `this.method` Calls
@@ -38,6 +38,8 @@ narrow `CALLS` fact rule (Rule 5) in `frontend.typescript`, verified against
 [the Plan 043 Stage 0 baseline](../reports/043_focused_impact_queries_and_typescript_receiver_calls_progress.md#stage-0-freeze-the-baseline-and-rule).
 
 ## Decision
+
+The operator accepted this decision on 2026-12-26 in recorded message #49721.
 
 ### Rule 5: Same-Class Private `this.name(...)` Instance Method Calls
 

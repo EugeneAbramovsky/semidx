@@ -53,4 +53,4 @@ The status column repeats each record's frontmatter `status`;
 | [031](031_resolve_zig_container_qualified_and_typed_receiver_calls.md) | accepted | Resolve Zig Container-Qualified And Typed Receiver Calls |
 | [032](032_add_minimal_typescript_frontend.md) | accepted | Add A Minimal TypeScript Frontend |
 | [033](033_distribute_static_binaries_for_several_platforms.md) | accepted | Distribute Static Binaries For Several Platforms |
-| [034](034_typescript_same_class_private_this_calls.md) | proposed | Resolve TypeScript Same-Class Private `this.method` Calls |
+| [034](034_typescript_same_class_private_this_calls.md) | accepted | Resolve TypeScript Same-Class Private `this.method` Calls |
