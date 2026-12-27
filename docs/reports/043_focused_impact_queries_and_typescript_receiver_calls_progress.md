@@ -96,8 +96,7 @@ Executed in an isolated temporary directory outside all indexed repositories
 
 ## Stage 1: Compose A Bounded Impact Answer
 
-Status **implementation and replay complete, independent acceptance blocked**
-(2026-12-26). See the review below.
+Stage 1 accepted at `7d9fcf9` after two review fix cycles (2026-12-26).
 
 ### Implementation And Verification
 
@@ -349,3 +348,52 @@ Verification commands and outcomes:
 | `zig build --summary all` | Passed (`22/22 steps succeeded`) |
 | `zig build test-mcp --summary all` | Passed (`20/20 steps succeeded; 144/145 tests passed (1 skipped)`) |
 | `zig build test --summary all` | Passed (`31/31 steps succeeded; 15/15 tests passed`) |
+
+#### Independent Re-review And Stage 1 Acceptance
+
+Accepted revision `7d9fcf9` for Stage 1 after two completed fix cycles.
+The same stdio reproductions confirmed both regressions on `b3e6f23` and
+the corrections on `7d9fcf9`.
+
+- A valid 300-character TypeScript name still sets `locator.truncated: true`
+  and returns its fitting incoming fact, with
+  `omitted_by_budget.incoming_facts: 0`. The 240-character control returns
+  the same number of facts with a complete locator.
+- Frozen C1 at 128 bytes previously advertised 2,312 bytes and needed
+  another retry. The fix advertises 2,353 bytes and returns the full
+  two-hop proof on the first retry. A neighboring fixture with a
+  quoted file name and a multibyte identifier also returned the whole proof
+  after one retry at the advertised budget.
+- The `7bbe3b7` archive replay reproduced all four graph outcomes, their
+  recorded structured byte counts, and one preflight scan per impact request.
+  C1 matches the whole legacy proof. C3 at 1,800 bytes still reports the
+  omitted witness. A missing 4,096-byte name still reports truncation and
+  exhaustion, with a 572-byte structured result in the independent fixture.
+  A source edit caused a stale refusal, followed by the changed result after
+  sync and recovery of the original result after restore.
+- With `--allow-evidence-text`, the found, negative, unavailable, and
+  missing impact responses contain no `source_text` in either representation.
+  `semidx_find_definitions` still returns source evidence as the positive
+  control.
+
+Independent verification with Zig `0.17.1` passed formatting,
+`zig build test-mcp --summary all` (20/20 steps),
+`zig build test --summary all` (31/31 steps), and
+`zig build --summary failures`. Some steps reused Zig's cache. The
+preview gate passed in the initial Stage 1 review and remains a final
+candidate check under Plan 043.
+
+| Criterion | Score | Evidence |
+| --- | --- | --- |
+| Semantic correctness | 2 | Whole proof parity, scoped negatives, and metadata-only impact responses. |
+| Supported coverage | 2 | Four frozen cases, a 300-character locator, and the 240-character control. |
+| Incremental equivalence | 2 | Stale refusal, synchronized edit and restore, and the Stage 1 fresh-index comparison. |
+| Failure handling | 2 | Tagged omissions, bounded locator echo, and a successful first proof retry. |
+| Fix root cause | 2 | Locator truncation is applied after list selection, and retry sizing includes escaped locator growth. |
+| Fix before and after | 2 | Both prior failures reproduced on the earlier executable and cleared on the reviewed revision. |
+| Fix neighboring counterexample | 2 | The quoted path and multibyte identifier fit on retry, and the shorter locator stays complete. |
+| Fix positive control | 2 | Default-budget replay and the definition lookup source-text opt-in retain their original behavior. |
+
+Plan 043 remains in progress. Stage 2 still requires acceptance of
+[ADR 034](../adr/034_typescript_same_class_private_this_calls.md), which is
+`proposed`.
