@@ -96,7 +96,8 @@ Executed in an isolated temporary directory outside all indexed repositories
 
 ## Stage 1: Compose A Bounded Impact Answer
 
-Status: **completed** (2026-12-26).
+Status **implementation and replay complete, independent acceptance blocked**
+(2026-12-26). See the review below.
 
 ### Implementation And Verification
 
@@ -141,3 +142,54 @@ target-name-preferring `unresolved_example` directly surfaced `start` at
 `vscode/src/extension.ts:86` with `unresolved_example_matched_target_name: true`.
 The Stage 1 debug binary took `2,335.2 ms` for initial `semidx_sync` (debug
 build, unoptimized).
+
+### Independent Stage 1 Review
+
+Reviewed revision `2a13020`, including code commit `90eb1e7`. Acceptance is
+**blocked**, with zero review fix cycles completed.
+
+1. **P2, open.** The response budget can be reported as available after the
+   tool exceeds it or omits evidence. On frozen case C3,
+   `max_response_bytes: 1800` produces `no_path` and
+   `unresolved_example_omitted: true` with `budget_exhausted: false`.
+   With an indexed `probe.ts` and a missing target with a 4,096-byte name,
+   `max_response_bytes: 128` emits 4,568 structured bytes and again reports
+   `budget_exhausted: false`. The unresolved-target branch writes the locator
+   with no budget check, and the negative witness omission does not update
+   the shared budget state
+   ([locator and budget handling](../../src/mcp/tools.zig#L3299),
+   [witness handling](../../src/mcp/tools.zig#L3365)).
+   Bound locator output and mark evidence omitted for budget reasons in the
+   shared budget state. Cover both cases over stdio.
+2. **P2, open.** The [MCP reference](../mcp/local_preview.md#focused-impact)
+   promises that impact responses contain no source text. With the source-text
+   startup opt-in, impact renders resolved definitions, incoming facts and
+   candidate mentions via the shared renderer that adds `source_text`
+   ([locator rendering](../../src/mcp/tools.zig#L3160),
+   [shared renderer](../../src/mcp/tools.zig#L1198)).
+   The default has source text disabled. Keep the documented metadata-only
+   behavior and add an opt-in regression case at the MCP boundary.
+
+Independent checks used Zig `0.17.1`. `zig fmt --check build.zig build.zig.zon
+src tests`, `zig build test-mcp --summary all` (20/20 steps), and
+`zig build test --summary all` (31/31 steps) passed, with some test results
+reused from the Zig cache. `zig build preview-gate --summary failures`
+exited successfully, including the repository-copy recovery check at 32
+one-shot and 32 sticky allocation failure points. A stdio replay using a
+fresh `git archive 7bbe3b7`
+confirmed all four outcomes, the whole two-hop proof for C1, the `start`
+example for C2, and four preflight scans versus one in each case. It also
+confirmed invalid-path and stale-graph refusals. An independent TypeScript
+edit probe removed the only call to a target. After sync, `no_path` and zero
+incoming calls matched a fresh index. Restoring the call recovered the
+original result and source state.
+
+| Criterion | Score | Evidence |
+| --- | --- | --- |
+| Semantic correctness | 1 | Exact proof and scoped negatives on the frozen cases, with the two MCP response contract discrepancies above. |
+| Supported coverage | 2 | Four frozen cases plus the committed locator, ambiguity, and whole-proof stdio tests. |
+| Incremental equivalence | 2 | Stale refusal, sync, fresh-index comparison, and restore on the targeted TypeScript fixture. |
+| Failure handling | 1 | Invalid locators and drift are refused. Byte-budget exhaustion can be reported inconsistently. |
+
+Stage 2 also requires accepted [ADR 034](../adr/034_typescript_same_class_private_this_calls.md).
+Its status at review is `proposed`.
