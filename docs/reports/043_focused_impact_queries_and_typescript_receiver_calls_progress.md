@@ -239,3 +239,67 @@ Verification commands and outcomes:
 | `zig build --summary all` | Passed (`22/22 steps succeeded`) |
 | `zig build test-mcp --summary all` | Passed (`20/20 steps succeeded; 142/143 tests passed (1 skipped)`) |
 | `zig build test --summary all` | Passed (`31/31 steps succeeded; 13/13 tests passed`) |
+
+#### Independent Re-review
+
+Reviewed fix `b3e6f23` on checkout `88f3a52`. One review fix cycle is
+complete. Both original findings are fixed. Stage 1 acceptance remains
+**blocked** by two regressions in the budget fix.
+
+- C3 with `max_response_bytes: 1800` reports `no_path`,
+  `unresolved_example_omitted: true`, `budget_exhausted: true`, and
+  `omitted_by_budget.unresolved_example: 1`. A missing 4,096-byte name at a
+  128-byte budget sets `locator.truncated` and `budget_exhausted`. The
+  structured result was 572 bytes including metadata and hints.
+- With source evidence enabled on a synthetic fixture, `semidx_impact`
+  omits `source_text` for a found path, a negative witness, an unavailable
+  unit, and a missing locator, including in the text fallback.
+  `semidx_find_definitions` still returns recorded text on the same server.
+
+New confirmed findings:
+
+1. **P2, open.** Truncating the echoed locator suppresses incoming facts
+   when they fit. In `probe.ts`, define a TypeScript function whose name is
+   300 ASCII characters and call it once from another function. A target-only
+   `semidx_impact` with `max_response_bytes: 32000` resolves the function
+   and reports one incoming call, yet returns an empty `incoming_facts`
+   array and counts one omitted fact in a response under 2,000 bytes. The
+   pre-fix build and `semidx_references` return the call. A 240-character
+   control also returns it. The locator cap sets the same flag that stops
+   list rendering ([locator echo](../../src/mcp/tools.zig#L3146),
+   [item admission](../../src/mcp/tools.zig#L527)). Record locator truncation
+   without stopping admission of later items that fit.
+2. **P2, open.** The proof retry hint can provide a budget too small for its
+   own proof. On frozen C1, query `rebuild` to `levels` with
+   `max_response_bytes: 128`. The pre-fix build suggests 2,353 bytes and
+   the proof fits on that retry. The fix suggests 2,312 bytes and the retry
+   returns `response_limit_reached` again. It then suggests 2,353 bytes
+   and the whole two-hop proof fits. The reported minimum uses the size of
+   the budget-dependent locator echo, which grows on retry
+   ([budget calculation](../../src/mcp/tools.zig#L3373),
+   [retry hint](../../src/mcp/tools.zig#L3466)). Compute the retry budget
+   against a stable prefix and test that one retry with the advertised
+   value can return the whole proof.
+
+Independent verification used Zig `0.17.1`. Formatting, `zig build test-mcp
+--summary all` (20/20 steps), `zig build test --summary all` (31/31 steps),
+and `zig build --summary failures` passed. Some build steps used cached
+results. A fresh `git archive 7bbe3b7` replay reproduced all four
+default-budget outcomes, the same whole C1 proof as the legacy call, one
+preflight scan per request, and the structured byte counts recorded above.
+Both new findings were compared with the cached executable used for the
+initial review. The preview gate was run during the initial review.
+
+| Implementation criterion | Score | Evidence |
+| --- | --- | --- |
+| Semantic correctness | 1 | The four frozen outcomes agree, with two remaining response-contract defects. |
+| Supported coverage | 1 | Ordinary fixtures pass, while a valid long locator loses a known incoming fact. |
+| Incremental equivalence | 2 | Initial Stage 1 edit and fresh-index evidence still applies to the unchanged graph and preflight code. |
+| Failure handling | 1 | The original omission is reported, while the advertised retry budget can still be too small. |
+
+| Fix criterion | Budget | Source text |
+| --- | --- | --- |
+| Root cause | 2, original omission and echo are accounted for | 2, source text disabled before rendering |
+| Before and after | 2, both original budget reproductions report exhaustion | 2, the same fixture emits impact source text only before the fix |
+| Neighboring counterexample | 0, valid long locators and small proof budgets regress | 2, negative and unavailable results remain metadata-only |
+| Positive control | 2, the four default-budget cases remain intact | 2, definition lookup preserves the explicit opt-in |
