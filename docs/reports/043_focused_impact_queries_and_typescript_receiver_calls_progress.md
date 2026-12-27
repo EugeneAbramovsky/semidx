@@ -612,3 +612,68 @@ Verification lanes:
 | `zig build test --summary all` | Passed (`31/31 steps succeeded; 327/327 tests passed`) |
 | `zig build --summary all` | Passed (`22/22 steps succeeded`) |
 | `zig build preview-gate --summary all` | Passed (`22/22 steps succeeded; 7/7 tests passed`; `dogfood` recovery over `154` units: `32` one-shot / `28` rebuilds, `32` sticky / `29` rebuilds) |
+
+### Stage 2 Follow-Up Fixes (Escaped Identifiers, Parenthesized Object, Scoped Alias Shadowing)
+
+Status: **implemented, awaiting independent re-review** (2026-12-26). Base: `641e70d`. Commit: `61928f4`.
+
+1. **ECMAScript identifier escapes (`const self = this; Object.assign(s\u0065lf, ...)`).**
+   Added `decodeJsIdentifier(arena, raw)` in `src/frontends/typescript.zig`
+   (zero-allocation fast path when no backslash is present; decodes `\uXXXX`
+   and `\u{...}` code points, rejecting surrogates and values above `0x10FFFF`).
+   Decoded names are used for `this`-alias declarations and lookups,
+   `Object`/`Reflect` receiver and method names, `prototype`, and
+   `mutated_properties` insertions/checks.
+2. **Parenthesized `Object`/`Reflect` receiver (`(Object)?.assign(this, ...)`).**
+   `isDynamicObjectMutationCall` now unwraps `fn_node.childByFieldName("object")`
+   with `unwrapMutationTarget` in addition to `raw_fn`, catching
+   `(Object)?.assign(this, ...)`, `((Object)).assign(this, ...)`, and
+   equivalent `Reflect` forms while preserving existing `Object.assign`,
+   `Object.assign?.`, and `Object?.assign` behavior.
+3. **Lexical scope tracking for `this` aliases.**
+   Replaced the flat per-method alias map with an explicit-stack forward
+   walker (`MutWalkFrame`, `AliasBinding`, `lookupIsThisAlias`) tracking
+   block scopes, `for`/`for-in`/`catch` scopes, `var` hoisting, `method_definition`
+   resets, `arrow_function` captures/parameters (parenthesized, single
+   unparenthesized, and escaped), and nested `function`/generator/`class`
+   boundaries. Shadowing `const self = {}` inside a nested block or taking a
+   `self` parameter in an arrow function no longer suppresses `CALLS / fact` on
+   `this.start()`, while an arrow capturing an outer `this` alias still blocks it.
+
+Added regressions and controls in `tests/vertical_slice_test.zig`:
+
+- Negatives (`unresolved`, `"dynamic mutation"`): `mut_self_esc_arg.ts`
+  (`Object.assign(s\u0065lf, ...)`), `mut_self_esc_decl.ts`
+  (`const s\u0065lf = this; Object.assign(self, ...)`), `mut_paren_obj_opt.ts`
+  (`(Object)?.assign(this, ...)`), `mut_paren_obj_dbl.ts`
+  (`((Object)).assign(this, ...)`), and `mut_self_arrow_cap.ts` (arrow
+  capturing outer `self`).
+- Positive controls (`CALLS / fact` to `start`): `shadowedBlock`,
+  `shadowedArrowParam` (including escaped `(s\u0065lf: object)`), and
+  `shadowedSingleArrow` (`self => ...`), alongside preserved `mutateOther`,
+  `unusedSelf`, and `siblingSelf`.
+- Edit-history parity cycles (`expectTypeScriptMatchesFresh` after every step):
+  add/remove `const self = this; Object.assign(s\u0065lf, { start: () => 2 })`
+  (`unresolved` → `fact`), add/remove `(Object)?.assign(this, { start: () => 2 })`
+  (`unresolved` → `fact`), and inner-block `const self = {}` shadowing (stays
+  `fact`).
+
+`clean_archive_7bbe3b7` replay confirmed all four frozen cases unchanged:
+`C1` (`found`, `2` hops, `59` inspected, `3,222 B`),
+`C2` (`found`, `1` hop `CALLS / fact` at `vscode/src/extension.ts:86`, `2`
+inspected, `2,441 B`, matching legacy `semidx_call_path`),
+`C3` (`no_path`, `145` inspected, `2,385 B`, `place(...)` unresolved),
+`C4` (`no_path`, `2` inspected, `2,974 B`, `0` false facts), and
+`this.backlogChanged()` (`line 46`) remaining `unresolved`.
+
+Verification lanes:
+
+| Command | Outcome |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Passed (`Zig version 0.17.1 matches semidx target`) |
+| `zig fmt --check build.zig build.zig.zon src tests` | Passed |
+| `zig build test-core -Dgrammars-dir=/nonexistent -Dtree-sitter-prefix=/nonexistent --summary all` | Passed (`9/9 steps succeeded; 7/7 tests passed`) |
+| `zig build test-mcp --summary all` | Passed (`20/20 steps succeeded; 144/145 tests passed (1 skipped)`) |
+| `zig build test --summary all` | Passed (`31/31 steps succeeded; 327/327 tests passed`) |
+| `zig build --summary all` | Passed (`22/22 steps succeeded`) |
+| `zig build preview-gate --summary all` | Passed (`22/22 steps succeeded; 7/7 tests passed`; `dogfood` recovery over `154` units: `32` one-shot / `28` rebuilds, `32` sticky / `29` rebuilds) |
