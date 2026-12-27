@@ -12381,6 +12381,12 @@ test "TypeScript same-class private this.name calls resolve only under ADR 034 R
     try tree.write("mut_paren_obj_opt.ts", "class M18 { private start(): number { return 1; } req(): number { (Object)?.assign(this, { start: () => 2 }); return this.start(); } }\n");
     try tree.write("mut_paren_obj_dbl.ts", "class M19 { private start(): number { return 1; } req(): number { ((Object)).assign(this, { start: () => 2 }); return this.start(); } }\n");
     try tree.write("mut_self_arrow_cap.ts", "class M20 { private start(): number { return 1; } req(): number { const self = this; const f = (patch: object) => Object.assign(self, patch); f({ start: () => 2 }); return this.start(); } }\n");
+    try tree.write("mut_self_block_assign.ts", "class M21 { private start(): number { return 1; } req(): number { let self: M21; { self = this; } Object.assign(self, { start: () => 2 }); return this.start(); } }\n");
+    try tree.write("mut_self_block_sub.ts", "class M22 { private start(): number { return 1; } req(): number { let self: M22; { self = this; } const k = \"start\"; (self as any)[k] = () => 2; return this.start(); } }\n");
+    try tree.write("mut_self_switch_case.ts", "class M23 { private start(): number { return 1; } req(): number { switch (1 as number) { case 1: const self = this; Object.assign(self, { start: () => 2 }); break; } return this.start(); } }\n");
+    try tree.write("mut_self_switch_default.ts", "class M24 { private start(): number { return 1; } req(): number { switch (1 as number) { default: const self = this; Object.assign(self, { start: () => 2 }); } return this.start(); } }\n");
+    try tree.write("mut_self_if_var.ts", "class M25 { private start(): number { return 1; } req(): number { if (true) var self: any = this; Object.assign(self, { start: () => 2 }); return this.start(); } }\n");
+    try tree.write("mut_self_arrow_fwd.ts", "class M26 { private start(): number { return 1; } req(): number { let self: M26 | undefined; const mutate = () => { if (self) Object.assign(self, { start: () => 2 }); }; self = this; mutate(); return this.start(); } }\n");
 
     // Positive controls for non-mutating alias, unrelated Object.assign target,
     // nested block shadowing, and arrow parameter shadowing.
@@ -12420,6 +12426,25 @@ test "TypeScript same-class private this.name calls resolve only under ADR 034 R
         \\    const self = this;
         \\    const h = self => Object.assign(self, { start: () => 2 });
         \\    h({});
+        \\    return this.start();
+        \\  }
+        \\  shadowedSwitchCase(): number {
+        \\    const self = this;
+        \\    switch (1 as number) {
+        \\      case 1:
+        \\        const self = {};
+        \\        Object.assign(self, { start: () => 2 });
+        \\        break;
+        \\    }
+        \\    return this.start();
+        \\  }
+        \\  shadowedBlockReassign(): number {
+        \\    const self = {};
+        \\    {
+        \\      let self: any = {};
+        \\      self = this;
+        \\    }
+        \\    Object.assign(self, { start: () => 2 });
         \\    return this.start();
         \\  }
         \\}
@@ -12504,6 +12529,12 @@ test "TypeScript same-class private this.name calls resolve only under ADR 034 R
     try expectTsMethodCall(&snap, "mut_paren_obj_opt.ts", "M18", "req", "start", null, "dynamic mutation");
     try expectTsMethodCall(&snap, "mut_paren_obj_dbl.ts", "M19", "req", "start", null, "dynamic mutation");
     try expectTsMethodCall(&snap, "mut_self_arrow_cap.ts", "M20", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_self_block_assign.ts", "M21", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_self_block_sub.ts", "M22", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_self_switch_case.ts", "M23", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_self_switch_default.ts", "M24", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_self_if_var.ts", "M25", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_self_arrow_fwd.ts", "M26", "req", "start", null, "dynamic mutation");
 
     // Non-mutating alias, unrelated Object.assign target, and shadowed inner bindings still resolve.
     try expectTsMethodCall(&snap, "pos_alias_ctrl.ts", "AliasCtrl", "mutateOther", "start", .{ "AliasCtrl", "start" }, "");
@@ -12511,6 +12542,8 @@ test "TypeScript same-class private this.name calls resolve only under ADR 034 R
     try expectTsMethodCall(&snap, "pos_alias_ctrl.ts", "AliasCtrl", "shadowedBlock", "start", .{ "AliasCtrl", "start" }, "");
     try expectTsMethodCall(&snap, "pos_alias_ctrl.ts", "AliasCtrl", "shadowedArrowParam", "start", .{ "AliasCtrl", "start" }, "");
     try expectTsMethodCall(&snap, "pos_alias_ctrl.ts", "AliasCtrl", "shadowedSingleArrow", "start", .{ "AliasCtrl", "start" }, "");
+    try expectTsMethodCall(&snap, "pos_alias_ctrl.ts", "AliasCtrl", "shadowedSwitchCase", "start", .{ "AliasCtrl", "start" }, "");
+    try expectTsMethodCall(&snap, "pos_alias_ctrl.ts", "AliasCtrl", "shadowedBlockReassign", "start", .{ "AliasCtrl", "start" }, "");
 
     // Reloadable callback parameter remains unresolved.
     const lp = snap.findDefinition("reload.ts", "layoutPoints").?;
@@ -12584,6 +12617,52 @@ test "TypeScript same-class private this.name calls stay identical to a fresh in
         \\  request(): number {
         \\    const self = this;
         \\    { const self = {}; Object.assign(self, { start: () => 2 }); }
+        \\    return this.start();
+        \\  }
+        \\}
+        \\
+    ;
+    const mutated_block_assign =
+        \\class Base {}
+        \\class Worker {
+        \\  private start(): number { return 1; }
+        \\  request(): number {
+        \\    let self: Worker;
+        \\    { self = this; }
+        \\    Object.assign(self, { start: () => 2 });
+        \\    return this.start();
+        \\  }
+        \\}
+        \\
+    ;
+    const mutated_switch_case =
+        \\class Base {}
+        \\class Worker {
+        \\  private start(): number { return 1; }
+        \\  request(): number {
+        \\    switch (1 as number) {
+        \\      case 1:
+        \\        const self = this;
+        \\        Object.assign(self, { start: () => 2 });
+        \\        break;
+        \\    }
+        \\    return this.start();
+        \\  }
+        \\}
+        \\
+    ;
+    const shadowed_switch_ok =
+        \\class Base {}
+        \\class Worker {
+        \\  private start(): number { return 1; }
+        \\  request(): number {
+        \\    const self = this;
+        \\    switch (1 as number) {
+        \\      case 1:
+        \\        const self = {};
+        \\        Object.assign(self, { start: () => 2 });
+        \\        break;
+        \\    }
         \\    return this.start();
         \\  }
         \\}
@@ -12718,6 +12797,51 @@ test "TypeScript same-class private this.name calls stay identical to a fresh in
     try tree.write("worker.ts", shadowed_block_ok);
     _ = try tree.rescan();
     try expectTypeScriptMatchesFresh(&tree, "shadowed inner block self keeps fact");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", .{ "Worker", "start" }, "");
+    }
+
+    try tree.write("worker.ts", mutated_block_assign);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "outer-binding block assignment mutation added");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", null, "dynamic mutation");
+    }
+
+    try tree.write("worker.ts", base_ok);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "outer-binding block assignment mutation removed");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", .{ "Worker", "start" }, "");
+    }
+
+    try tree.write("worker.ts", mutated_switch_case);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "switch case alias mutation added");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", null, "dynamic mutation");
+    }
+
+    try tree.write("worker.ts", base_ok);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "switch case alias mutation removed");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", .{ "Worker", "start" }, "");
+    }
+
+    try tree.write("worker.ts", shadowed_switch_ok);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "shadowed switch case self keeps fact");
     {
         var snap = try tree.index.publish();
         defer snap.deinit();
