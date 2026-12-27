@@ -4,7 +4,7 @@ doc_type: "reference"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-09-28"
+updated: "2026-12-26"
 ---
 
 # Product Adoption Strategy
@@ -85,6 +85,31 @@ call for every question. Tool latency includes the read preflight.
 
 The strongest adoption signal is an agent choosing `semidx_context` before
 manual grep/read on cold start or impact analysis.
+
+### Context Cost And Response Budgets
+
+Give the agent a compact starting point and let it request details as needed.
+Keep common multi-step queries in the local server when it can return a useful
+answer with verifiable evidence. This follows guidance for tools used by coding
+agents. [Efficient tool responses](https://www.anthropic.com/research/writing-tools-for-agents#optimizing-tool-responses-for-token-efficiency) ·
+[Programmatic tool calling](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)
+
+Keep server search work and response size independently bounded. Make omitted
+evidence and incomplete searches visible, with a way to narrow or continue where
+available. [MCP response limits](../mcp/local_preview.md#response-budget) ·
+[ADR 027 on search and proof bounds](../adr/027_explain_impact_with_bounded_call_paths.md)
+
+On four frozen AISymphony cases, `semidx_impact` preserved the graph outcomes
+while reducing four calls and four preflight scans to one each. Structured
+results were 39%–48% smaller than with separate definition, call-path, and
+incoming reference lookups. [Plan 043 replay](../reports/043_focused_impact_queries_and_typescript_receiver_calls_progress.md#aisymphony-7bbe3b7-stage-1-replay-clean_archive_7bbe3b7)
+
+Evaluate input tokens per successfully completed task when the client exposes
+them. Measure wire bytes, model-visible content, and tokens independently. MCP
+recommends a text copy for compatibility, so measure how real clients handle it
+before changing the fallback. [Plan 017 client measurements](../plans/017_adoption_baseline_and_priority_selection.md#stage-3-client-visibility-and-bounded-memory-history) ·
+[MCP structured content](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content) ·
+[Follow-up 010](../followups/010_mcp_text_fallback_client_measurement.md)
 
 ## Product Requirements For Adoption
 
