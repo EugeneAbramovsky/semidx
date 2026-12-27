@@ -202,3 +202,90 @@ was verified, committed, built with `-Doptimize=ReleaseFast`, and frozen:
 
 Freeze rule: do not modify or rebuild `<IMMUTABLE_DRIVER_BIN>` until all local
 Stage 2 (`probe`, `replay`) and Stage 3 (`memory` pilot + measured) runs finish.
+
+## Stage 2: Local Capacity Probe And Canonical Replay
+
+Status: **local scripted `probe` and `replay` completed (`hadoop-edit` RSS cap reproduced); 24 paired agent sessions `blocked`** (2026-12-27).
+
+Both runs used the frozen server `<IMMUTABLE_SERVER_BIN>` (`f99ce8b`, SHA-256
+`63b1ab8fa14f914c7da3368d20e2416eced9c5cf3870763571cd631b2a607b2e`) and the
+frozen driver `<IMMUTABLE_DRIVER_BIN>` (`9abac53`, SHA-256
+`3a019fa620fcef722d592fab04d5c5697ec3cc45537ea5f51b4ab66afaefe58f`), protocol
+era `2026-07-28`, `detail: "compact"`, `max_response_bytes: 32000`. Raw logs
+stay local; sanitized JSON summaries are committed under
+`docs/reports/017_adoption_baseline/`.
+
+### Local Probe (`stage2_probe_summary.json`)
+
+| Corpus | Classification | Censored | Units (total / current / pending) | `repo_map` seen / total (pages) | `analysis_failed` | Sync ms | Peak server RSS | RSS samples (missing) | Exit |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: |
+| `petclinic` | `complete` | `none` | `50 / 50 / 0` (`java: 50`) | `50 / 50` (`1`) | `0` | `43` | `32 KiB` | `1 (0)` | `0` |
+| `dubbo` | `complete` | `none` | `4,050 / 4,050 / 0` (`java: 4,050`) | `4,050 / 4,050` (`5`) | `0` | `4,449` | `225.5 MiB` | `22 (0)` | `0` |
+| `hadoop` | `complete` | `none` | `12,941 / 12,938 / 3` (`java: 12,624, ts: 313, py: 4`) | `12,941 / 12,941` (`13`) | `3` | `39,716` | `1,132.8 MiB` | `206 (0)` | `0` |
+| `camel` | `measurement_censored` | `startup_timeout` | `n/a` | `0 / null` (`0`) | `n/a` | `180,008` | `777.0 MiB` | `718 (0)` | killed |
+| `semidx` | `complete` | `none` | `154 / 151 / 3` (`zig: 104`, fixtures: `50`) | `154 / 154` (`1`) | `3` | `392` | `37.5 MiB` | `2 (0)` | `0` |
+
+Notes:
+- `camel` hit the `180 s` startup budget during initial `semidx_sync`; per Plan
+  017 Stage 2, a time-cut probe stays inconclusive (`measurement_censored`) and
+  does **not** confirm the `20,000`-unit diagnostic limit.
+- `petclinic`, `dubbo`, `hadoop`, and `semidx` all reported `working_copy: in_sync`
+  and complete `repo_map` pagination with `0` missing RSS samples.
+- Graph totals: `petclinic` `212` defs / `2,122` assertions (`791` fact, `1,331`
+  unresolved); `dubbo` `29,531` defs / `245,975` assertions (`108,812` fact,
+  `137,163` unresolved); `hadoop` `124,942` defs / `1,343,912` assertions
+  (`488,590` fact, `855,322` unresolved); `semidx` `2,799` defs / `23,691`
+  assertions (`10,691` fact, `13,000` unresolved).
+
+### Fresh-Process Startup Probes (`stage2_replay_summary.json`)
+
+| Corpus | `n` | Failed | Startup-to-full-health `p50` | `p95` | Peak server RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `petclinic` | `3` | `0` | `30.4 ms` | `35.4 ms` | `32 KiB` |
+| `dubbo` | `3` | `0` | `4,260.2 ms` | `4,283.4 ms` | `219.0 MiB` |
+| `hadoop` | `3` | `0` | `38,576.4 ms` | `40,006.2 ms` | `1,118.3 MiB` |
+| `semidx` | `3` | `0` | `372.6 ms` | `388.7 ms` | `45.6 MiB` |
+
+All four replay roots stayed below Stage 4 Rule 5's `60 s` startup threshold.
+
+### Canonical 12-Card Replay (`stage2_replay_summary.json` + Repeat)
+
+| Card | `n` | Failed | Censored | Seq `p50` | Seq `p95` | Peak server RSS | Edit ID / state OK | Truncated ops |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | --- | --- |
+| `petclinic-locate` | `30` | `0` | `none` | `4.64 ms` | `5.40 ms` | `32 KiB` | — | `0` |
+| `petclinic-impact` | `30` | `0` | `none` | `4.71 ms` | `5.03 ms` | `32 KiB` | — | `0` |
+| `petclinic-edit` | `30` | `0` | `none` | `5.62 ms` | `6.91 ms` | `32 KiB` | `true / true` | `0` |
+| `dubbo-locate` | `30` | `0` | `none` | `397.43 ms` | `401.63 ms` | `223.2 MiB` | — | `0` |
+| `dubbo-impact` | `30` | `0` | `none` | `400.35 ms` | `429.39 ms` | `224.8 MiB` | — | `0` |
+| `dubbo-edit` | `30` | `0` | `none` | `419.97 ms` | `457.00 ms` | **`1,785.0 MiB`** | `true / true` | `0` |
+| `hadoop-locate` | `30` | `0` | `none` | `1,264.96 ms` | `1,318.17 ms` | `1,139.6 MiB` | — | `0` |
+| `hadoop-impact` | `30` | `0` | `none` | `1,275.24 ms` | `1,281.37 ms` | `1,132.3 MiB` | — | `0` |
+| `hadoop-edit` | `3` | `0` | **`server_rss_cap_exceeded`** | `1,415.72 ms` | `1,430.10 ms` | **`4,107.7 MiB`** | `true / true` | `context_after_edit: 3/3` |
+| `hadoop-edit` (repeat) | `4` | `0` | **`server_rss_cap_exceeded`** | `1,423 ms` | `1,444 ms` | **`4,308.3 MiB`** | `true / true` | `context_after_edit: 4/4` |
+| `semidx-locate` | `30` | `0` | `none` | `16.15 ms` | `16.44 ms` | `56.3 MiB` | — | `0` |
+| `semidx-impact` | `30` | `0` | `none` | `16.43 ms` | `16.71 ms` | `56.3 MiB` | — | `0` |
+| `semidx-edit` | `30` | `0` | `none` | `20.36 ms` | `20.79 ms` | `63.5 MiB` | `true / true` | `0` |
+
+Key Stage 2 findings:
+- **Reproduced product RSS-cap hit (Stage 4 Rule 2):** `hadoop-edit` exceeded
+  the `4 GiB` (`4,294,967,296` B) server RSS ceiling `H` in both the main
+  replay (`n=3` measured / `8` edit+restore cycles, peak `4,107.7 MiB`) and the
+  confirmation repeat (`n=4` measured / `9` edit+restore cycles, peak
+  `4,308.3 MiB`).
+- **Repeated edit-cycle RSS growth on `dubbo-edit`:** both independent blocks
+  grew from flat `~223 MiB` baseline (`dubbo-locate`/`dubbo-impact`) to
+  `1,732.9 MiB` (peak `1,784.6 MiB`) and `1,733.3 MiB` (peak `1,785.0 MiB`)
+  over `20` edit+restore cycles each (`~75 MiB` per edit+restore pair).
+- **`semidx-edit`** grew modestly (`56.3 MiB` → `63.5 MiB`).
+- **Preflight cost:** per-op `p50` is flat within each corpus regardless of
+  query type (`dubbo` `~99–101 ms`, `hadoop` `~314–321 ms`, `semidx`
+  `~4.0–4.3 ms`), with `semidx_sync_after_edit` `p50` at `119.0 ms` (`dubbo`)
+  and `446.9 ms` (`hadoop`). All completed roots stayed below Rule 5's `1 s`
+  read and `3 s` sequence/changed-sync budgets.
+- **Edit identity and restoration:** all four edit cards preserved target
+  entity IDs and restored baseline `source_state_id` (`true / true`); all
+  disposable corpus working trees verified clean after replay.
+- **Truncation:** `hadoop-edit` `semidx_context_after_edit` truncated on every
+  measured call (`3/3` main, `4/4` repeat) at `max_response_bytes: 32000`.
+- **Sampling note:** `petclinic` cards completed in `~0.3–0.5 s`, so the
+  `250 ms` RSS sampler recorded `32 KiB` peak and `0` at initial spawn.

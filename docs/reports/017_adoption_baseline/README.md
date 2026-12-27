@@ -15,6 +15,9 @@ Lifecycle and workflow status are owned by the companion progress log:
 | `edits.json` | `017-edits-v1` | Exact body-only edit records for all four `edit` cards: root-relative path, initial SHA-256, byte offset, delete length, replacement UTF-8 bytes, final SHA-256, and inverse operation. |
 | `001_prompts.md` | Narrative (YAML frontmatter) | Frozen shared prompt, manual suffix, assisted suffix, and exact task questions for the six paired cards. |
 | `002_client_profiles.md` | Narrative (YAML frontmatter) | Installed client versions, isolation requirements, consent scope, and blocked-lane status for real MCP clients. |
+| `stage2_probe_summary.json` | `017-probe-summary-v1` | Sanitized Stage 2 local capacity/completeness probe results across all five corpora on the frozen server and driver. |
+| `stage2_replay_summary.json` | `017-replay-summary-v1` | Sanitized Stage 2 local startup and canonical 12-card replay metrics (including per-op quantiles, truncation counts, RSS, and edit checks). |
+| `stage2_hadoop_edit_repeat_summary.json` | `017-replay-summary-v1` | Single confirmation repeat reproducing the `hadoop-edit` `4 GiB` server RSS cap hit. |
 | `memory_calibration.json` | `017-memory-calibration-v1` | Stage 3 pilot timings, formula inputs, and derived cycle count `N` (written after calibration and before measured memory runs). |
 | `runs.jsonl` | JSONL | Sanitized per-operation/per-session records (written during Stages 2–3). |
 | `scores.csv` | CSV | Per-session TP/FP/FN, outcome classifications, and timing/byte accounting (written during Stage 2). |
@@ -27,7 +30,7 @@ Lifecycle and workflow status are owned by the companion progress log:
   bytes sampled every 250 ms for the server child PID (separate from driver RSS).
 - No absolute host paths, home-directory paths, temporary-directory paths,
   raw session logs, credentials, or full upstream source files are committed here. Use
-  `<LOCAL_ROOTS_JSON>` and `<IMMUTABLE_SERVER_BIN>` placeholders in committed
-  commands and records.
+  `<LOCAL_ROOTS_JSON>`, `<IMMUTABLE_SERVER_BIN>`, and `<IMMUTABLE_DRIVER_BIN>`
+  placeholders in committed commands and records.
 - Machine-readable inputs are reconstructed from the pinned upstream Git commits
   plus these committed manifests and recipes.
