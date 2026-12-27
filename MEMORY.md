@@ -178,13 +178,13 @@ documents that own history, rationale, and evidence.
   BFS in `src/mcp/call_path.zig` charged per raw outgoing candidate
   ([ADR 027](docs/adr/027_explain_impact_with_bounded_call_paths.md),
   [Plan 032](docs/plans/032_bounded_call_paths_for_impact_analysis.md)).
-  Outcomes are `found`, a scoped `no_path` that may cite one reached unresolved
-  call, `search_limit_reached`, and `response_limit_reached` with the exact
-  proof size; `next_step` guides the retry. Endpoint ids need the
-  `snapshot.token` that `semidx_find_definitions` returns: a per-process MAC of
-  the revision, refused after a publication or restart. The qualified candidate
-  budget is 100,000. `--call-path-max-candidates` can only lower it. No result
-  carries source text.
+  Endpoint ids require `snapshot.token` from `semidx_find_definitions`.
+  Qualified budget: 100,000 (`--call-path-max-candidates` lowers only).
+  Experimental `semidx_impact` ([Plan 043](docs/plans/043_focused_impact_queries_and_typescript_receiver_calls.md)
+  Stage 1) composes locator lookup, incoming facts (`CALLS` first),
+  `candidate_unresolved_mentions`, and the same BFS in one preflight scan
+  without `snapshot.token`; full `semidx_health` exposes `preflight_scans` and
+  `call_path: {enabled, candidate_budget}`. No result carries source text.
 - MCP results return graph values only by default, with per-claim resolution,
   freshness, and producer (`semantic_contract_version: null`), plus
   `snapshot.source_state_id` and `working_copy.status`; every graph-reading tool

@@ -384,7 +384,7 @@ defaults, and maxima the server validates.
 
 | Tool | Arguments (defaults) | Returns |
 | --- | --- | --- |
-| `semidx_health` | `detail` (`compact` or `full`) | Product version, root, snapshot revision, refresh recovery state (`recovery`: rebuild count, a rebuilt index awaiting publication, a rebuild still needed), unit counts by analysis state and language, entity and assertion counts, per-language parser availability and declared coverage, diagnostic counts, the last scan outcome, whether evidence text is enabled, and `updates` (see [Updates](#updates)). `full` adds `closed_roots`: for `kotlin` and `clojure`, whether the opt-in is `enabled` and each configured root of the published snapshot as `closed` or `open`. An open root carries a `reason` (`root_unavailable`, `unit_budget`, `scan_diagnostic`, `omitted_directory`, `java_input`, `pending_or_stale_unit` or `unclosed_unit`, first applicable in that order) and, when one is known, the byte-least root-relative `reason_path` behind it. A change on disk shows only after `semidx_sync` publishes it. |
+| `semidx_health` | `detail` (`compact` or `full`) | Product version, root, snapshot revision, refresh recovery state (`recovery`: rebuild count, a rebuilt index awaiting publication, a rebuild still needed), unit counts by analysis state and language, entity and assertion counts, per-language parser availability and declared coverage, diagnostic counts, the last scan outcome, whether evidence text is enabled, and `updates` (see [Updates](#updates)). `full` adds `preflight_scans`, `call_path` (`enabled`, `candidate_budget`), and `closed_roots`: for `kotlin` and `clojure`, whether the opt-in is `enabled` and each configured root of the published snapshot as `closed` or `open`. An open root carries a `reason` (`root_unavailable`, `unit_budget`, `scan_diagnostic`, `omitted_directory`, `java_input`, `pending_or_stale_unit` or `unclosed_unit`, first applicable in that order) and, when one is known, the byte-least root-relative `reason_path` behind it. A change on disk shows only after `semidx_sync` publishes it. |
 | `semidx_outline` | `path_prefix` (a directory; omitted for the root), `language`, `limit` (100, max 1000 entries), `max_response_bytes`, `cursor` | The directories and files directly under `path_prefix`, sorted by name, with counts and no definitions. See [Outline](#outline). |
 | `semidx_repo_map` | `path_prefix`, `language`, `limit` (100, max 1000 files), `definitions_per_file` (50, max 500), `detail` (`compact`), `max_response_bytes`, `cursor` | Units sorted by path, each with its analysis state, diagnostic counts, and top-level definitions (definitions with an empty container path), plus the number of nested definitions. `path_prefix` is a plain string prefix of unit paths. `compact` gives each unit's `id`, `path`, `language`, and `analysis`, and each definition's `id`, `role`, `name`, `freshness`, and `range` lines; `full` gives the unit's revisions and entity id and each definition as an entity with its `evidence`. |
 | `semidx_find_definitions` | `name`, `path`, `language`, `role`, `freshness` (`current`), `resolution` (`any`), `limit` (50, max 500), `max_response_bytes`, `cursor` | Definitions matching every given filter, each with its existence claim's resolution, producer, and freshness. `snapshot.token` binds the returned ids to this snapshot and process for `semidx_call_path`. |
@@ -393,6 +393,7 @@ defaults, and maxima the server validates.
 | `semidx_sync` | none | Idempotent scan/compare/publish ([ADR 014](../adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md) D3): scans the root, compares its source-state identity with the published snapshot's, and either leaves the snapshot untouched (`changed: false`) or reconciles and publishes once (`changed: true`). Same result shape as `semidx_refresh`. |
 | `semidx_refresh` | none | A compatibility alias for `semidx_sync` over the same operation, keeping its historical field names: `previous_revision`, `entity_ids_preserved` (false when this call published an index rebuilt after a failure), the scan outcome (unchanged, changed, renamed, added, removed, analyzed, ambiguous renames, invalidated), unit counts, and diagnostic counts — plus `changed`, `snapshot.source_state_id`, and `working_copy` (see below). |
 | `semidx_call_path` | `from_entity_id`, `to_entity_id`, `snapshot_token` (all required); `max_hops` (omitted: no hop bound); `max_response_bytes` | One shortest chain of current fact `CALLS` from the first definition to the second, with every hop's call site and producer, or a scoped negative, a work-limit stop, or a proof too large for the response budget. See [Call Paths](#call-paths). |
+| `semidx_impact` (experimental) | `target` (required `{path, name, line?}`), `from` (optional `{path, name, line?}`), `max_hops`, `limit` (50, max 500), `mention_limit` (50, max 500), `max_response_bytes` | Single-request bounded impact answer over one preflight-checked snapshot without a separate `semidx_find_definitions` or `snapshot.token` round-trip. Returns locator lookup outcomes, bounded incoming current facts (`CALLS` before `REFERENCES`), `candidate_unresolved_mentions`, and, when both locators resolve, the internal shortest-path proof or negative witness. See [Focused Impact](#focused-impact). |
 | `semidx_rank_context` (experimental, only when `--enable-jev-ranking` consent is complete) | `query`; `entity_id`, `name` (with optional `path`/`language`), or `path`; `freshness` (`current`), `direction` (`both`), `depth` (1, max 3), `relationship_limit` (50, max 500), `candidate_limit` (20, max 32), `max_response_bytes` | The same focus and candidate selection as `semidx_context`, plus a `ranking` block: `kind: "approximate_projection"`, `status` (`"ranked"` or `"unavailable"`), provider/model/destination/category provenance, and a `ranking.probability`/`ranking.original_position` per candidate. Every selected candidate is always present; only order and the `ranking` block ever depend on the provider. Absent from `tools/list` and rejected as an unknown tool when ranking is not enabled. See [ADR 013](../adr/013_optional_jev_ranking_projection.md) and [Plan 015](../plans/015_optional_jev_ranking_projection.md). |
 
 `freshness` is `current`, `stale`, or `any`. `resolution` is `any`, `fact`,
@@ -422,10 +423,10 @@ over the same files with different `--kotlin-closed-root` lists or
 `--clojure-closed-root` values report the same `source_state_id` and can publish
 different Kotlin or Clojure facts. `semidx_outline`,
 `semidx_repo_map`, `semidx_find_definitions`, `semidx_references`,
-`semidx_context`, and `semidx_rank_context` run this comparison as a
+`semidx_context`, `semidx_call_path`, `semidx_impact`, and `semidx_rank_context` run this comparison as a
 fail-closed preflight (ADR 014 D4) immediately before answering: a match
 (`status: "in_sync"`) is the only way to reach a successful result from one of
-them, so `working_copy.status` in a successful result from these six is
+them, so `working_copy.status` in a successful result from these tools is
 always `"in_sync"`; a mismatch or scan failure returns a tool error naming
 `semidx_sync` as the next step instead (see [Errors](#errors)) and renders no
 graph data. `semidx_health` runs the same comparison but never fails closed:
@@ -822,6 +823,55 @@ question with a hop bound only when the two hop counts together fit that bound:
 two segments of two hops each are a four-hop route, so after a work-limit stop
 under `max_hops: 2` the bounded question stays undetermined. Claiming a
 shortest path needs a `found` result for the original pair.
+
+## Focused Impact
+
+`semidx_impact` (experimental, offered whenever call-path search is enabled)
+composes path-qualified endpoint lookup, incoming current facts, unresolved
+candidate mentions, and the existing call-path search into **one**
+preflight-checked request over the published snapshot, with no caller-supplied
+`snapshot.token` or second scan:
+
+```json
+{"target":{"path":"src/example.ts","name":"changed"},"from":{"path":"src/main.ts","name":"entry"}}
+```
+
+**Locators.** Each locator takes an exact, normalized root-relative `path`
+(rejecting absolute paths, backslashes, `.` / `..` segments, empty segments,
+and trailing slashes as invalid input), an exact definition `name`, and an
+optional 1-based `line` inside the declaration range to disambiguate same-name
+definitions in one unit. Outcomes are:
+
+- `resolved`: the unique live, current definition in a current unit, rendered
+  with compact entity metadata;
+- `not_found`: with `reason` `unit_not_indexed` or `no_matching_definition`;
+- `ambiguous`: bounded `candidates` (up to 20, ordered by location) with
+  `candidates_total` and `candidates_truncated`;
+- `unavailable`: the unit exists but its analysis is not `current`, with
+  `unit_analysis` and bounded `diagnostics` (up to 5).
+
+**Incoming facts and candidates.** For a resolved `target`, `incoming_facts`
+returns bounded incoming current `fact` assertions (`limit` 50, max 500),
+placing direct `CALLS` ahead of `REFERENCES`, reporting `incoming_calls_total`,
+`incoming_references_total`, `incoming_facts_total`, and
+`incoming_facts_truncated`. Repeated entity metadata is deduplicated to
+`{"id": …}` while keeping distinct call sites. `candidate_unresolved_mentions`
+(`mention_limit` 50, max 500) lists same-language current `unresolved` claims
+matching `target.name` byte for byte (`CALLS` before `REFERENCES`), each marked
+`candidate: true` with its explanation; candidates never establish an edge
+([ADR 003](../adr/003_reject_name_match_assertions.md)).
+
+**Call path.** When `from` is present and both locators resolve to distinct
+definitions, `call_path` runs the same BFS rules and candidate budget as
+`semidx_call_path` (reported in `semidx_health` `detail: "full"` under
+`call_path` alongside `preflight_scans`). A fitting proof is emitted whole
+before supplementary lists are filled; otherwise `response_limit_reached`
+reports `required_path_bytes`. On `no_path`, `unresolved_example` prefers a
+reached unresolved call whose designator name equals `target.name` within the
+same budget, reporting `unresolved_example_matched_target_name`.
+
+`budget_exhausted`, `omitted_by_budget`, and `narrowing_hints` report section
+truncation. Like `semidx_call_path`, `semidx_impact` emits no source text.
 
 ## Source Text
 

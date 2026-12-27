@@ -176,6 +176,9 @@ constructs it covers and what the result or refusal means.
 When adding or changing a capability, verify the documented discovery path
 in the default configuration and in the relevant enabled or unavailable
 configurations. The discovery response and actual availability must agree.
+For `semidx_call_path` and experimental `semidx_impact`, full `semidx_health`
+exposes effective `call_path` availability (`enabled`, `candidate_budget`) and
+`preflight_scans` alongside `tools/list`.
 
 ## Requirements Still To Specify
 

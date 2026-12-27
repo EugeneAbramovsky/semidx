@@ -4,7 +4,7 @@ doc_type: "progress_log"
 lifecycle: "active"
 status: "in_progress"
 agent_action: "reference_for_context"
-updated: "2026-12-23"
+updated: "2026-12-26"
 ---
 
 # 043: Focused Impact Queries And TypeScript Receiver Calls Progress
@@ -93,3 +93,51 @@ Executed in an isolated temporary directory outside all indexed repositories
   `semidx_impact` and `semidx_call_path`, while keeping `this.backlogChanged()`,
   `C3` (`place(...)`), and `C4` (`backlogChanged` Elixir-to-TypeScript event)
   unresolved with `0` false facts.
+
+## Stage 1: Compose A Bounded Impact Answer
+
+Status: **completed** (2026-12-26).
+
+### Implementation And Verification
+
+- Code commit: `90eb1e7` (*Implement experimental semidx_impact MCP query (Plan 043 Stage 1)*) in `src/mcp/call_path.zig`, `src/mcp/tools.zig`, `src/mcp/root.zig`, `tests/mcp_call_path_test.zig`, and `tests/mcp_smoke_test.zig`.
+- Added experimental `semidx_impact` (`target` required `{path, name, line?}`, `from` optional `{path, name, line?}`, `max_hops`, `limit`, `mention_limit`, `max_response_bytes`), reusing the single preflight scan per request (`preflight_scans` and `call_path: {enabled, candidate_budget}` exposed in full `semidx_health`), deduplicating repeated entity metadata while preserving distinct call sites, prioritizing `CALLS` before `REFERENCES`, labeling `candidate_unresolved_mentions` as `candidate: true`, preferring target-name-matching `unresolved_example` on `no_path`, and enforcing whole-proof byte budgets.
+- Updated `docs/mcp/local_preview.md`, `docs/spec/capability_matrix.md`, `SPEC.md`, and `MEMORY.md` to match the implemented discovery and tool surface.
+- Plan model recommendations commit: `c1b63cc` (*Add Stage 1 and Stage 2 model recommendations to Plan 043*).
+
+Exact commands and outcomes:
+
+| Command | Outcome |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Passed (`Zig version 0.17.1 matches semidx target`) |
+| `zig fmt --check build.zig build.zig.zon src tests` | Passed |
+| `zig build test-mcp --summary all` | Passed (`20/20 steps succeeded; 140/141 tests passed (1 skipped)`) |
+| `zig build --summary all` | Passed (`22/22 steps succeeded`) |
+| `zig build test --summary all` | Passed (`31/31 steps succeeded; 11/11 tests passed`) |
+
+### `AISymphony` `7bbe3b7` Stage 1 Replay (`clean_archive_7bbe3b7`)
+
+By 2026-12-26 the live `AISymphony` checkout had advanced from `7bbe3b7` to
+`0056991` (clean working tree), so the frozen Stage 1 replay ran against a
+fresh `git archive 7bbe3b7` extraction (`source_state_id`:
+`af2521b3df23fa37d891d35247027dae6f2c6b104285de59476cc88220889073`, `147`
+current units: `89` Elixir, `58` TypeScript) using the debug `zig-out/bin/semidx-mcp`
+Stage 1 binary (`call_path: {enabled: true, candidate_budget: 100000}`).
+Because `semidx_health` itself increments `preflight_scans` once, each
+`semidx_impact` call accounted for `1` preflight scan (`delta 2 - 1`).
+
+| Case | `0.2.0` baseline (calls / scans / bytes) | Stage 1 `semidx_impact` (calls / scans / bytes) | Stage 1 outcome & parity | Context time |
+| --- | --- | --- | --- | --- |
+| `C1` (`rebuild` → `levels`) | `3` / `3` / `3,849 B` (path only); `4` / `4` / `5,324 B` (with incoming refs) | `1` / `1` / `3,222 B` | `found`, `2` hops, `59` inspected, `1` incoming `CALLS / fact`, `0` candidate mentions, `budget_exhausted: false` | `8.2 ms` |
+| `C2` (`Backend.request` → `Backend.start`) | `4` / `4` / `4,987 B` | `1` / `1` / `2,787 B` | `no_path`, `10` inspected, `unresolved_example` `{name: "start"}` at line `86` (`unresolved_example_matched_target_name: true`), `1` candidate mention, `budget_exhausted: false` | `7.7 ms` |
+| `C3` (`rebuild` → `positions`) | `4` / `4` / `4,546 B` | `1` / `1` / `2,385 B` | `no_path`, `145` inspected, `unresolved_example` `{name: "has"}` at line `194` (`unresolved_example_matched_target_name: false`), `0` incoming facts, `0` candidate mentions, `budget_exhausted: false` | `8.0 ms` |
+| `C4` (`notify` → `registerBacklog`) | `4` / `4` / `5,090 B` | `1` / `1` / `2,974 B` | `no_path`, `2` inspected, `1` incoming `CALLS / fact`, `0` candidate mentions, `budget_exhausted: false` | `7.7 ms` |
+
+Across all four frozen cases, `semidx_impact` reduced graph-reading calls and
+preflight scans from `4` (`3` path-only) to **`1`**, reduced structured
+response bytes by **39%–48%**, required no `snapshot.token` round-trip, and
+preserved exact graph parity with the `0.2.0` baseline. On `C2`, the
+target-name-preferring `unresolved_example` directly surfaced `start` at
+`vscode/src/extension.ts:86` with `unresolved_example_matched_target_name: true`.
+The Stage 1 debug binary took `2,335.2 ms` for initial `semidx_sync` (debug
+build, unoptimized).
