@@ -54,3 +54,4 @@ The status column repeats each record's frontmatter `status`;
 | [032](032_add_minimal_typescript_frontend.md) | accepted | Add A Minimal TypeScript Frontend |
 | [033](033_distribute_static_binaries_for_several_platforms.md) | accepted | Distribute Static Binaries For Several Platforms |
 | [034](034_typescript_same_class_private_this_calls.md) | accepted | Resolve TypeScript Same-Class Private `this.method` Calls |
+| [035](035_answer_references_in_lines_and_count_tests_apart.md) | accepted | Answer References In Lines And Count Tests Apart |

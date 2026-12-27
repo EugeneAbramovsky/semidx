@@ -27,8 +27,18 @@ which hold the install steps, supported platforms, upgrade notes, and checksums.
   lexical `this` scope and without observed property mutation
   ([ADR 034](docs/adr/034_typescript_same_class_private_this_calls.md)).
 
+- `--test-path <path>` names files or directories that hold test code besides
+  those told by role, directory, or file name. Full `semidx_health` reports the
+  rule as `test_code`.
+
 ### Changed
 
+- `semidx_references` answers in lines by default (`detail: "lines"`), one
+  `path:line caller` per place, and lists the candidates when several files
+  define the name. Claims from test code are left out and counted; `tests:
+  "include"` or `"only"` lists them. A client that reads objects passes
+  `detail: "compact"`
+  ([ADR 035](docs/adr/035_answer_references_in_lines_and_count_tests_apart.md)).
 - `scripts/semidx-mcp.sh` runs the installed `semidx-mcp` release by default
   (keeping `--installed` for compatibility) and runs `<checkout>/zig-out/bin/semidx-mcp`
   only when `--dev` is given for that `semidx` checkout itself.

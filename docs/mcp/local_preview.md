@@ -161,6 +161,7 @@ zig build mcp -- --root .                  # source build through the build syst
 | `--root <dir>` | Directory to index. Default: the current directory. Result paths are relative to it and `/`-separated. |
 | `--kotlin-closed-root <dir>` | Repeatable opt-in: a directory relative to `--root` (`.` for the whole root) that holds one independent source-only Kotlin/JVM compilation. You assert that its Kotlin files, the Kotlin stdlib and the JDK are the compilation's only inputs: no generated or Java sources, friend modules, compiler plugins or other libraries. semidx reads no build file and does not check this. Inside such a root, Kotlin signature types, bare top-level calls and calls on typed parameters can become cross-file facts ([ADR 023](../adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md), [capability matrix](../spec/capability_matrix.md#kotlin)). A directory the scan skips inside a root, such as `build`, `target`, `.cache` or `.git`, keeps that root open, because the compiler reads it: the root's lookups stay unresolved and name the directory. Name a source directory without any skipped descendants. A root of `.` with a skipped `.git` directory stays open. An absolute path, a `..` segment, an overlap, a duplicate, a symbolic link, an excluded directory, or a directory missing at startup stops startup with exit status 1 and names the reason on stderr. Changing the roots takes a new process. |
 | `--clojure-closed-root <dir>` | Opt-in, at most once: a directory relative to `--root` (`.` for the whole root) that you assert is the only project source entry on the Clojure classpath, with the standard Clojure runtime and JDK and no alternate `.cljc` or AOT resources, generated declarations, or custom loading. semidx reads no build file and does not check this. Inside it, `(alias/name ...)` in an ordinary `defn` can become a cross-file fact to the one public fixed-arity `defn` of the required namespace's `.clj` resource ([ADR 028](../adr/028_clojure_aliased_calls_within_a_closed_source_root.md), [capability matrix](../spec/capability_matrix.md#clojure)). An absolute path, a `..` segment, a symbolic link, an excluded directory, or a directory missing at startup stops startup with exit status 1 and names the reason on stderr; giving it twice is a usage error. Changing it takes a new process. |
+| `--test-path <path>` | Repeatable: a file or directory relative to `--root` that holds test code besides the places told by convention. `semidx_references` counts claims from test code apart. See [Lines And Tests](#lines-and-tests). Default: none. |
 | `--allow-evidence-text` | Opt-in: include the source text producers recorded as evidence for each claim, at most 400 bytes per claim. Off by default. See [Source Text](#source-text). |
 | `--call-path-max-candidates <n>` | Lower the [call path](#call-paths) candidate budget from its qualified default of 100,000 to `n`, at least 1. A larger value is a usage error. |
 | `--version` | Print `semidx-mcp <product version>` to stdout and exit. |
@@ -295,7 +296,7 @@ Read this before registering semidx with a client that uses a hosted model.
 Call `semidx_sync` first, every session and after every edit: it is what makes
 every later call's `in_sync` trustworthy rather than assumed. Then discover
 progressively: learn where to look, then open a small map, then ask focused
-questions. Every step uses the default compact
+questions. Every step uses its default
 [detail level](#detail-levels-and-budgets) and response budget.
 
 `semidx_sync` and every call after it are dependent calls, not independent
@@ -384,11 +385,11 @@ defaults, and maxima the server validates.
 
 | Tool | Arguments (defaults) | Returns |
 | --- | --- | --- |
-| `semidx_health` | `detail` (`compact` or `full`) | Product version, root, snapshot revision, refresh recovery state (`recovery`: rebuild count, a rebuilt index awaiting publication, a rebuild still needed), unit counts by analysis state and language, entity and assertion counts, per-language parser availability and declared coverage, diagnostic counts, the last scan outcome, whether evidence text is enabled, and `updates` (see [Updates](#updates)). `full` adds `preflight_scans`, `call_path` (`enabled`, `candidate_budget`), and `closed_roots`: for `kotlin` and `clojure`, whether the opt-in is `enabled` and each configured root of the published snapshot as `closed` or `open`. An open root carries a `reason` (`root_unavailable`, `unit_budget`, `scan_diagnostic`, `omitted_directory`, `java_input`, `pending_or_stale_unit` or `unclosed_unit`, first applicable in that order) and, when one is known, the byte-least root-relative `reason_path` behind it. A change on disk shows only after `semidx_sync` publishes it. |
+| `semidx_health` | `detail` (`compact` or `full`) | Product version, root, snapshot revision, refresh recovery state (`recovery`: rebuild count, a rebuilt index awaiting publication, a rebuild still needed), unit counts by analysis state and language, entity and assertion counts, per-language parser availability and declared coverage, diagnostic counts, the last scan outcome, whether evidence text is enabled, and `updates` (see [Updates](#updates)). `full` adds `preflight_scans`, `call_path` (`enabled`, `candidate_budget`), `test_code` (the rule behind `tests` of `semidx_references`, and the units under each `--test-path`), and `closed_roots`: for `kotlin` and `clojure`, whether the opt-in is `enabled` and each configured root of the published snapshot as `closed` or `open`. An open root carries a `reason` (`root_unavailable`, `unit_budget`, `scan_diagnostic`, `omitted_directory`, `java_input`, `pending_or_stale_unit` or `unclosed_unit`, first applicable in that order) and, when one is known, the byte-least root-relative `reason_path` behind it. A change on disk shows only after `semidx_sync` publishes it. |
 | `semidx_outline` | `path_prefix` (a directory; omitted for the root), `language`, `limit` (100, max 1000 entries), `max_response_bytes`, `cursor` | The directories and files directly under `path_prefix`, sorted by name, with counts and no definitions. See [Outline](#outline). |
 | `semidx_repo_map` | `path_prefix`, `language`, `limit` (100, max 1000 files), `definitions_per_file` (50, max 500), `detail` (`compact`), `max_response_bytes`, `cursor` | Units sorted by path, each with its analysis state, diagnostic counts, and top-level definitions (definitions with an empty container path), plus the number of nested definitions. `path_prefix` is a plain string prefix of unit paths. `compact` gives each unit's `id`, `path`, `language`, and `analysis`, and each definition's `id`, `role`, `name`, `freshness`, and `range` lines; `full` gives the unit's revisions and entity id and each definition as an entity with its `evidence`. |
 | `semidx_find_definitions` | `name`, `path`, `language`, `role`, `freshness` (`current`), `resolution` (`any`), `limit` (50, max 500), `max_response_bytes`, `cursor` | Definitions matching every given filter, each with its existence claim's resolution, producer, and freshness. `snapshot.token` binds the returned ids to this snapshot and process for `semidx_call_path`. |
-| `semidx_references` | `entity_id`, or `name` with optional `path`/`language`; `direction` (`incoming`), `freshness` (`current`), `resolution` (`any`), `limit` (100, max 1000), `mention_limit` (50, max 500), `detail` (`compact`), `max_response_bytes`, `cursor` | The target definitions (at most 50, on every page), the `REFERENCES`/`CALLS` relationships into them (`incoming`) or out of them (`outgoing`), and `unresolved_mentions` (see below). A call is one occurrence and is listed once. `compact` renders each target once, with its existence claim, and names a relationship end that is a target by `id` alone; `full` renders both ends of every relationship. |
+| `semidx_references` | `entity_id`, or `name` with optional `path`/`language`; `direction` (`incoming`), `freshness` (`current`), `resolution` (`any`), `limit` (100, max 1000), `mention_limit` (50, max 500), `detail` (`lines`), `tests` (`count`), `max_response_bytes`, `cursor` | The target definitions (at most 50, on every page), the `REFERENCES`/`CALLS` relationships into them (`incoming`) or out of them (`outgoing`), and `unresolved_mentions` (see below). A call is one occurrence and is listed once. `lines` renders one string per place, and answers a name that several files define with its candidates; `tests` says what becomes of claims from test code (see [Lines And Tests](#lines-and-tests)). `compact` renders each target once, with its existence claim, and names a relationship end that is a target by `id` alone; `full` renders both ends of every relationship. |
 | `semidx_context` | `entity_id`, `name` (with optional `path`/`language`), or `path` alone for a source unit; `freshness` (`current`), `direction` (`both`), `depth` (1, max 3), `relationship_limit` (50, max 500, per direction), `diagnostic_limit` (50, max 500), `detail` (`compact`), `max_response_bytes` | Up to 10 focus entities, each with its unit's analysis state, incoming and outgoing relationships of every kind (only those `direction` includes), the unit's diagnostics, and the entity's last identity event. `compact` names the focus end of each relationship by `id` alone and renders the other end, resolutions, producers, evidence, and diagnostics without their full fields; `full` renders them all. `depth` 2 or 3 adds a [traversal](#traversal). |
 | `semidx_sync` | none | Idempotent scan/compare/publish ([ADR 014](../adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md) D3): scans the root, compares its source-state identity with the published snapshot's, and either leaves the snapshot untouched (`changed: false`) or reconciles and publishes once (`changed: true`). Same result shape as `semidx_refresh`. |
 | `semidx_refresh` | none | A compatibility alias for `semidx_sync` over the same operation, keeping its historical field names: `previous_revision`, `entity_ids_preserved` (false when this call published an index rebuilt after a failure), the scan outcome (unchanged, changed, renamed, added, removed, analyzed, ambiguous renames, invalidated), unit counts, and diagnostic counts — plus `changed`, `snapshot.source_state_id`, and `working_copy` (see below). |
@@ -500,7 +501,7 @@ graph values behind both levels are the same.
   `freshness`, `evidence`): it carries no `existence`, `extension`, or entity
   revisions. For a definition's existence claim, producer, and resolution, use
   `semidx_find_definitions` or `semidx_context`.
-- **`compact`** (the default) renders a subset of the same fields under the
+- **`compact`** (the default, except in `semidx_references`) renders a subset of the same fields under the
   same names and JSON types, with one exception: a definition listed by
   `semidx_repo_map` carries `range` directly instead of `evidence`, because
   its unit is the file it is listed under. Under `--allow-evidence-text` its
@@ -535,7 +536,7 @@ resolution or producer. The evidence-text opt-in applies at both levels.
 | `semidx_outline` | `limit`, `max_response_bytes` |
 | `semidx_repo_map` | `detail`, `limit`, `definitions_per_file`, `max_response_bytes` |
 | `semidx_find_definitions` | `limit`, `max_response_bytes` |
-| `semidx_references` | `detail`, `limit`, `mention_limit`, `target_limit` (50), `max_response_bytes` |
+| `semidx_references` | `detail`, `tests`, `limit`, `mention_limit`, `target_limit` (50), `max_response_bytes` |
 | `semidx_context` | `detail`, `direction`, `depth`, `relationship_limit`, `diagnostic_limit`, `focus_limit` (10), `max_response_bytes` |
 
 Budgets select whole items before rendering. A result is never cut in the
@@ -547,6 +548,48 @@ This section and the five below own the preview terms *outline*, *response
 budget*, *narrowing hint*, *cursor*, and *traversal*. They are MCP output
 mechanics: none of them changes what the graph records or what a query
 selects.
+
+### Lines And Tests
+
+`semidx_references` answers with `detail: "lines"` unless asked otherwise
+([ADR 035](../adr/035_answer_references_in_lines_and_count_tests_apart.md)).
+Every item of its lists is one string:
+
+| List | Line |
+| --- | --- |
+| `targets`, `candidates` | `path:first-last name (role, id 12)` |
+| `relationships`, incoming | `path:line caller` |
+| `relationships`, outgoing | `path:line -> callee callee-path:line` |
+| `unresolved_mentions` | `path:line writer -> name [1: reason]`, then `[1]` for the same reason |
+
+`line_format` names the producer an unmarked line speaks for: such a line is a
+current `CALLS` fact. What differs stands in brackets: `references`,
+`unresolved target_entity`, `approximate 0.8`, `stale`, `by <producer>`, and
+`to id 12` when the answer is about several definitions of one file. A caller
+outside any definition is `(top level)`. Source text is not rendered in lines,
+also with `--allow-evidence-text`.
+
+A name that several files define is answered with `ambiguous_name: true` and
+`candidates`, code before tests, and with no relationship list. Repeat the call
+with the `path` or `entity_id` of the one you mean. `compact` and `full` answer
+for all of them at once.
+
+`tests` works at every `detail`:
+
+- `count` (the default) leaves claims made from test code out and reports how
+  many as `relationships_omitted_in_tests` and
+  `unresolved_mentions_omitted_in_tests`; the totals do not include them. Claims
+  about a definition that is itself test code are listed;
+- `include` lists them with the rest;
+- `only` lists nothing else.
+
+Test code is what a frontend records with the role `test`, what lies under a
+directory `test`, `tests`, `Tests`, or `__tests__` or a source set such as
+`src/commonTest`, what has a test's file name (`*_test.exs`, `test_*.py`,
+`*.spec.ts`, `*Test.java`, and so on), and what `--test-path` names. It is a
+convention of this server, not a graph claim. `semidx_health` with
+`detail: "full"` lists it as `test_code`; a configured place with 0 units is
+most likely a typo.
 
 ### Outline
 

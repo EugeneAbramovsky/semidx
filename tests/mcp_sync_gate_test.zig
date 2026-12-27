@@ -107,7 +107,7 @@ test "habit loop gate: sync-trust profile proves the trust contract end to end" 
     const original_range = found.get("definitions").?.array.items[0].object.get("evidence").?.object.get("range").?.object;
     const original_end_line = original_range.get("end_line").?.integer;
 
-    _ = try gate.call(7, "semidx_references", try std.fmt.allocPrint(arena, "{{\"entity_id\":{d}}}", .{unit03_id}));
+    _ = try gate.call(7, "semidx_references", try std.fmt.allocPrint(arena, "{{\"detail\":\"compact\",\"entity_id\":{d}}}", .{unit03_id}));
     _ = try gate.call(8, "semidx_context", "{\"name\":\"unit03Value\"}");
 
     // -- branch-switch-shaped batch: one unit changed, one removed, one added -

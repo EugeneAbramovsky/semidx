@@ -46,6 +46,9 @@ pub const Options = struct {
     /// Opt-in: the one root-relative directory the operator asserts is the
     /// only project source entry on the Clojure classpath (ADR 028).
     clojure_closed_root: ?[]const u8 = null,
+    /// `--test-path`: normalized root-relative files and directories that hold
+    /// test code besides those told by convention (test_code.zig).
+    test_paths: []const []const u8 = &.{},
     /// Validated Jev ranking outbound consent (ADR 013 D2), or null when
     /// `--enable-jev-ranking` was absent or consent was incomplete. Never
     /// carries the API key: its value is read and checked for presence in
@@ -69,7 +72,8 @@ const instructions = "semidx answers from an in-memory semantic graph of the con
     "Results carry paths and ranges, not source text. Call semidx_sync first, every session and after every edit: every " ++
     "other graph-reading tool fails closed instead of answering when the working copy does not match the published " ++
     "snapshot. Then start orientation with semidx_outline, then semidx_repo_map for one path_prefix; " ++
-    "when a result is cut, follow its narrowing_hints. semidx_refresh remains a compatible alias for semidx_sync.";
+    "when a result is cut, follow its narrowing_hints. For the callers of a definition give semidx_references its name and path; " ++
+    "a name alone answers with the candidates when several files define it. semidx_refresh remains a compatible alias for semidx_sync.";
 
 /// How long a client may cache the tool list and discovery result. The tool
 /// set is fixed for the lifetime of the binary.
@@ -413,6 +417,7 @@ pub const Server = struct {
             .evidence_text = self.options.evidence_text,
             .cursor_key = self.cursor_key,
             .call_path = self.options.call_path,
+            .test_paths = self.options.test_paths,
         };
 
         // ADR 014 D4-D5: every graph-reading tool and semidx_health run a
@@ -1310,7 +1315,7 @@ test "tool results carry resolution, freshness, producer, and the snapshot revis
     const reparsed = try std.json.parseFromSliceLeaky(std.json.Value, arena, text, .{});
     try testing.expectEqual(structured.get("total").?.integer, reparsed.object.get("total").?.integer);
 
-    const refs = try h.callTool(arena, "semidx_references", "{\"name\":\"greeting\"}");
+    const refs = try h.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"greeting\"}");
     const relationships = refs.object.get("structuredContent").?.object.get("relationships").?.array.items;
     try testing.expectEqual(@as(usize, 1), relationships.len);
     const call = relationships[0].object;
@@ -1518,7 +1523,7 @@ test "compact context keeps every claim's resolution, producer, and freshness; f
     // The other list tools name the limits they applied.
     const found = (try h.callTool(arena, "semidx_find_definitions", "{\"limit\":3}")).object.get("structuredContent").?.object;
     try testing.expectEqual(@as(i64, 3), found.get("budget").?.object.get("limit").?.integer);
-    const refs = (try h.callTool(arena, "semidx_references", "{\"name\":\"greeting\"}")).object.get("structuredContent").?.object;
+    const refs = (try h.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"greeting\"}")).object.get("structuredContent").?.object;
     try testing.expectEqual(@as(i64, 100), refs.get("budget").?.object.get("limit").?.integer);
     try testing.expectEqual(@as(i64, 50), refs.get("budget").?.object.get("target_limit").?.integer);
 }
@@ -1532,7 +1537,7 @@ test "compact references render each target once and keep every claim's resoluti
     try h.init(false, "const std = @import(\"std\");\n\npub fn shout() void {\n    std.debug.print(\"x\", .{});\n    loud();\n}\n\nfn loud() void {}\n");
     defer h.deinit();
 
-    const compact_result = try h.callTool(arena, "semidx_references", "{\"name\":\"shout\",\"direction\":\"both\"}");
+    const compact_result = try h.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"shout\",\"direction\":\"both\"}");
     const compact_bytes = h.out.written().len;
     const compact = compact_result.object.get("structuredContent").?.object;
     const compact_text = compact_result.object.get("content").?.array.items[0].object.get("text").?.string;
@@ -1593,7 +1598,7 @@ test "compact references render each target once and keep every claim's resoluti
     try testing.expect(fact_to_loud and unresolved_print);
 
     // Incoming: the caller is rendered, the listed target is its id.
-    const incoming = (try h.callTool(arena, "semidx_references", "{\"name\":\"loud\"}")).object.get("structuredContent").?.object;
+    const incoming = (try h.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"loud\"}")).object.get("structuredContent").?.object;
     const call = incoming.get("relationships").?.array.items[0].object;
     try testing.expectEqualStrings("shout", call.get("source").?.object.get("name").?.string);
     try testing.expectEqual(@as(usize, 1), call.get("target").?.object.get("entity").?.object.count());
@@ -1621,6 +1626,130 @@ test "compact references render each target once and keep every claim's resoluti
         if (resolution.get("method") != null) full_method = true;
     }
     try testing.expect(full_explanation and full_method);
+}
+
+/// The strings of one list of a result.
+fn lineItems(arena: std.mem.Allocator, result: std.json.ObjectMap, list: []const u8) ![]const []const u8 {
+    const items = result.get(list).?.array.items;
+    const lines = try arena.alloc([]const u8, items.len);
+    for (items, lines) |item, *line| line.* = item.string;
+    return lines;
+}
+
+test "references answer in lines that mark only what is not a current fact" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var h: Harness = undefined;
+    try h.init(false, "const std = @import(\"std\");\n\npub fn shout() void {\n    std.debug.print(\"x\", .{});\n    loud();\n}\n\nfn loud() void {}\n");
+    defer h.deinit();
+
+    const outgoing = (try h.callTool(arena, "semidx_references", "{\"name\":\"shout\",\"direction\":\"both\"}")).object.get("structuredContent").?.object;
+    const lines_bytes = h.out.written().len;
+    try testing.expect(std.mem.endsWith(u8, outgoing.get("line_format").?.string, "recorded as a fact by frontend.zig"));
+    const id = std.mem.indexOf(u8, (try lineItems(arena, outgoing, "targets"))[0], "(function, id ").?;
+    try testing.expectEqualStrings("extra.zig:3-6 shout ", (try lineItems(arena, outgoing, "targets"))[0][0..id]);
+    try testing.expectEqualDeep(@as([]const []const u8, &.{ "extra.zig:4 -> std.debug.print [unresolved target_entity]", "extra.zig:5 -> loud extra.zig:8" }), try lineItems(arena, outgoing, "relationships"));
+    try testing.expectEqualStrings("lines", outgoing.get("budget").?.object.get("detail").?.string);
+
+    const incoming = (try h.callTool(arena, "semidx_references", "{\"name\":\"loud\"}")).object.get("structuredContent").?.object;
+    try testing.expectEqualDeep(@as([]const []const u8, &.{"extra.zig:5 shout"}), try lineItems(arena, incoming, "relationships"));
+
+    _ = try h.callTool(arena, "semidx_references", "{\"name\":\"shout\",\"direction\":\"both\",\"detail\":\"compact\"}");
+    try testing.expect(lines_bytes * 3 < h.out.written().len * 2);
+}
+
+test "a name that several files define is answered with its candidates, code before tests" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var h: Harness = undefined;
+    try h.initUnits(false, &.{
+        .{ .path = "a_test.zig", .data = "fn ask() void {}\n" },
+        .{ .path = "b.zig", .data = "pub fn ask() void {}\n\npub fn run() void {\n    ask();\n}\n" },
+        .{ .path = "c.zig", .data = "pub fn ask() void {}\n" },
+    });
+    defer h.deinit();
+
+    const answer = (try h.callTool(arena, "semidx_references", "{\"name\":\"ask\"}")).object.get("structuredContent").?.object;
+    try testing.expect(answer.get("ambiguous_name").?.bool);
+    // An empty list would read as a definition nothing calls.
+    try testing.expect(answer.get("relationships") == null);
+    const candidates = try lineItems(arena, answer, "candidates");
+    try testing.expectEqual(@as(usize, 3), candidates.len);
+    for (candidates, [_][]const u8{ "b.zig:1 ask (function, id ", "c.zig:1 ask (function, id ", "a_test.zig:1 ask (function, id " }) |line, start| {
+        try testing.expectEqualStrings(start, line[0..start.len]);
+    }
+    try testing.expect(std.mem.endsWith(u8, candidates[2], ") [test]"));
+    try testing.expectEqual(@as(i64, 3), answer.get("candidates_total").?.integer);
+
+    // The path settles it, and the object forms answer for all of them.
+    const chosen = (try h.callTool(arena, "semidx_references", "{\"name\":\"ask\",\"path\":\"b.zig\"}")).object.get("structuredContent").?.object;
+    try testing.expectEqualDeep(@as([]const []const u8, &.{"b.zig:4 run"}), try lineItems(arena, chosen, "relationships"));
+    const all = (try h.callTool(arena, "semidx_references", "{\"name\":\"ask\",\"detail\":\"compact\"}")).object.get("structuredContent").?.object;
+    try testing.expectEqual(@as(i64, 3), all.get("targets_total").?.integer);
+}
+
+test "claims from test code are counted apart, listed on request, and always listed for test code itself" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var h: Harness = undefined;
+    try h.initUnits(false, &.{
+        .{ .path = "ask.py", .data = "def ask():\n    pass\n\n\ndef run():\n    ask()\n" },
+        .{ .path = "test_ask.py", .data = "from ask import ask\n\n\ndef helper():\n    pass\n\n\ndef test_ask():\n    ask()\n    helper()\n" },
+        .{ .path = "smoke.py", .data = "from ask import ask\n\n\ndef smoke():\n    ask()\n" },
+    });
+    defer h.deinit();
+
+    const Case = struct { arguments: []const u8, omitted: i64, calls: []const []const u8 };
+    const code = "ask.py:6 run";
+    const from_test = "test_ask.py:9 test_ask";
+    const from_smoke = "smoke.py:5 smoke";
+    for ([_]Case{
+        .{ .arguments = "{\"name\":\"ask\",\"path\":\"ask.py\"}", .omitted = 1, .calls = &.{ code, from_smoke } },
+        .{ .arguments = "{\"name\":\"ask\",\"path\":\"ask.py\",\"tests\":\"include\"}", .omitted = 0, .calls = &.{ code, from_smoke, from_test } },
+        .{ .arguments = "{\"name\":\"ask\",\"path\":\"ask.py\",\"tests\":\"only\"}", .omitted = 0, .calls = &.{from_test} },
+        .{ .arguments = "{\"name\":\"helper\"}", .omitted = 0, .calls = &.{"test_ask.py:10 test_ask"} },
+    }) |case| {
+        const answer = (try h.callTool(arena, "semidx_references", case.arguments)).object.get("structuredContent").?.object;
+        var calls: std.ArrayList([]const u8) = .empty;
+        for (try lineItems(arena, answer, "relationships")) |line| {
+            if (std.mem.indexOf(u8, line, "[references") == null) try calls.append(arena, line);
+        }
+        std.mem.sort([]const u8, calls.items, {}, struct {
+            fn less(_: void, a: []const u8, b: []const u8) bool {
+                return std.mem.lessThan(u8, a, b);
+            }
+        }.less);
+        try testing.expectEqualDeep(case.calls, calls.items);
+        const omitted = answer.get("relationships_omitted_in_tests").?.integer;
+        try testing.expect(if (case.omitted == 0) omitted == 0 else omitted >= case.omitted);
+    }
+
+    // What the operator configures counts as test code too, and health says so.
+    h.server.options.test_paths = &.{ "smoke.py", "absent" };
+    const answer = (try h.callTool(arena, "semidx_references", "{\"name\":\"ask\",\"path\":\"ask.py\"}")).object.get("structuredContent").?.object;
+    try testing.expectEqualDeep(@as([]const []const u8, &.{code}), try lineItems(arena, answer, "relationships"));
+    const health = (try h.callTool(arena, "semidx_health", "{\"detail\":\"full\"}")).object.get("structuredContent").?.object;
+    const configured = health.get("test_code").?.object.get("configured").?.array.items;
+    try testing.expectEqual(@as(i64, 1), configured[0].object.get("units").?.integer);
+    try testing.expectEqual(@as(i64, 0), configured[1].object.get("units").?.integer);
+}
+
+test "a mention line spells a reason out once and names it by number afterwards" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var h: Harness = undefined;
+    try h.init(false, "const std = @import(\"std\");\n\npub fn print() void {}\n\npub fn twice() void {\n    std.debug.print(\"x\", .{});\n    std.debug.print(\"y\", .{});\n}\n");
+    defer h.deinit();
+    const answer = (try h.callTool(arena, "semidx_references", "{\"name\":\"print\",\"path\":\"extra.zig\"}")).object.get("structuredContent").?.object;
+    const mentions = try lineItems(arena, answer, "unresolved_mentions");
+    try testing.expectEqual(@as(usize, 2), mentions.len);
+    const first = "extra.zig:6 twice -> std.debug.print [1: target_entity unresolved: ";
+    try testing.expectEqualStrings(first, mentions[0][0..first.len]);
+    try testing.expectEqualStrings("extra.zig:7 twice -> std.debug.print [1]", mentions[1]);
 }
 
 test "the outline lists a directory's children with exact counts and no definitions" {
@@ -1760,7 +1889,7 @@ test "the response budget appends whole items, keeps valid JSON, and reports wha
         .{ "semidx_outline", "{}" },
         .{ "semidx_repo_map", "{}" },
         .{ "semidx_find_definitions", "{}" },
-        .{ "semidx_references", "{\"name\":\"shout\",\"direction\":\"both\"}" },
+        .{ "semidx_references", "{\"detail\":\"compact\",\"name\":\"shout\",\"direction\":\"both\"}" },
         .{ "semidx_context", "{\"name\":\"shout\"}" },
     }) |call| {
         const fits = try Budgeted.call(&h, arena, call[0], call[1]);
@@ -1790,7 +1919,7 @@ test "the response budget appends whole items, keeps valid JSON, and reports wha
     try testing.expect(definitions.get("truncated").?.bool);
     try Budgeted.exhausted(definitions, "definitions", 3);
 
-    const refs = try Budgeted.call(&h, arena, "semidx_references", "{\"name\":\"shout\",\"direction\":\"both\",\"max_response_bytes\":1}");
+    const refs = try Budgeted.call(&h, arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"shout\",\"direction\":\"both\",\"max_response_bytes\":1}");
     try testing.expectEqual(@as(usize, 1), refs.get("targets").?.array.items.len);
     try testing.expect(!refs.get("targets_truncated").?.bool);
     try testing.expectEqual(@as(i64, 2), refs.get("relationships_total").?.integer);
@@ -1874,7 +2003,7 @@ test "cursors walk a result in pages over one snapshot and fail clearly across r
         .{ .tool = "semidx_outline", .base = "", .list = "entries", .key = "path", .total = "entries_total" },
         .{ .tool = "semidx_repo_map", .base = "", .list = "files", .key = "unit", .total = "files_total" },
         .{ .tool = "semidx_find_definitions", .base = "", .list = "definitions", .key = "id", .total = "total" },
-        .{ .tool = "semidx_references", .base = "\"name\":\"shout\",\"direction\":\"both\"", .list = "relationships", .key = "assertion_id", .total = "relationships_total" },
+        .{ .tool = "semidx_references", .base = "\"detail\":\"compact\",\"name\":\"shout\",\"direction\":\"both\"", .list = "relationships", .key = "assertion_id", .total = "relationships_total" },
     };
     for (cases) |case| {
         const sep = if (case.base.len == 0) "" else ",";
@@ -2113,7 +2242,7 @@ test "an indexed hot path renders exactly what the full-scan path rendered" {
     const calls = [_][2][]const u8{
         .{ "semidx_context", "{\"name\":\"a\",\"depth\":2,\"direction\":\"both\"}" },
         .{ "semidx_context", "{\"name\":\"a\",\"depth\":3,\"direction\":\"outgoing\"}" },
-        .{ "semidx_references", "{\"name\":\"a\",\"direction\":\"both\"}" },
+        .{ "semidx_references", "{\"detail\":\"compact\",\"name\":\"a\",\"direction\":\"both\"}" },
     };
 
     for (calls) |call| {
@@ -2232,7 +2361,7 @@ test "narrowing hints name declared arguments of a cut list and are absent from 
     for ([_][2][]const u8{
         .{ "semidx_repo_map", "{}" },
         .{ "semidx_find_definitions", "{}" },
-        .{ "semidx_references", "{\"name\":\"shout\",\"direction\":\"both\"}" },
+        .{ "semidx_references", "{\"detail\":\"compact\",\"name\":\"shout\",\"direction\":\"both\"}" },
         .{ "semidx_context", "{\"name\":\"shout\"}" },
     }) |call| {
         const complete = try Call.structured(&h, arena, call[0], call[1]);
@@ -2255,13 +2384,13 @@ test "narrowing hints name declared arguments of a cut list and are absent from 
     try expectHint(definitions, "definitions", "narrow", &.{ "name", "path", "language", "role", "resolution" });
     try expectHint(definitions, "definitions", "raise", &.{"limit"});
 
-    const by_name = try Call.structured(&h, arena, "semidx_references", "{\"name\":\"shout\",\"direction\":\"both\",\"limit\":1}");
+    const by_name = try Call.structured(&h, arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"shout\",\"direction\":\"both\",\"limit\":1}");
     try expectHint(by_name, "relationships", "narrow", &.{ "path", "language", "direction", "resolution" });
     try expectHint(by_name, "relationships", "raise", &.{"limit"});
     const shout_id = by_name.get("targets").?.array.items[0].object.get("id").?.integer;
-    const by_id = try Call.structured(&h, arena, "semidx_references", try std.fmt.allocPrint(arena, "{{\"entity_id\":{d},\"direction\":\"outgoing\",\"resolution\":\"any\",\"limit\":1}}", .{shout_id}));
+    const by_id = try Call.structured(&h, arena, "semidx_references", try std.fmt.allocPrint(arena, "{{\"detail\":\"compact\",\"entity_id\":{d},\"direction\":\"outgoing\",\"resolution\":\"any\",\"limit\":1}}", .{shout_id}));
     try expectHint(by_id, "relationships", "narrow", &.{"resolution"});
-    const at_maximum = try Call.structured(&h, arena, "semidx_references", "{\"name\":\"shout\",\"direction\":\"outgoing\",\"resolution\":\"fact\",\"path\":\"extra.zig\",\"language\":\"zig\",\"limit\":1000}");
+    const at_maximum = try Call.structured(&h, arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"shout\",\"direction\":\"outgoing\",\"resolution\":\"fact\",\"path\":\"extra.zig\",\"language\":\"zig\",\"limit\":1000}");
     try testing.expect(at_maximum.get("narrowing_hints") == null);
 
     const context = try Call.structured(&h, arena, "semidx_context", "{\"name\":\"shout\",\"relationship_limit\":1}");
@@ -2284,7 +2413,7 @@ test "no tool result carries source text unless evidence text was opted into, an
         .{ "semidx_repo_map", "{}" },
         .{ "semidx_repo_map", "{\"detail\":\"full\"}" },
         .{ "semidx_find_definitions", "{}" },
-        .{ "semidx_references", "{\"name\":\"greeting\",\"direction\":\"both\"}" },
+        .{ "semidx_references", "{\"detail\":\"compact\",\"name\":\"greeting\",\"direction\":\"both\"}" },
         .{ "semidx_context", "{\"name\":\"greeting\"}" },
         .{ "semidx_context", "{\"path\":\"greeter.zig\"}" },
         .{ "semidx_context", "{\"name\":\"greeting\",\"detail\":\"full\"}" },
@@ -2358,7 +2487,7 @@ test "a designator renders as a name, and the expression around it only with the
     var off: Harness = undefined;
     try off.initNamed(false, "Caller.java", java);
     defer off.deinit();
-    const references = try off.callTool(arena, "semidx_references", "{\"name\":\"run\",\"direction\":\"outgoing\"}");
+    const references = try off.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"run\",\"direction\":\"outgoing\"}");
     const relationships = references.object.get("structuredContent").?.object.get("relationships").?.array;
     const designator = for (relationships.items) |item| {
         const target = item.object.get("target").?.object;
@@ -2375,7 +2504,7 @@ test "a designator renders as a name, and the expression around it only with the
     var on: Harness = undefined;
     try on.initNamed(true, "Caller.java", java);
     defer on.deinit();
-    _ = try on.callTool(arena, "semidx_references", "{\"name\":\"run\",\"direction\":\"outgoing\"}");
+    _ = try on.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"run\",\"direction\":\"outgoing\"}");
     try testing.expect(std.mem.indexOf(u8, on.out.written(), expression) != null);
 }
 
@@ -2429,7 +2558,7 @@ test "an unresolved mention is a recorded claim beside the anchor, never a relat
     try h.initUnits(false, &mention_units);
     defer h.deinit();
 
-    const result = try h.callTool(arena, "semidx_references", "{\"name\":\"greeting\",\"language\":\"java\",\"direction\":\"incoming\"}");
+    const result = try h.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"greeting\",\"language\":\"java\",\"direction\":\"incoming\"}");
     const structured = result.object.get("structuredContent").?.object;
 
     // The anchor is two definitions of that name and nothing points at either.
@@ -2492,7 +2621,7 @@ test "a mention section is exact, language-scoped, and present when it is empty"
     defer h.deinit();
 
     // Asking for facts asks for something a mention never is.
-    const facts = (try h.callTool(arena, "semidx_references", "{\"name\":\"greeting\",\"language\":\"java\",\"resolution\":\"fact\"}"))
+    const facts = (try h.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"greeting\",\"language\":\"java\",\"resolution\":\"fact\"}"))
         .object.get("structuredContent").?.object;
     try testing.expectEqual(@as(usize, 0), mentionsOf(facts).len);
     try testing.expectEqual(@as(i64, 0), facts.get("unresolved_mentions_total").?.integer);
@@ -2501,7 +2630,7 @@ test "a mention section is exact, language-scoped, and present when it is empty"
 
     // The same name in the other language answers with that language's claim
     // and no other.
-    const zig = (try h.callTool(arena, "semidx_references", "{\"name\":\"greeting\",\"language\":\"zig\"}"))
+    const zig = (try h.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"greeting\",\"language\":\"zig\"}"))
         .object.get("structuredContent").?.object;
     const mentions = mentionsOf(zig);
     try testing.expectEqual(@as(usize, 1), mentions.len);
@@ -2511,7 +2640,7 @@ test "a mention section is exact, language-scoped, and present when it is empty"
     try testing.expect(std.mem.indexOf(u8, h.out.written(), "Caller.java") == null);
 
     // A name nothing wrote is an empty section, not a missing one.
-    const absent = (try h.callTool(arena, "semidx_references", "{\"name\":\"greet\",\"language\":\"zig\"}"))
+    const absent = (try h.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"greet\",\"language\":\"zig\"}"))
         .object.get("structuredContent").?.object;
     try testing.expect(absent.get("unresolved_mentions") != null);
     try testing.expectEqual(@as(i64, 0), absent.get("unresolved_mentions_total").?.integer);
@@ -2525,7 +2654,7 @@ test "the mention section has its own limit, truncation, hint, and budget share"
     try h.initUnits(false, &mention_units);
     defer h.deinit();
 
-    const cut = (try h.callTool(arena, "semidx_references", "{\"name\":\"greeting\",\"language\":\"java\",\"mention_limit\":1}"))
+    const cut = (try h.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"greeting\",\"language\":\"java\",\"mention_limit\":1}"))
         .object.get("structuredContent").?.object;
     try testing.expectEqual(@as(usize, 1), mentionsOf(cut).len);
     try testing.expectEqual(@as(i64, 2), cut.get("unresolved_mentions_total").?.integer);
@@ -2542,14 +2671,14 @@ test "the mention section has its own limit, truncation, hint, and budget share"
     // in its total.
     try testing.expectEqual(@as(i64, 0), cut.get("relationships_total").?.integer);
 
-    const whole = (try h.callTool(arena, "semidx_references", "{\"name\":\"greeting\",\"language\":\"java\"}"))
+    const whole = (try h.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"greeting\",\"language\":\"java\"}"))
         .object.get("structuredContent").?.object;
     try testing.expect(!whole.get("unresolved_mentions_truncated").?.bool);
     try testing.expect(hintArguments(whole, "unresolved_mentions", "raise") == null);
 
     // Under a byte budget the section is cut like every other list, says so,
     // and reports what it selected but did not return.
-    const bounded = (try h.callTool(arena, "semidx_references", "{\"name\":\"greeting\",\"language\":\"java\",\"max_response_bytes\":900}"))
+    const bounded = (try h.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"greeting\",\"language\":\"java\",\"max_response_bytes\":900}"))
         .object.get("structuredContent").?.object;
     try testing.expect(bounded.get("budget_exhausted").?.bool);
     try testing.expect(bounded.get("unresolved_mentions_truncated").?.bool);
@@ -2567,7 +2696,7 @@ test "a mention carries the text around the name only under the evidence opt-in"
     try on.initUnits(true, &mention_units);
     defer on.deinit();
 
-    _ = try on.callTool(arena, "semidx_references", "{\"name\":\"greeting\",\"language\":\"java\"}");
+    _ = try on.callTool(arena, "semidx_references", "{\"detail\":\"compact\",\"name\":\"greeting\",\"language\":\"java\"}");
     // The same claim, with the opt-in, carries what the source wrote as
     // evidence text — and that is the only place it appears.
     try testing.expect(std.mem.indexOf(u8, on.out.written(), "helper.greeting(secret, 42)") != null);
@@ -3313,6 +3442,7 @@ test {
     _ = protocol;
     _ = stdio;
     _ = tools;
+    _ = @import("test_code.zig");
     _ = call_path;
     _ = updates;
 }

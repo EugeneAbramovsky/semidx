@@ -13,7 +13,8 @@ pub const std_options: std.Options = .{ .allow_stack_tracing = true };
 
 const usage =
     \\usage: semidx-mcp [--root <dir>] [--kotlin-closed-root <dir>]... [--clojure-closed-root <dir>]
-    \\                  [--allow-evidence-text] [--call-path-max-candidates <n>]
+    \\                  [--test-path <path>]... [--allow-evidence-text]
+    \\                  [--call-path-max-candidates <n>]
     \\                  [--update-reminder-days <n>] [--version]
     \\                  [--enable-jev-ranking --jev-endpoint <https-url>
     \\                   --jev-model <versioned-id> --jev-send <categories>]
@@ -26,6 +27,9 @@ const usage =
     \\                                independent Kotlin/JVM compilation ("." for whole root)
     \\  --clojure-closed-root <dir>   root-relative directory you assert is the only project
     \\                                source entry on the Clojure classpath ("." for whole root)
+    \\  --test-path <path>            repeatable root-relative file or directory that holds test
+    \\                                code, besides the usual names; semidx_references counts
+    \\                                calls from tests apart. semidx_health shows the rule
     \\  --allow-evidence-text         let tool results include the source text producers
     \\                                recorded as evidence, bounded per claim; off by default
     \\  --call-path-max-candidates <n>
@@ -66,6 +70,12 @@ pub fn main(init: std.process.Init) !void {
         kotlin_closed_roots.deinit(gpa);
     }
 
+    var test_paths: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (test_paths.items) |place| gpa.free(place);
+        test_paths.deinit(gpa);
+    }
+
     var clojure_closed_root: ?[]u8 = null;
     defer if (clojure_closed_root) |dir| gpa.free(dir);
 
@@ -93,6 +103,12 @@ pub fn main(init: std.process.Init) !void {
             if (clojure_closed_root != null) return fail(log, "--clojure-closed-root may be given once");
             clojure_closed_root = try gpa.dupe(u8, dir);
             options.clojure_closed_root = clojure_closed_root.?;
+        } else if (std.mem.eql(u8, argument, "--test-path")) {
+            const given = arguments.next() orelse return fail(log, "--test-path needs a root-relative path");
+            const place = std.mem.trimEnd(u8, given, "/");
+            if (!mcp.tools.isValidNormalizedRelativePath(place)) return fail(log, "--test-path must be a normalized path relative to --root, such as qa or lib/checks");
+            try test_paths.append(gpa, try gpa.dupe(u8, place));
+            options.test_paths = test_paths.items;
         } else if (std.mem.eql(u8, argument, "--call-path-max-candidates")) {
             const value = arguments.next() orelse return fail(log, "--call-path-max-candidates needs a number");
             const budget = std.fmt.parseInt(u64, value, 10) catch return fail(log, "--call-path-max-candidates needs a whole number");

@@ -25,6 +25,7 @@ const ObjectMap = std.json.ObjectMap;
 const semidx = @import("semidx");
 const protocol = @import("protocol.zig");
 const updates = @import("updates.zig");
+const test_code = @import("test_code.zig");
 pub const ranking = @import("ranking.zig");
 pub const call_path = @import("call_path.zig");
 
@@ -126,6 +127,11 @@ const DirectionArg = enum { incoming, outgoing, both };
 /// `compact` renders a subset of the same fields with the same names and
 /// types.
 const DetailArg = enum { compact, full };
+/// `lines` renders each place as one line of text that says only what differs
+/// from a current call recorded as a fact.
+const ReferencesDetailArg = enum { lines, compact, full };
+/// What becomes of claims that come from test code (test_code.zig).
+const TestsArg = enum { count, include, only };
 
 /// Arguments shared by several tools.
 const shared_params = struct {
@@ -259,7 +265,12 @@ pub const definitions = [_]Definition{
         countParam("limit", 100, 1000, null),
         countParam("mention_limit", 50, 500, "Maximum unresolved mentions: recorded claims that name this definition's name and " ++
             "resolved to nothing. They are not relationships to it and are not paged by cursor."),
-        shared_params.detail,
+        choiceParam(ReferencesDetailArg, "detail", .lines, "lines (default) renders one line per place, 'path:line caller', marking in brackets only what " ++
+            "is not a current call recorded as a fact, and lists the candidates when the name is defined in several files; compact and full " ++
+            "render objects and answer for every definition of the name."),
+        choiceParam(TestsArg, "tests", .count, "Claims from test code, told by role, directory, file name, and --test-path: count (default) leaves them " ++
+            "out and says how many, include lists them with the rest, only lists nothing else. For a definition that is itself test code they are " ++
+            "always listed."),
         shared_params.max_response_bytes,
         shared_params.cursor,
     }),
@@ -514,6 +525,9 @@ pub const Context = struct {
     /// Set when the server offers `semidx_call_path`. Its results and those
     /// of `semidx_find_definitions` then carry `snapshot.token`.
     call_path: ?CallPathLimits = null,
+    /// `--test-path`: root-relative places that are test code besides those
+    /// told by convention.
+    test_paths: []const []const u8 = &.{},
 
     pub fn fail(self: *Context, comptime fmt: []const u8, args: anytype) Error {
         self.failure = try std.fmt.allocPrint(self.arena, fmt, args);
@@ -775,7 +789,7 @@ fn Args(comptime tool: Tool) type {
     };
 }
 
-fn isValidNormalizedRelativePath(path: []const u8) bool {
+pub fn isValidNormalizedRelativePath(path: []const u8) bool {
     if (path.len == 0) return false;
     if (path.len >= 2 and std.ascii.isAlphabetic(path[0]) and path[1] == ':') return false;
     for (path) |ch| {
@@ -1443,6 +1457,166 @@ fn writeRelationship(ctx: *Context, s: *Stringify, assertion: model.Assertion, d
     try s.endObject();
 }
 
+/// The brackets that end a line and say what is not a current fact.
+const Marks = struct {
+    writer: *Writer,
+    open: bool = false,
+
+    fn add(self: *Marks, comptime fmt: []const u8, args: anytype) Error!void {
+        try self.writer.writeAll(if (self.open) ", " else " [");
+        self.open = true;
+        try self.writer.print(fmt, args);
+    }
+
+    /// Resolution, freshness, and producer of a claim, each only where it is
+    /// not what the answer's `line_format` states for an unmarked line.
+    fn addClaim(self: *Marks, ctx: *Context, assertion: model.Assertion, producer: ?[]const u8) Error!void {
+        switch (assertion.resolution) {
+            .fact => {},
+            .unresolved => |unresolved| try self.add("unresolved {t}", .{unresolved.missing}),
+            .approximate => |approximate| try self.add("approximate {d}", .{approximate.confidence}),
+        }
+        try self.addOrigin(ctx, assertion, producer);
+    }
+
+    fn addOrigin(self: *Marks, ctx: *Context, assertion: model.Assertion, producer: ?[]const u8) Error!void {
+        const freshness = ctx.snapshot.assertionFreshness(assertion);
+        if (freshness != .current) try self.add("{t}", .{freshness});
+        if (producer == null or !std.mem.eql(u8, producer.?, assertion.producer.name)) try self.add("by {s}", .{assertion.producer.name});
+    }
+
+    fn close(self: *Marks) Error!void {
+        if (self.open) try self.writer.writeByte(']');
+    }
+};
+
+fn writePlace(ctx: *Context, w: *Writer, evidence: ?model.SourceEvidence, whole: bool) Error!void {
+    const observed = evidence orelse return w.writeAll("(no place)");
+    try w.print("{s}:{d}", .{ if (ctx.snapshot.unit(observed.unit)) |view| view.path else "(no path)", observed.range.start_row + 1 });
+    if (whole and observed.range.end_row != observed.range.start_row) try w.print("-{d}", .{observed.range.end_row + 1});
+}
+
+fn writeLabel(ctx: *Context, w: *Writer, id: model.EntityId) Error!void {
+    // A stale relationship may name an entity that has since been withdrawn.
+    const entity = ctx.snapshot.entityById(id) orelse return w.print("(withdrawn, id {d})", .{@backingInt(id)});
+    if (entity.kind == .file) return w.writeAll("(top level)");
+    try w.writeAll(entity.identity.name orelse "(unnamed)");
+}
+
+/// `path:first-last name (role, id n)`: a definition the answer is about.
+fn writeDefinitionLine(ctx: *Context, s: *Stringify, entity: model.Entity, producer: ?[]const u8) Error!void {
+    var text: Writer.Allocating = .init(ctx.arena);
+    const w = &text.writer;
+    try writePlace(ctx, w, entity.evidence, true);
+    try w.writeByte(' ');
+    try writeLabel(ctx, w, entity.id);
+    try w.print(" ({s}, id {d})", .{ entity.identity.role, @backingInt(entity.id) });
+    var marks: Marks = .{ .writer = w };
+    if (inTests(ctx, entity.id, entity.evidence)) try marks.add("test", .{});
+    if (try ctx.existenceOf(entity.id)) |existence| try marks.addClaim(ctx, existence, producer) else try marks.add("no existence claim", .{});
+    try marks.close();
+    try protocol.writeString(s, text.written());
+}
+
+/// `path:line caller` for a claim that targets the definition, and
+/// `path:line -> callee callee-path:line` for one that starts from it.
+/// `several` names the definition where the answer is about more than one.
+fn writeRelationshipLine(ctx: *Context, s: *Stringify, assertion: model.Assertion, incoming: bool, target: model.EntityId, several: bool, producer: ?[]const u8) Error!void {
+    const relationship = assertion.relationship().?;
+    var text: Writer.Allocating = .init(ctx.arena);
+    const w = &text.writer;
+    try writePlace(ctx, w, assertion.evidence, false);
+    if (incoming) {
+        try w.writeByte(' ');
+        try writeLabel(ctx, w, relationship.source);
+    } else {
+        try w.writeAll(" -> ");
+        switch (relationship.target) {
+            .entity => |id| {
+                try writeLabel(ctx, w, id);
+                if (ctx.snapshot.entityById(id)) |entity| {
+                    try w.writeByte(' ');
+                    try writePlace(ctx, w, entity.evidence, false);
+                }
+            },
+            .designator => |designator| try writeDesignatorText(w, designator),
+        }
+    }
+    var marks: Marks = .{ .writer = w };
+    if (several) try marks.add("{s} id {d}", .{ if (incoming) "to" else "from", @backingInt(target) });
+    if (relationship.kind != .calls) try marks.add("{t}", .{relationship.kind});
+    try marks.addClaim(ctx, assertion, producer);
+    try marks.close();
+    try protocol.writeString(s, text.written());
+}
+
+fn writeDesignatorText(w: *Writer, designator: model.Designator) Error!void {
+    if (designator.qualifier) |qualifier| try w.print("{s}.", .{qualifier});
+    try w.writeAll(designator.name);
+}
+
+/// `path:line writer -> name [n: reason]`. As in the other forms, a mention
+/// carries why it did not resolve; a reason is spelled out where it first
+/// occurs in the answer and named by its number afterwards.
+fn writeMentionLine(ctx: *Context, s: *Stringify, assertion: model.Assertion, reasons: *std.ArrayList([]const u8), producer: ?[]const u8) Error!void {
+    const relationship = assertion.relationship().?;
+    var text: Writer.Allocating = .init(ctx.arena);
+    const w = &text.writer;
+    try writePlace(ctx, w, assertion.evidence, false);
+    try w.writeByte(' ');
+    try writeLabel(ctx, w, relationship.source);
+    try w.writeAll(" -> ");
+    try writeDesignatorText(w, relationship.target.designator);
+    var marks: Marks = .{ .writer = w };
+    if (relationship.kind != .calls) try marks.add("{t}", .{relationship.kind});
+    switch (assertion.resolution) {
+        .unresolved => |unresolved| {
+            const reason = try std.fmt.allocPrint(ctx.arena, "{t} unresolved: {s}", .{ unresolved.missing, unresolved.explanation });
+            const known = for (reasons.items, 1..) |earlier, number| {
+                if (std.mem.eql(u8, earlier, reason)) break number;
+            } else null;
+            if (known) |number| {
+                try marks.add("{d}", .{number});
+            } else {
+                try reasons.append(ctx.arena, reason);
+                try marks.add("{d}: {s}", .{ reasons.items.len, reason });
+            }
+            try marks.addOrigin(ctx, assertion, producer);
+        },
+        else => try marks.addClaim(ctx, assertion, producer),
+    }
+    try marks.close();
+    try protocol.writeString(s, text.written());
+}
+
+/// Whether a claim is made from test code: by the role of the entity it starts
+/// from, or by the path of the unit it was observed in.
+fn inTests(ctx: *Context, source: model.EntityId, evidence: ?model.SourceEvidence) bool {
+    if (ctx.snapshot.entityById(source)) |entity| {
+        if (std.mem.eql(u8, entity.identity.role, test_code.role)) return true;
+    }
+    const observed = evidence orelse return false;
+    const view = ctx.snapshot.unit(observed.unit) orelse return false;
+    return test_code.isTestPath(view.path, ctx.test_paths);
+}
+
+/// Which claims a `tests` argument leaves out, and how many it did.
+const TestFilter = struct {
+    arg: TestsArg,
+    omitted: usize = 0,
+
+    /// Whether to list a claim about `target`. Only `count` counts what it
+    /// leaves out: with `only` the call asked for less.
+    fn admits(self: *TestFilter, ctx: *Context, assertion: model.Assertion, target: model.Entity) bool {
+        if (self.arg == .include) return true;
+        const from_tests = inTests(ctx, assertion.relationship().?.source, assertion.evidence);
+        if (self.arg == .only) return from_tests;
+        if (!from_tests or inTests(ctx, target.id, target.evidence)) return true;
+        self.omitted += 1;
+        return false;
+    }
+};
+
 /// Compact drops the unit, which the context focus already names, and the
 /// revision.
 fn writeDiagnostic(ctx: *Context, s: *Stringify, diagnostic: model.Diagnostic, detail: DetailArg) Error!void {
@@ -1604,6 +1778,8 @@ pub fn health(ctx: *Context, s: *Stringify, arguments: ?ObjectMap, status: Statu
         try s.objectField("candidate_budget");
         if (ctx.call_path) |cp| try s.write(cp.max_candidates) else try s.write(null);
         try s.endObject();
+        try s.objectField("test_code");
+        try writeTestCode(ctx, s);
         try s.objectField("closed_roots");
         try s.beginObject();
         try s.objectField("kotlin");
@@ -1633,6 +1809,36 @@ pub fn health(ctx: *Context, s: *Stringify, arguments: ?ObjectMap, status: Statu
     try s.objectField("detail");
     try s.write(@tagName(detail));
     try s.endObject();
+    try s.endObject();
+}
+
+/// The rule behind the `tests` argument of semidx_references. A configured
+/// place without units is most likely a typo, so its count is shown.
+fn writeTestCode(ctx: *Context, s: *Stringify) Error!void {
+    try s.beginObject();
+    try s.objectField("role");
+    try s.write(test_code.role);
+    try s.objectField("directories");
+    try s.write(test_code.directories);
+    try s.objectField("source_sets");
+    try s.write("src/*" ++ test_code.source_set_suffix);
+    try s.objectField("file_names");
+    try s.write(test_code.file_names);
+    try s.objectField("configured");
+    try s.beginArray();
+    for (ctx.test_paths) |place| {
+        var units: usize = 0;
+        for (ctx.snapshot.units) |view| {
+            if (test_code.isUnder(view.path, place)) units += 1;
+        }
+        try s.beginObject();
+        try s.objectField("path");
+        try protocol.writeString(s, place);
+        try s.objectField("units");
+        try s.write(units);
+        try s.endObject();
+    }
+    try s.endArray();
     try s.endObject();
 }
 
@@ -2114,6 +2320,49 @@ fn selectTargets(ctx: *Context, args: anytype, freshness: ?model.Freshness, allo
     return targets.items;
 }
 
+fn inSeveralUnits(entities: []const model.Entity) bool {
+    var first: ?model.SourceUnitId = null;
+    for (entities) |entity| {
+        const observed = entity.evidence orelse continue;
+        if (first) |unit| {
+            if (observed.unit != unit) return true;
+        } else first = observed.unit;
+    }
+    return false;
+}
+
+/// The answer to a name that several files define: which definitions there are,
+/// code before tests, and no relationships. Their list is left out rather than
+/// empty, so nothing reads as a definition without callers.
+fn writeCandidates(ctx: *Context, s: *Stringify, args: anytype, found: []const model.Entity, producer: ?[]const u8, max_bytes: u32) Error!void {
+    try beginStructured(ctx, s);
+    try s.objectField("ambiguous_name");
+    try s.write(true);
+    try s.objectField("message");
+    try s.write("Several files define this name. Repeat the call with the path or the entity_id of the one you mean.");
+    try s.objectField("candidates");
+    try s.beginArray();
+    var returned: usize = 0;
+    for ([_]bool{ false, true }) |tests| {
+        for (found) |entity| {
+            if (inTests(ctx, entity.id, entity.evidence) != tests or returned == max_targets) continue;
+            if (try ctx.append(s, writeDefinitionLine, .{ entity, producer })) returned += 1;
+        }
+    }
+    try s.endArray();
+    try s.objectField("candidates_total");
+    try s.write(found.len);
+    try s.objectField("candidates_truncated");
+    try s.write(returned < found.len);
+    try writeBudgetOutcome(ctx, s, .{ .candidates = @min(found.len, max_targets) - returned });
+    var hints: Hints = .{};
+    try hints.add(ctx.arena, "candidates", .narrow, try std.mem.concat(ctx.arena, []const u8, &.{ &.{"entity_id"}, try args.unset(&.{ "path", "language" }) }));
+    try hints.write(s);
+    try s.objectField("budget");
+    try s.write(.{ .detail = ReferencesDetailArg.lines, .target_limit = max_targets, .max_response_bytes = max_bytes });
+    try s.endObject();
+}
+
 pub fn references(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void {
     const args = try Args(.semidx_references).init(ctx, arguments);
     const direction = try args.choice(DirectionArg, "direction");
@@ -2121,14 +2370,24 @@ pub fn references(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!voi
     const resolution = try args.choice(ResolutionArg, "resolution");
     const limit = try args.count("limit");
     const mention_limit = try args.count("mention_limit");
-    const detail = try args.choice(DetailArg, "detail");
+    const form = try args.choice(ReferencesDetailArg, "detail");
+    const detail: DetailArg = if (form == .full) .full else .compact;
+    const tests = try args.choice(TestsArg, "tests");
     const max_bytes = try args.count("max_response_bytes");
     ctx.max_response_bytes = max_bytes;
     const targets = try selectTargets(ctx, args, freshness, false);
     const shown_targets = targets[0..@min(targets.len, max_targets)];
     const position = try cursorPosition(ctx, .semidx_references, args);
 
+    // An unmarked line speaks for the producer that recorded the definition.
+    const producer: ?[]const u8 = if (form != .lines or targets.len == 0) null else if (try ctx.existenceOf(targets[0].id)) |existence| existence.producer.name else null;
+    if (form == .lines and inSeveralUnits(targets)) return writeCandidates(ctx, s, args, targets, producer, max_bytes);
+
     try beginStructured(ctx, s);
+    if (form == .lines) {
+        try s.objectField("line_format");
+        try protocol.writeString(s, try std.fmt.allocPrint(ctx.arena, "path:line caller, or path:line -> callee; a line without brackets is a current call recorded as a fact by {s}", .{producer orelse "the producer it names"}));
+    }
     try s.objectField("targets");
     try s.beginArray();
     // Targets are bounded by `max_targets` alone and repeated on every page,
@@ -2136,6 +2395,10 @@ pub fn references(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!voi
     // relationships'. Compact names a relationship end that is a target by id.
     var in_view: std.ArrayList(model.EntityId) = .empty;
     for (shown_targets) |target| {
+        if (form == .lines) {
+            try writeDefinitionLine(ctx, s, target, producer);
+            continue;
+        }
         try writeEntity(ctx, s, target, if (detail == .full) .full else .focus);
         if (detail == .compact) try in_view.append(ctx.arena, target.id);
     }
@@ -2149,6 +2412,7 @@ pub fn references(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!voi
     var total: usize = 0;
     var returned: usize = 0;
     var omitted: usize = 0;
+    var test_filter: TestFilter = .{ .arg = tests };
     try s.objectField("relationships");
     try s.beginArray();
     for (shown_targets) |target| {
@@ -2164,9 +2428,14 @@ pub fn references(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!voi
                 // A recursive call is incoming and outgoing at once; it is
                 // still one occurrence.
                 if ((try seen.getOrPut(ctx.arena, assertion.id)).found_existing) continue;
+                if (!test_filter.admits(ctx, assertion, target)) continue;
                 total += 1;
                 if (total <= position or total > position + limit) continue;
-                if (try ctx.append(s, writeRelationship, .{ assertion, @as(?[]const u8, pass.name), detail, @as([]const model.EntityId, in_view.items), @as(?Step, null) })) returned += 1 else omitted += 1;
+                const appended = if (form == .lines)
+                    try ctx.append(s, writeRelationshipLine, .{ assertion, pass.filter.target != null, target.id, shown_targets.len > 1, producer })
+                else
+                    try ctx.append(s, writeRelationship, .{ assertion, @as(?[]const u8, pass.name), detail, @as([]const model.EntityId, in_view.items), @as(?Step, null) });
+                if (appended) returned += 1 else omitted += 1;
             }
         }
     }
@@ -2174,6 +2443,8 @@ pub fn references(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!voi
     try checkPosition(ctx, position, total);
     try s.objectField("relationships_total");
     try s.write(total);
+    try s.objectField("relationships_omitted_in_tests");
+    try s.write(test_filter.omitted);
     try s.objectField("truncated");
     try s.write(returned < total);
 
@@ -2186,6 +2457,8 @@ pub fn references(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!voi
     var mention_total: usize = 0;
     var mention_returned: usize = 0;
     var mention_omitted: usize = 0;
+    var mention_filter: TestFilter = .{ .arg = tests };
+    var reasons: std.ArrayList([]const u8) = .empty;
     try s.objectField("unresolved_mentions");
     try s.beginArray();
     for (shown_targets) |target| {
@@ -2212,14 +2485,21 @@ pub fn references(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!voi
             const writer_language = writer_entity.identity.language orelse continue;
             if (writer_language != language) continue;
             if ((try mention_seen.getOrPut(ctx.arena, assertion.id)).found_existing) continue;
+            if (!mention_filter.admits(ctx, assertion, target)) continue;
             mention_total += 1;
             if (mention_total > mention_limit) continue;
-            if (try ctx.append(s, writeMention, .{ assertion, detail })) mention_returned += 1 else mention_omitted += 1;
+            const appended = if (form == .lines)
+                try ctx.append(s, writeMentionLine, .{ assertion, &reasons, producer })
+            else
+                try ctx.append(s, writeMention, .{ assertion, detail });
+            if (appended) mention_returned += 1 else mention_omitted += 1;
         }
     }
     try s.endArray();
     try s.objectField("unresolved_mentions_total");
     try s.write(mention_total);
+    try s.objectField("unresolved_mentions_omitted_in_tests");
+    try s.write(mention_filter.omitted);
     try s.objectField("unresolved_mentions_truncated");
     try s.write(mention_returned < mention_total);
 
@@ -2252,7 +2532,7 @@ pub fn references(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!voi
     }
     try hints.write(s);
     try s.objectField("budget");
-    try s.write(.{ .detail = detail, .limit = limit, .mention_limit = mention_limit, .target_limit = max_targets, .max_response_bytes = max_bytes });
+    try s.write(.{ .detail = form, .tests = tests, .limit = limit, .mention_limit = mention_limit, .target_limit = max_targets, .max_response_bytes = max_bytes });
     try s.endObject();
 }
 
