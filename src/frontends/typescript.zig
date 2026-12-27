@@ -683,9 +683,12 @@ pub fn analyze(
 
     var scan: TopScan = .{};
     defer scan.deinit(gpa);
+    var decode_arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer decode_arena_state.deinit();
+    const decode_alloc = decode_arena_state.allocator();
     try preScanTopLevel(gpa, root, source, &scan);
     try collectReassignedNames(gpa, root, source, &scan.reassigned);
-    try collectPropertyMutations(gpa, root, source, &scan);
+    try collectPropertyMutations(gpa, decode_alloc, root, source, &scan);
 
     var uncovered: Uncovered = .{};
     defer uncovered.deinit(gpa);
@@ -1309,6 +1312,7 @@ pub fn analyze(
         try analyzeCallableTypeReferences(gpa, builder, type_ctx, callable);
         try analyzeCallableBodyCalls(
             gpa,
+            decode_alloc,
             builder,
             source,
             &scan,
@@ -1780,6 +1784,7 @@ fn addUnresolvedRef(
 
 fn analyzeCallableBodyCalls(
     gpa: Allocator,
+    decode_alloc: Allocator,
     builder: *contract.BatchBuilder,
     source: []const u8,
     scan: *const TopScan,
@@ -1808,6 +1813,7 @@ fn analyzeCallableBodyCalls(
     if (local_too_deep) too_deep.* = true;
 
     const call_ctx: CallScope = .{
+        .decode_alloc = decode_alloc,
         .source = source,
         .scan = scan,
         .local_callables = local_callables,
@@ -1942,6 +1948,7 @@ fn collectLocalsInSubtree(
 }
 
 const CallScope = struct {
+    decode_alloc: Allocator,
     source: []const u8,
     scan: *const TopScan,
     local_callables: []const LocalTarget,
@@ -2231,11 +2238,12 @@ fn recordCallExpression(
                                 try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "dynamic mutation of `this` or a prototype was observed in this source unit");
                                 return;
                             }
-                            if (call_ctx.scan.mutated_properties.contains(raw_prop)) {
+                            const decoded_prop = try decodeJsIdentifier(call_ctx.decode_alloc, raw_prop);
+                            if (call_ctx.scan.mutated_properties.contains(decoded_prop)) {
                                 try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "reassignment, update, or deletion of this member property was observed in this source unit");
                                 return;
                             }
-                            switch (cls_info.lookupPrivateTarget(raw_prop)) {
+                            switch (cls_info.lookupPrivateTarget(decoded_prop)) {
                                 .eligible => |target_index| {
                                     const written = try builder.dupe(fn_node.text(source));
                                     try builder.addRelationship(.{
@@ -2758,19 +2766,85 @@ fn unwrapMutationTarget(node: ts.Node) ts.Node {
     return cur;
 }
 
+/// Decodes ECMAScript `\uXXXX` and `\u{...}` escapes inside an identifier so
+/// `self` and `s\u0065lf` compare equal. Returns `raw` directly without
+/// allocating when it contains no backslash.
+fn decodeJsIdentifier(arena: Allocator, raw: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.indexOfScalar(u8, raw, '\\') == null) return raw;
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < raw.len) {
+        if (raw[i] == '\\' and i + 1 < raw.len and raw[i + 1] == 'u') {
+            if (i + 2 < raw.len and raw[i + 2] == '{') {
+                if (std.mem.indexOfScalarPos(u8, raw, i + 3, '}')) |close_idx| {
+                    const hex = raw[i + 3 .. close_idx];
+                    if (hex.len > 0) {
+                        if (std.fmt.parseInt(u21, hex, 16)) |cp| {
+                            if (cp <= 0x10FFFF and !(cp >= 0xD800 and cp <= 0xDFFF)) {
+                                var utf8_buf: [4]u8 = undefined;
+                                if (std.unicode.utf8Encode(cp, &utf8_buf)) |len| {
+                                    try out.appendSlice(arena, utf8_buf[0..len]);
+                                    i = close_idx + 1;
+                                    continue;
+                                } else |_| {}
+                            }
+                        } else |_| {}
+                    }
+                }
+            } else if (i + 6 <= raw.len) {
+                const hex = raw[i + 2 .. i + 6];
+                if (std.fmt.parseInt(u21, hex, 16)) |cp| {
+                    if (!(cp >= 0xD800 and cp <= 0xDFFF)) {
+                        var utf8_buf: [4]u8 = undefined;
+                        if (std.unicode.utf8Encode(cp, &utf8_buf)) |len| {
+                            try out.appendSlice(arena, utf8_buf[0..len]);
+                            i += 6;
+                            continue;
+                        } else |_| {}
+                    }
+                } else |_| {}
+            }
+        }
+        try out.append(arena, raw[i]);
+        i += 1;
+    }
+    return out.items;
+}
+
+const AliasBinding = struct {
+    name: []const u8,
+    is_this_alias: bool,
+    hoisted_var: bool = false,
+};
+
+fn lookupIsThisAlias(stack: []const AliasBinding, base: usize, name: []const u8) bool {
+    var i = stack.len;
+    while (i > base) {
+        i -= 1;
+        if (std.mem.eql(u8, stack[i].name, name)) return stack[i].is_this_alias;
+    }
+    return false;
+}
+
 fn isPrototypeOrThis(
+    decode_alloc: Allocator,
     node: ts.Node,
     source: []const u8,
-    this_aliases: *const std.StringHashMapUnmanaged(void),
-) bool {
+    scope_stack: []const AliasBinding,
+    scope_base: usize,
+) Allocator.Error!bool {
     const unwrapped = unwrapMutationTarget(node);
     const k = unwrapped.kind();
     if (std.mem.eql(u8, k, "this")) return true;
-    if (std.mem.eql(u8, k, "identifier") and this_aliases.contains(unwrapped.text(source))) return true;
+    if (std.mem.eql(u8, k, "identifier")) {
+        const decoded = try decodeJsIdentifier(decode_alloc, unwrapped.text(source));
+        return lookupIsThisAlias(scope_stack, scope_base, decoded);
+    }
     if (std.mem.eql(u8, k, "member_expression")) {
         if (unwrapped.childByFieldName("property")) |prop| {
-            if (std.mem.eql(u8, prop.kind(), "property_identifier") and std.mem.eql(u8, prop.text(source), "prototype")) {
-                return true;
+            if (std.mem.eql(u8, prop.kind(), "property_identifier")) {
+                const decoded_prop = try decodeJsIdentifier(decode_alloc, prop.text(source));
+                if (std.mem.eql(u8, decoded_prop, "prototype")) return true;
             }
         }
     }
@@ -2778,18 +2852,21 @@ fn isPrototypeOrThis(
 }
 
 fn isDynamicObjectMutationCall(
+    decode_alloc: Allocator,
     call_node: ts.Node,
     source: []const u8,
-    this_aliases: *const std.StringHashMapUnmanaged(void),
-) bool {
+    scope_stack: []const AliasBinding,
+    scope_base: usize,
+) Allocator.Error!bool {
     const raw_fn = call_node.childByFieldName("function") orelse return false;
     const fn_node = unwrapMutationTarget(raw_fn);
     if (!std.mem.eql(u8, fn_node.kind(), "member_expression")) return false;
-    const obj = fn_node.childByFieldName("object") orelse return false;
+    const raw_obj = fn_node.childByFieldName("object") orelse return false;
+    const obj = unwrapMutationTarget(raw_obj);
     const prop = fn_node.childByFieldName("property") orelse return false;
     if (!std.mem.eql(u8, obj.kind(), "identifier") or !std.mem.eql(u8, prop.kind(), "property_identifier")) return false;
-    const obj_name = obj.text(source);
-    const prop_name = prop.text(source);
+    const obj_name = try decodeJsIdentifier(decode_alloc, obj.text(source));
+    const prop_name = try decodeJsIdentifier(decode_alloc, prop.text(source));
     const matches = (std.mem.eql(u8, obj_name, "Object") and
         (std.mem.eql(u8, prop_name, "assign") or
             std.mem.eql(u8, prop_name, "defineProperty") or
@@ -2803,127 +2880,307 @@ fn isDynamicObjectMutationCall(
     var list = args.namedChildren();
     while (list.next()) |arg| {
         if (isComment(arg.kind())) continue;
-        return isPrototypeOrThis(arg, source, this_aliases);
+        return try isPrototypeOrThis(decode_alloc, arg, source, scope_stack, scope_base);
     }
     return false;
 }
 
-/// Collects direct local aliases of `this` (`const self = this`, `self = this`)
-/// inside one `method_definition`, staying inside its lexical `this` scope.
-/// Multi-hop alias chains and arbitrary helper wrappers are intentionally out
-/// of scope (ADR 034 Rule 5).
-fn collectDirectThisAliases(
+const MutWalkFrame = union(enum) {
+    enter: ts.Node,
+    exit_block: usize,
+    exit_fn: struct { prev_len: usize, prev_base: usize, prev_rebound: bool },
+};
+
+fn pushChildrenReversed(
     gpa: Allocator,
-    method_node: ts.Node,
-    source: []const u8,
-    out: *std.StringHashMapUnmanaged(void),
+    frames: *std.ArrayList(MutWalkFrame),
+    node: ts.Node,
 ) Allocator.Error!void {
-    var stack: std.ArrayList(ts.Node) = .empty;
-    defer stack.deinit(gpa);
-    if (method_node.childByFieldName("parameters")) |params| try stack.append(gpa, params);
-    if (method_node.childByFieldName("body")) |body| try stack.append(gpa, body);
-    while (stack.pop()) |node| {
-        const kind = node.kind();
-        if (isTypeOnlySubtree(kind)) continue;
-        if (std.mem.eql(u8, kind, "function_expression") or
-            std.mem.eql(u8, kind, "function_declaration") or
-            std.mem.eql(u8, kind, "generator_function") or
-            std.mem.eql(u8, kind, "generator_function_declaration") or
-            std.mem.eql(u8, kind, "class") or
-            std.mem.eql(u8, kind, "class_declaration") or
-            std.mem.eql(u8, kind, "abstract_class_declaration") or
-            std.mem.eql(u8, kind, "method_definition") or
-            (std.mem.eql(u8, kind, "arrow_function") and hasExplicitThisParameter(node, source)))
-        {
-            continue;
+    const count = node.namedChildCount();
+    var i: u32 = count;
+    while (i > 0) {
+        i -= 1;
+        if (node.namedChild(i)) |child| {
+            try frames.append(gpa, .{ .enter = child });
         }
-        if (std.mem.eql(u8, kind, "variable_declarator")) {
-            if (node.childByFieldName("name")) |name_node| {
-                if (node.childByFieldName("value")) |value_node| {
-                    if (std.mem.eql(u8, name_node.kind(), "identifier") and
-                        std.mem.eql(u8, unwrapMutationTarget(value_node).kind(), "this"))
-                    {
-                        try out.put(gpa, name_node.text(source), {});
+    }
+}
+
+fn pushDecodedPatternBindings(
+    gpa: Allocator,
+    decode_alloc: Allocator,
+    pattern: ts.Node,
+    source: []const u8,
+    scope_stack: *std.ArrayList(AliasBinding),
+    hoisted_var: bool,
+) Allocator.Error!void {
+    var names: std.ArrayList([]const u8) = .empty;
+    defer names.deinit(gpa);
+    try collectPatternIdentifiers(gpa, pattern, source, &names);
+    for (names.items) |raw_name| {
+        const decoded = try decodeJsIdentifier(decode_alloc, raw_name);
+        try scope_stack.append(gpa, .{ .name = decoded, .is_this_alias = false, .hoisted_var = hoisted_var });
+    }
+}
+
+fn pushDeclarationBindings(
+    gpa: Allocator,
+    decode_alloc: Allocator,
+    decl_stmt: ts.Node,
+    source: []const u8,
+    scope_stack: *std.ArrayList(AliasBinding),
+    this_rebound: bool,
+) Allocator.Error!void {
+    const dkind = decl_stmt.kind();
+    const is_var = std.mem.eql(u8, dkind, "variable_declaration");
+    if (std.mem.eql(u8, dkind, "lexical_declaration") or is_var) {
+        var decls = decl_stmt.namedChildren();
+        while (decls.next()) |declarator| {
+            if (!std.mem.eql(u8, declarator.kind(), "variable_declarator")) continue;
+            const name_node = declarator.childByFieldName("name") orelse continue;
+            if (std.mem.eql(u8, name_node.kind(), "identifier")) {
+                const decoded = try decodeJsIdentifier(decode_alloc, name_node.text(source));
+                const is_alias = if (declarator.childByFieldName("value")) |val|
+                    !this_rebound and std.mem.eql(u8, unwrapMutationTarget(val).kind(), "this")
+                else
+                    false;
+                try scope_stack.append(gpa, .{
+                    .name = decoded,
+                    .is_this_alias = is_alias,
+                    .hoisted_var = is_var,
+                });
+            } else {
+                try pushDecodedPatternBindings(gpa, decode_alloc, name_node, source, scope_stack, is_var);
+            }
+        }
+    } else if (std.mem.eql(u8, dkind, "function_declaration") or
+        std.mem.eql(u8, dkind, "generator_function_declaration") or
+        std.mem.eql(u8, dkind, "class_declaration") or
+        std.mem.eql(u8, dkind, "abstract_class_declaration"))
+    {
+        if (decl_stmt.childByFieldName("name")) |name_node| {
+            const decoded = try decodeJsIdentifier(decode_alloc, name_node.text(source));
+            try scope_stack.append(gpa, .{ .name = decoded, .is_this_alias = false, .hoisted_var = false });
+        }
+    }
+}
+
+fn pushCallableParamBindings(
+    gpa: Allocator,
+    decode_alloc: Allocator,
+    callable_node: ts.Node,
+    source: []const u8,
+    scope_stack: *std.ArrayList(AliasBinding),
+    allow_this_default: bool,
+) Allocator.Error!void {
+    if (callable_node.childByFieldName("parameter")) |single| {
+        try pushDecodedPatternBindings(gpa, decode_alloc, single, source, scope_stack, false);
+    }
+    if (callable_node.childByFieldName("parameters")) |params| {
+        var list = params.namedChildren();
+        while (list.next()) |param| {
+            const pkind = param.kind();
+            if (std.mem.eql(u8, pkind, "required_parameter") or std.mem.eql(u8, pkind, "optional_parameter")) {
+                if (param.childByFieldName("pattern")) |pat| {
+                    if (std.mem.eql(u8, pat.kind(), "identifier")) {
+                        const decoded = try decodeJsIdentifier(decode_alloc, pat.text(source));
+                        const is_alias = if (allow_this_default)
+                            if (param.childByFieldName("value")) |val|
+                                std.mem.eql(u8, unwrapMutationTarget(val).kind(), "this")
+                            else
+                                false
+                        else
+                            false;
+                        try scope_stack.append(gpa, .{ .name = decoded, .is_this_alias = is_alias });
+                    } else {
+                        try pushDecodedPatternBindings(gpa, decode_alloc, pat, source, scope_stack, false);
                     }
                 }
-            }
-        } else if (std.mem.eql(u8, kind, "assignment_expression")) {
-            if (node.childByFieldName("left")) |left_node| {
-                if (node.childByFieldName("right")) |right_node| {
-                    if (std.mem.eql(u8, unwrapMutationTarget(left_node).kind(), "identifier") and
-                        std.mem.eql(u8, unwrapMutationTarget(right_node).kind(), "this"))
-                    {
-                        try out.put(gpa, unwrapMutationTarget(left_node).text(source), {});
-                    }
-                }
+            } else if (std.mem.eql(u8, pkind, "rest_pattern")) {
+                try pushDecodedPatternBindings(gpa, decode_alloc, param, source, scope_stack, false);
             }
         }
-        var children = node.namedChildren();
-        while (children.next()) |child| try stack.append(gpa, child);
     }
 }
 
 /// Records property names written, updated, or deleted anywhere in the unit,
-/// plus dynamic writes against `this`, direct same-method `this` aliases, or a
-/// `.prototype` object (ADR 034 Rule 5).
+/// plus dynamic writes against `this`, direct lexically-in-scope same-method
+/// `this` aliases (with ECMAScript identifier escapes decoded), or a
+/// `.prototype` object (ADR 034 Rule 5). Multi-hop alias chains and arbitrary
+/// helper wrappers remain outside static Rule 5 scope.
 fn collectPropertyMutations(
     gpa: Allocator,
+    decode_alloc: Allocator,
     root: ts.Node,
     source: []const u8,
     scan: *TopScan,
 ) Allocator.Error!void {
-    const empty_aliases: std.StringHashMapUnmanaged(void) = .empty;
-    try scanSubtreeMutations(gpa, root, source, scan, &empty_aliases, false);
-}
+    var scope_stack: std.ArrayList(AliasBinding) = .empty;
+    defer scope_stack.deinit(gpa);
+    var scope_base: usize = 0;
+    var this_rebound = false;
 
-fn scanSubtreeMutations(
-    gpa: Allocator,
-    start_node: ts.Node,
-    source: []const u8,
-    scan: *TopScan,
-    this_aliases: *const std.StringHashMapUnmanaged(void),
-    enter_start_method: bool,
-) Allocator.Error!void {
-    var stack: std.ArrayList(ts.Node) = .empty;
-    defer stack.deinit(gpa);
-    try stack.append(gpa, start_node);
-    var at_start = true;
-    while (stack.pop()) |node| {
-        const is_start = at_start;
-        at_start = false;
-        const kind = node.kind();
-        if (isTypeOnlySubtree(kind)) continue;
-        if (std.mem.eql(u8, kind, "method_definition") and !(is_start and enter_start_method)) {
-            var method_aliases: std.StringHashMapUnmanaged(void) = .empty;
-            defer method_aliases.deinit(gpa);
-            try collectDirectThisAliases(gpa, node, source, &method_aliases);
-            try scanSubtreeMutations(gpa, node, source, scan, &method_aliases, true);
-            continue;
+    var frames: std.ArrayList(MutWalkFrame) = .empty;
+    defer frames.deinit(gpa);
+    try frames.append(gpa, .{ .enter = root });
+
+    while (frames.pop()) |frame| {
+        switch (frame) {
+            .exit_block => |prev_len| {
+                // Keep `var` bindings hoisted past inner blocks; drop block-scoped ones.
+                var write_idx = prev_len;
+                var read_idx = prev_len;
+                while (read_idx < scope_stack.items.len) : (read_idx += 1) {
+                    const entry = scope_stack.items[read_idx];
+                    if (entry.hoisted_var) {
+                        scope_stack.items[write_idx] = entry;
+                        write_idx += 1;
+                    }
+                }
+                scope_stack.shrinkRetainingCapacity(write_idx);
+            },
+            .exit_fn => |saved| {
+                scope_stack.shrinkRetainingCapacity(saved.prev_len);
+                scope_base = saved.prev_base;
+                this_rebound = saved.prev_rebound;
+            },
+            .enter => |node| {
+                const kind = node.kind();
+                if (isTypeOnlySubtree(kind)) continue;
+
+                if (std.mem.eql(u8, kind, "method_definition")) {
+                    try frames.append(gpa, .{ .exit_fn = .{
+                        .prev_len = scope_stack.items.len,
+                        .prev_base = scope_base,
+                        .prev_rebound = this_rebound,
+                    } });
+                    scope_base = scope_stack.items.len;
+                    this_rebound = false;
+                    try pushCallableParamBindings(gpa, decode_alloc, node, source, &scope_stack, false);
+                    if (node.childByFieldName("body")) |body| try frames.append(gpa, .{ .enter = body });
+                    if (node.childByFieldName("parameters")) |params| try frames.append(gpa, .{ .enter = params });
+                    continue;
+                }
+
+                if (std.mem.eql(u8, kind, "arrow_function")) {
+                    try frames.append(gpa, .{ .exit_fn = .{
+                        .prev_len = scope_stack.items.len,
+                        .prev_base = scope_base,
+                        .prev_rebound = this_rebound,
+                    } });
+                    if (hasExplicitThisParameter(node, source)) this_rebound = true;
+                    try pushCallableParamBindings(gpa, decode_alloc, node, source, &scope_stack, !this_rebound);
+                    try pushChildrenReversed(gpa, &frames, node);
+                    continue;
+                }
+
+                if (std.mem.eql(u8, kind, "function_expression") or
+                    std.mem.eql(u8, kind, "function_declaration") or
+                    std.mem.eql(u8, kind, "generator_function") or
+                    std.mem.eql(u8, kind, "generator_function_declaration"))
+                {
+                    try frames.append(gpa, .{ .exit_fn = .{
+                        .prev_len = scope_stack.items.len,
+                        .prev_base = scope_base,
+                        .prev_rebound = this_rebound,
+                    } });
+                    this_rebound = true;
+                    if (node.childByFieldName("name")) |name_node| {
+                        const decoded = try decodeJsIdentifier(decode_alloc, name_node.text(source));
+                        try scope_stack.append(gpa, .{ .name = decoded, .is_this_alias = false });
+                    }
+                    try pushCallableParamBindings(gpa, decode_alloc, node, source, &scope_stack, false);
+                    try pushChildrenReversed(gpa, &frames, node);
+                    continue;
+                }
+
+                if (std.mem.eql(u8, kind, "class") or
+                    std.mem.eql(u8, kind, "class_declaration") or
+                    std.mem.eql(u8, kind, "abstract_class_declaration"))
+                {
+                    try frames.append(gpa, .{ .exit_fn = .{
+                        .prev_len = scope_stack.items.len,
+                        .prev_base = scope_base,
+                        .prev_rebound = this_rebound,
+                    } });
+                    this_rebound = true;
+                    try pushChildrenReversed(gpa, &frames, node);
+                    continue;
+                }
+
+                if (std.mem.eql(u8, kind, "statement_block") or
+                    std.mem.eql(u8, kind, "for_statement") or
+                    std.mem.eql(u8, kind, "for_in_statement") or
+                    std.mem.eql(u8, kind, "catch_clause") or
+                    std.mem.eql(u8, kind, "switch_body"))
+                {
+                    try frames.append(gpa, .{ .exit_block = scope_stack.items.len });
+                    if (std.mem.eql(u8, kind, "statement_block")) {
+                        var stmts = node.namedChildren();
+                        while (stmts.next()) |stmt| {
+                            try pushDeclarationBindings(gpa, decode_alloc, stmt, source, &scope_stack, this_rebound);
+                        }
+                    } else if (std.mem.eql(u8, kind, "for_statement")) {
+                        if (node.childByFieldName("initializer")) |init_node| {
+                            try pushDeclarationBindings(gpa, decode_alloc, init_node, source, &scope_stack, this_rebound);
+                        }
+                    } else if (std.mem.eql(u8, kind, "for_in_statement")) {
+                        if (node.childByFieldName("kind") != null) {
+                            if (node.childByFieldName("left")) |left| {
+                                try pushDecodedPatternBindings(gpa, decode_alloc, left, source, &scope_stack, hasAnonymousToken(node, "var"));
+                            }
+                        } else if (node.childByFieldName("left")) |left| {
+                            try recordMutatedTarget(gpa, decode_alloc, left, source, scan, scope_stack.items, scope_base);
+                        }
+                    } else if (std.mem.eql(u8, kind, "catch_clause")) {
+                        if (node.childByFieldName("parameter")) |param| {
+                            try pushDecodedPatternBindings(gpa, decode_alloc, param, source, &scope_stack, false);
+                        }
+                    }
+                    try pushChildrenReversed(gpa, &frames, node);
+                    continue;
+                }
+
+                if (std.mem.eql(u8, kind, "assignment_expression")) {
+                    if (node.childByFieldName("left")) |left| {
+                        try recordMutatedTarget(gpa, decode_alloc, left, source, scan, scope_stack.items, scope_base);
+                        if (!this_rebound) {
+                            const unwrapped_left = unwrapMutationTarget(left);
+                            if (std.mem.eql(u8, unwrapped_left.kind(), "identifier")) {
+                                if (node.childByFieldName("right")) |right| {
+                                    if (std.mem.eql(u8, unwrapMutationTarget(right).kind(), "this")) {
+                                        const decoded = try decodeJsIdentifier(decode_alloc, unwrapped_left.text(source));
+                                        try scope_stack.append(gpa, .{ .name = decoded, .is_this_alias = true, .hoisted_var = false });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (std.mem.eql(u8, kind, "augmented_assignment_expression")) {
+                    if (node.childByFieldName("left")) |left| try recordMutatedTarget(gpa, decode_alloc, left, source, scan, scope_stack.items, scope_base);
+                } else if (std.mem.eql(u8, kind, "update_expression")) {
+                    if (node.childByFieldName("argument")) |arg| try recordMutatedTarget(gpa, decode_alloc, arg, source, scan, scope_stack.items, scope_base);
+                } else if (std.mem.eql(u8, kind, "unary_expression") and hasAnonymousToken(node, "delete")) {
+                    if (node.childByFieldName("argument")) |arg| try recordMutatedTarget(gpa, decode_alloc, arg, source, scan, scope_stack.items, scope_base);
+                } else if (std.mem.eql(u8, kind, "call_expression")) {
+                    if (try isDynamicObjectMutationCall(decode_alloc, node, source, scope_stack.items, scope_base)) {
+                        scan.has_dynamic_this_mutation = true;
+                    }
+                }
+                try pushChildrenReversed(gpa, &frames, node);
+            },
         }
-        if (std.mem.eql(u8, kind, "assignment_expression") or std.mem.eql(u8, kind, "augmented_assignment_expression")) {
-            if (node.childByFieldName("left")) |left| try recordMutatedTarget(gpa, left, source, scan, this_aliases);
-        } else if (std.mem.eql(u8, kind, "update_expression")) {
-            if (node.childByFieldName("argument")) |arg| try recordMutatedTarget(gpa, arg, source, scan, this_aliases);
-        } else if (std.mem.eql(u8, kind, "for_in_statement") and node.childByFieldName("kind") == null) {
-            if (node.childByFieldName("left")) |left| try recordMutatedTarget(gpa, left, source, scan, this_aliases);
-        } else if (std.mem.eql(u8, kind, "unary_expression") and hasAnonymousToken(node, "delete")) {
-            if (node.childByFieldName("argument")) |arg| try recordMutatedTarget(gpa, arg, source, scan, this_aliases);
-        } else if (std.mem.eql(u8, kind, "call_expression")) {
-            if (isDynamicObjectMutationCall(node, source, this_aliases)) {
-                scan.has_dynamic_this_mutation = true;
-            }
-        }
-        var children = node.namedChildren();
-        while (children.next()) |child| try stack.append(gpa, child);
     }
 }
 
 fn recordMutatedTarget(
     gpa: Allocator,
+    decode_alloc: Allocator,
     target: ts.Node,
     source: []const u8,
     scan: *TopScan,
-    this_aliases: *const std.StringHashMapUnmanaged(void),
+    scope_stack: []const AliasBinding,
+    scope_base: usize,
 ) Allocator.Error!void {
     var stack: std.ArrayList(ts.Node) = .empty;
     defer stack.deinit(gpa);
@@ -2935,7 +3192,8 @@ fn recordMutatedTarget(
         if (std.mem.eql(u8, kind, "member_expression")) {
             if (node.childByFieldName("property")) |prop| {
                 if (std.mem.eql(u8, prop.kind(), "property_identifier")) {
-                    try scan.mutated_properties.put(gpa, prop.text(source), {});
+                    const decoded = try decodeJsIdentifier(decode_alloc, prop.text(source));
+                    try scan.mutated_properties.put(gpa, decoded, {});
                 }
             }
             continue;
@@ -2949,7 +3207,7 @@ fn recordMutatedTarget(
                 }
             }
             if (node.childByFieldName("object")) |obj_node| {
-                if (isPrototypeOrThis(obj_node, source, this_aliases)) {
+                if (try isPrototypeOrThis(decode_alloc, obj_node, source, scope_stack, scope_base)) {
                     scan.has_dynamic_this_mutation = true;
                 }
             }

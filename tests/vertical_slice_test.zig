@@ -12376,8 +12376,14 @@ test "TypeScript same-class private this.name calls resolve only under ADR 034 R
     try tree.write("mut_self_assign.ts", "class M13 { private start(): number { return 1; } req(o: object): number { const self = this; Object.assign(self, o); return this.start(); } }\n");
     try tree.write("mut_self_opt.ts", "class M14 { private start(): number { return 1; } req(o: object): number { const self = this; Object?.assign(self, o); return this.start(); } }\n");
     try tree.write("mut_self_sub.ts", "class M15 { private start(): number { return 1; } req(k: string): number { const self = this; self[k] = () => 2; return this.start(); } }\n");
+    try tree.write("mut_self_esc_arg.ts", "class M16 { private start(): number { return 1; } req(): number { const self = this; Object.assign(s\\u0065lf, { start: () => 2 }); return this.start(); } }\n");
+    try tree.write("mut_self_esc_decl.ts", "class M17 { private start(): number { return 1; } req(): number { const s\\u0065lf = this; Object.assign(self, { start: () => 2 }); return this.start(); } }\n");
+    try tree.write("mut_paren_obj_opt.ts", "class M18 { private start(): number { return 1; } req(): number { (Object)?.assign(this, { start: () => 2 }); return this.start(); } }\n");
+    try tree.write("mut_paren_obj_dbl.ts", "class M19 { private start(): number { return 1; } req(): number { ((Object)).assign(this, { start: () => 2 }); return this.start(); } }\n");
+    try tree.write("mut_self_arrow_cap.ts", "class M20 { private start(): number { return 1; } req(): number { const self = this; const f = (patch: object) => Object.assign(self, patch); f({ start: () => 2 }); return this.start(); } }\n");
 
-    // Positive controls for non-mutating alias and unrelated Object.assign target.
+    // Positive controls for non-mutating alias, unrelated Object.assign target,
+    // nested block shadowing, and arrow parameter shadowing.
     try tree.write("pos_alias_ctrl.ts",
         \\class AliasCtrl {
         \\  private start(): number { return 1; }
@@ -12393,6 +12399,28 @@ test "TypeScript same-class private this.name calls resolve only under ADR 034 R
         \\  siblingSelf(o: object): void {
         \\    const self = {};
         \\    Object.assign(self, o);
+        \\  }
+        \\  shadowedBlock(): number {
+        \\    const self = this;
+        \\    {
+        \\      const self = {};
+        \\      Object.assign(self, { start: () => 2 });
+        \\    }
+        \\    return this.start();
+        \\  }
+        \\  shadowedArrowParam(): number {
+        \\    const self = this;
+        \\    const f = (self: object) => Object.assign(self, { start: () => 2 });
+        \\    const g = (s\u0065lf: object) => Object.assign(self, { start: () => 2 });
+        \\    f({});
+        \\    g({});
+        \\    return this.start();
+        \\  }
+        \\  shadowedSingleArrow(): number {
+        \\    const self = this;
+        \\    const h = self => Object.assign(self, { start: () => 2 });
+        \\    h({});
+        \\    return this.start();
         \\  }
         \\}
         \\
@@ -12471,10 +12499,18 @@ test "TypeScript same-class private this.name calls resolve only under ADR 034 R
     try expectTsMethodCall(&snap, "mut_self_assign.ts", "M13", "req", "start", null, "dynamic mutation");
     try expectTsMethodCall(&snap, "mut_self_opt.ts", "M14", "req", "start", null, "dynamic mutation");
     try expectTsMethodCall(&snap, "mut_self_sub.ts", "M15", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_self_esc_arg.ts", "M16", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_self_esc_decl.ts", "M17", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_paren_obj_opt.ts", "M18", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_paren_obj_dbl.ts", "M19", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_self_arrow_cap.ts", "M20", "req", "start", null, "dynamic mutation");
 
-    // Non-mutating alias and unrelated Object.assign target still resolve.
+    // Non-mutating alias, unrelated Object.assign target, and shadowed inner bindings still resolve.
     try expectTsMethodCall(&snap, "pos_alias_ctrl.ts", "AliasCtrl", "mutateOther", "start", .{ "AliasCtrl", "start" }, "");
     try expectTsMethodCall(&snap, "pos_alias_ctrl.ts", "AliasCtrl", "unusedSelf", "start", .{ "AliasCtrl", "start" }, "");
+    try expectTsMethodCall(&snap, "pos_alias_ctrl.ts", "AliasCtrl", "shadowedBlock", "start", .{ "AliasCtrl", "start" }, "");
+    try expectTsMethodCall(&snap, "pos_alias_ctrl.ts", "AliasCtrl", "shadowedArrowParam", "start", .{ "AliasCtrl", "start" }, "");
+    try expectTsMethodCall(&snap, "pos_alias_ctrl.ts", "AliasCtrl", "shadowedSingleArrow", "start", .{ "AliasCtrl", "start" }, "");
 
     // Reloadable callback parameter remains unresolved.
     const lp = snap.findDefinition("reload.ts", "layoutPoints").?;
@@ -12522,6 +12558,34 @@ test "TypeScript same-class private this.name calls stay identical to a fresh in
         \\class Worker {
         \\  private start(): number { return 1; }
         \\  request(): number { const self = this; Object.assign(self, {}); return this.start(); }
+        \\}
+        \\
+    ;
+    const mutated_self_escaped =
+        \\class Base {}
+        \\class Worker {
+        \\  private start(): number { return 1; }
+        \\  request(): number { const self = this; Object.assign(s\u0065lf, { start: () => 2 }); return this.start(); }
+        \\}
+        \\
+    ;
+    const mutated_paren_obj =
+        \\class Base {}
+        \\class Worker {
+        \\  private start(): number { return 1; }
+        \\  request(): number { (Object)?.assign(this, { start: () => 2 }); return this.start(); }
+        \\}
+        \\
+    ;
+    const shadowed_block_ok =
+        \\class Base {}
+        \\class Worker {
+        \\  private start(): number { return 1; }
+        \\  request(): number {
+        \\    const self = this;
+        \\    { const self = {}; Object.assign(self, { start: () => 2 }); }
+        \\    return this.start();
+        \\  }
         \\}
         \\
     ;
@@ -12609,6 +12673,51 @@ test "TypeScript same-class private this.name calls stay identical to a fresh in
     try tree.write("worker.ts", base_ok);
     _ = try tree.rescan();
     try expectTypeScriptMatchesFresh(&tree, "direct self alias Object.assign mutation removed");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", .{ "Worker", "start" }, "");
+    }
+
+    try tree.write("worker.ts", mutated_self_escaped);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "escaped self alias Object.assign mutation added");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", null, "dynamic mutation");
+    }
+
+    try tree.write("worker.ts", base_ok);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "escaped self alias Object.assign mutation removed");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", .{ "Worker", "start" }, "");
+    }
+
+    try tree.write("worker.ts", mutated_paren_obj);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "parenthesized (Object)?.assign mutation added");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", null, "dynamic mutation");
+    }
+
+    try tree.write("worker.ts", base_ok);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "parenthesized (Object)?.assign mutation removed");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", .{ "Worker", "start" }, "");
+    }
+
+    try tree.write("worker.ts", shadowed_block_ok);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "shadowed inner block self keeps fact");
     {
         var snap = try tree.index.publish();
         defer snap.deinit();
