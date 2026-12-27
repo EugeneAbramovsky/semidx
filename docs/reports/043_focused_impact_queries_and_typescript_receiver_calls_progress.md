@@ -748,7 +748,8 @@ with cached steps. The recorded final-candidate `preview-gate` log passed
 
 ### Stage 2 Follow-Up Fixes (Cycle 3: Outer-Binding Assignment and Switch Case Scope)
 
-Status: **implemented, awaiting independent re-review** (2026-12-26). Base: `bb24962`. Commit: `533ccb4`.
+Implemented in `533ccb4` on `bb24962` and independently accepted below
+(2026-12-26).
 
 Replaced the single-pass `AliasBinding` / `hoisted_var` walker in
 `src/frontends/typescript.zig` with a two-pass lexical `BindingKey` walker
@@ -814,3 +815,69 @@ Verification lanes:
 | `zig build test --summary all` | Passed (`31/31 steps succeeded; 327/327 tests passed`) |
 | `zig build --summary all` | Passed (`22/22 steps succeeded`) |
 | `zig build preview-gate --summary all` | Passed (`22/22 steps succeeded; 7/7 tests passed`; `dogfood` recovery over `154` units: `32` one-shot / `28` rebuilds, `32` sticky / `29` rebuilds) |
+
+#### Independent Acceptance of Stage 2
+
+**Accepted at `533ccb4` after three fix cycles** (2026-12-26). This decision
+covers the bounded TypeScript rule under ADR 034. Plan 043's broader closure
+and follow-up sequencing remain open.
+
+- **Outer binding fixed.** An inner block's `self = this` is recorded against
+  the outer `let self` binding. Both `Object.assign(self, ...)` and a dynamic
+  `self[k]` write now yield an unresolved mutation with zero incoming facts
+  and `no_path` from `request` to `start`. Both reproduced as false facts at
+  `61928f4`.
+- **Switch binding fixed.** A `const self = this` declared in a `case` or
+  `default` is recognized within the shared switch scope. The `case`
+  reproduction that emitted a false fact at `61928f4` now gives the same
+  unresolved mutation and `no_path`.
+- `tsc 5.9.3 --strict --noEmit --target ESNext --module ESNext` and Bun
+  validated 24 independent fixtures. All produced the expected MCP result.
+  Prior optional, escaped and parenthesized forms still suppress the fact
+  when a mutation is observed. Ordinary calls and unrelated shadowed bindings
+  still produce a current fact. The new positive controls covered a shadowed
+  `switch` binding and reassignment of an inner block binding.
+- Eight fixture edit/sync/restore cycles failed closed before sync, matched
+  fresh indices after sync and recovered the starting source-state identity
+  and fact on restore. This included both reproduced regressions and a
+  `switch` shadowing control.
+- On a clean `git archive 7bbe3b7` of AISymphony (147 units, source state
+  `af2521b3df23fa37d891d35247027dae6f2c6b104285de59476cc88220889073`),
+  C1 was `found` in two hops, C2 was `found` in one hop, and C3/C4 were
+  `no_path`. C2 returned one current `frontend.typescript` `calls / fact`
+  at `vscode/src/extension.ts:86`, equal to the legacy `semidx_call_path`
+  proof in the same snapshot. `backlogChanged()` at line 46 and both
+  `place()` sites at lines 159 and 161 remained unresolved.
+- MCP discovery listed `semidx_impact`, and the C2 proof used one preflight
+  scan and returned metadata only. On the archive, an edit changing `private`
+  to `public` refused the query before sync and produced `no_path` after
+  sync, matching a fresh index. Restoration returned the original source
+  identity, method definitions and fact location. The restored assertion
+  received a new ID after its removal.
+
+| Independent command | Result |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Zig `0.17.1` matched the pin |
+| `zig fmt --check build.zig build.zig.zon src tests` | Passed |
+| `zig build --summary all` | 22/22 steps |
+| `zig build test-core -Dgrammars-dir=/nonexistent -Dtree-sitter-prefix=/nonexistent --summary all` | 9/9 steps |
+| `zig build test-mcp --summary all` | 20/20 steps |
+| `zig build test --summary all` | 31/31 steps |
+| `zig build preview-gate --summary all` | 22/22 steps, 7/7 tests. One-shot and sticky allocation recovery passed over 154 units and 32 fault points each |
+
+The build and test lanes reused cached steps. The independent fixture replay,
+archive replay and allocation recovery checks ran in new local processes.
+
+| Implementation criterion | Score | Evidence |
+| --- | --- | --- |
+| Semantic correctness | 2 | Both regressions now produce unresolved mutation evidence. C2 retains the exact target and call site. |
+| Supported coverage | 2 | All 24 fixture expectations and all four frozen cases passed, including current fact and unresolved controls. |
+| Incremental equivalence | 2 | Eight fixture edit histories and the real C2 edit matched fresh analysis and restored previous semantics. |
+| Failure handling | 2 | Stale requests failed closed, and the gate recovered from both allocation fault modes. |
+
+| Fix criterion | Score | Evidence |
+| --- | --- | --- |
+| Root cause | 2 | Assignment marks the resolved binding key, and switch clauses register declarations in the containing switch scope. |
+| Before and after | 2 | The outer assignment and switch cases that emitted false facts under `61928f4` return unresolved under `533ccb4`. |
+| Neighboring counterexample | 2 | Dynamic indexed writes and `default` aliases are detected. Unrelated shadowed bindings preserve the fact. |
+| Positive control | 2 | Ordinary private calls and the C2 replay keep one current fact with the expected location and producer. |
