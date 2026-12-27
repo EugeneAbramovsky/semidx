@@ -4,7 +4,7 @@ doc_type: "progress_log"
 lifecycle: "active"
 status: "in_progress"
 agent_action: "reference_for_context"
-updated: "2026-12-26"
+updated: "2026-12-27"
 ---
 
 # 017: Adoption Baseline And Priority Selection Progress
@@ -23,7 +23,7 @@ Reproducible inputs and structured records live under
 | Operator priority decision | Resumed Plan 017 as the next priority after Plan 043 closure. Kept `AISymphony`'s `backlogChanged` boundary as the leading candidate for a separate [Idea 015](../ideas/015_cross_language_edges.md) pilot (target: one query establishing sender, transport, and receiver, reducing manual reads from two to zero while preserving accuracy and fresh-index parity after edits). |
 | Plan refresh | Updated the pinned Zig reference from `0.16.0` to `.zigversion` (`0.17.1`) and noted product version `0.2.0` on post-Plan-043 `dev`. Frozen Java/Zig replay templates, prompts, corpus commits, and Stage 4 decision rules remain unchanged. |
 | `local_inputs` (Stage 0) | **`ready`** (`manifest.json`, `cards.json`, `edits.json`, `001_prompts.md`, `002_client_profiles.md`, immutable `ReleaseFast` binary, and all 5 disposable corpus roots verified) |
-| `stage_1_driver` | **`completed`** (opt-in `adoption-measure` and `test-adoption-measure` steps verified; ordinary lanes unchanged) |
+| `stage_1_driver` | **`completed` (frozen)** (`9abac539e5fb56f3eeee27aa55f9fd14acfc30cc`; opt-in `adoption-measure` and `test-adoption-measure` verified; ordinary lanes unchanged; immutable driver binary SHA-256 `3a019fa620fcef722d592fab04d5c5697ec3cc45537ea5f51b4ab66afaefe58f`) |
 | `hosted_agent_and_client_lanes` | **`blocked`** (missing explicit user transmission consent naming provider, model, corpora, and allowed data, plus verified isolated runner profiles) |
 
 ## Stage 0: Establish An Executable Experiment
@@ -176,7 +176,29 @@ unchanged at `63b1ab8fa14f914c7da3368d20e2416eced9c5cf3870763571cd631b2a607b2e`)
 | `zig build preview-gate -Doptimize=ReleaseFast --summary all` | `0` | `22/22 steps succeeded; 7/7 tests passed` (`dogfood` recovery over `158` units: `32` one-shot / `28` rebuilds, `32` sticky / `29` rebuilds) |
 
 Next handoff: Stage 2 scripted `probe` and `replay` can run locally against
-the frozen corpora via `semidx-adoption-measure`; the `memory` calibration
-driver branch (`--mode memory --phase pilot|measured`) remains to be wired
-for Stage 3, and the 24 paired agent sessions / real-client probes stay
-**blocked** pending explicit transmission consent and isolated runner profiles.
+the frozen corpora via `<IMMUTABLE_DRIVER_BIN>`; the 24 paired agent sessions
+and real-client probes stay **blocked** pending explicit transmission consent
+and isolated runner profiles.
+
+### Frozen Measurement Driver Before Stage 2/3 Runs (2026-12-27)
+
+Before running any Stage 2 `probe`/`replay` or Stage 3 `memory` measurements,
+the complete opt-in driver (including explicit `"detail":"compact"` in
+`semidx_references`, fault-tolerant `probe`, canonical `replay` with per-op
+stats and truncation tracking, and Stage 3 `memory` `--phase pilot|measured`)
+was verified, committed, built with `-Doptimize=ReleaseFast`, and frozen:
+
+| Item | Value |
+| --- | --- |
+| Driver commit | `9abac539e5fb56f3eeee27aa55f9fd14acfc30cc` (`9abac53`) |
+| Immutable driver binary | `<IMMUTABLE_DRIVER_BIN>` (`ReleaseFast`, read-only `555`) |
+| Driver binary SHA-256 | `3a019fa620fcef722d592fab04d5c5697ec3cc45537ea5f51b4ab66afaefe58f` |
+| Measured server binary (`f99ce8b`) | `<IMMUTABLE_SERVER_BIN>` (`ReleaseFast`, read-only `555`, unchanged) |
+| Server binary SHA-256 | `63b1ab8fa14f914c7da3368d20e2416eced9c5cf3870763571cd631b2a607b2e` |
+| `zig fmt --check src/adoption/measure.zig` | Exit `0` |
+| `zig build adoption-measure -Doptimize=ReleaseFast -- --help` | Exit `0` |
+| `zig build test-adoption-measure -Doptimize=ReleaseFast --summary all` | Exit `0` (`12/12 steps succeeded; 9/9 tests passed`, `1s`, `MaxRSS: 19M`) |
+| `zig build test-core -Dgrammars-dir=/nonexistent -Dtree-sitter-prefix=/nonexistent --summary all` | Exit `0` (`9/9 steps succeeded; 7/7 tests passed`) |
+
+Freeze rule: do not modify or rebuild `<IMMUTABLE_DRIVER_BIN>` until all local
+Stage 2 (`probe`, `replay`) and Stage 3 (`memory` pilot + measured) runs finish.
