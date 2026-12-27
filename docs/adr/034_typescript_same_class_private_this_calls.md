@@ -107,9 +107,15 @@ of the following hold:
      or deleted through a member expression (`x.name = ...`, `x.name ||= ...`,
      `x.name++`, `delete x.name`), subscript literal (`x["name"] = ...`,
      `delete x["name"]`), destructuring target (`({ x: this.name } = ...)`),
-     dynamic subscript write/delete on `this` (`this[k] = ...`,
-     `delete this[k]`), or `Object.assign(this, ...)` /
-     `Object.defineProperty(this, ...)` / `Reflect.set(this, ...)` (Probe `N8`).
+     dynamic subscript write/delete on `this` or a direct same-method local
+     alias (`const self = this; self[k] = ...`), or `Object.assign` /
+     `Object.defineProperty` / `Object.defineProperties` / `Reflect.set` /
+     `Reflect.defineProperty` / `Reflect.deleteProperty` (including
+     optional-chained forms such as `Object?.assign`, `Object.assign?.`, and
+     `Reflect?.set`) targeting `this`, a direct same-method local `this` alias
+     (`const self = this`), or a `.prototype` object (Probe `N8`). Multi-hop
+     alias chains (`const a = this; const b = a`) and arbitrary wrapper helpers
+     (`mutate(this)`) remain outside static Rule 5 scope.
 
 ### Alignment With Shared-Core `CALLS`
 

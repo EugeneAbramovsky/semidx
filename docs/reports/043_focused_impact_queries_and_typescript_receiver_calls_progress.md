@@ -531,17 +531,20 @@ On the temporary `clean_archive_7bbe3b7` copy:
    unrelated object's `x.start = ...` in the same file would withhold Rule 5 on
    `C.private start()`. Confirm whether unit-wide conservativeness is preferred
    over narrower receiver checks.
-2. **Dynamic `this` mutation coverage:** `isDynamicObjectMutationCall` covers
-   `Object.assign`, `Object.defineProperty`, `Object.defineProperties`,
-   `Reflect.set`, `Reflect.defineProperty`, and `Reflect.deleteProperty` on
-   `this` or `.prototype`. Confirm whether optional-chained calls such as
-   `Object.assign?.(this, o)` or helper wrappers (`mutate(this)`) need
-   additional guarding or are accepted as outside static Rule 5 scope (same
-   boundary as untyped JS / `as any` casts outside the unit).
-3. **`Object.assign` on a non-`this` alias (`const self = this; Object.assign(self, o)`):**
-   Currently `isPrototypeOrThis` checks syntactic `this` and `*.prototype`.
-   Confirm whether aliasing `const self = this` inside a method should remain
-   an accepted boundary or be documented in `capability_matrix.md`.
+2. **Dynamic `this` mutation coverage (resolved in Stage 2 hardening):**
+   `isDynamicObjectMutationCall` now unwraps optional chaining and covers
+   `Object?.assign`, `Object.assign?.`, `Reflect?.set`, and sibling
+   `Object.defineProperty` / `Object.defineProperties` /
+   `Reflect.defineProperty` / `Reflect.deleteProperty` forms. Arbitrary wrapper
+   helpers (`mutate(this)`) remain outside static Rule 5 scope and are
+   documented in ADR 034 and `docs/spec/capability_matrix.md`.
+3. **Direct local `this` alias (resolved in Stage 2 hardening):**
+   `collectDirectThisAliases` tracks direct same-method aliases
+   (`const self = this`, `self = this`) inside the method's lexical `this`
+   scope and feeds them into both dynamic `Object`/`Reflect` mutation checks
+   and subscript writes (`self[k] = ...`). Multi-hop alias chains
+   (`const a = this; const b = a`) remain outside static Rule 5 scope and are
+   documented in ADR 034 and `docs/spec/capability_matrix.md`.
 4. **Live `AISymphony` working copy drift:** During Stage 1 and Stage 2 the
    live `AISymphony` checkout moved from `7bbe3b7` to `0056991`; all replays
    used a clean `git archive 7bbe3b7` extraction for exact reproducibility.
@@ -550,3 +553,62 @@ On the temporary `clean_archive_7bbe3b7` copy:
 5. **Follow-up sequencing:** After independent review accepts Stage 2, decide
    whether to close Plan 043 and open a separate Idea 015 pilot for
    `backlogChanged`, or return to Plan 017.
+
+### Stage 2 Hardening Before Final Acceptance
+
+Status: **implemented, awaiting independent re-review** (2026-12-26).
+
+1. **Optional-chained `Object`/`Reflect` mutation calls.**
+   `isDynamicObjectMutationCall` in `src/frontends/typescript.zig` now unwraps
+   `fn_node` with `unwrapMutationTarget` and no longer bails on
+   `isOptionalChained(fn_node)`, catching `Object?.assign(this, ...)`,
+   `Object.assign?.(this, ...)`, `Reflect?.set(this, ...)`, and sibling
+   `Object.defineProperty` / `Object.defineProperties` /
+   `Reflect.defineProperty` / `Reflect.deleteProperty` forms.
+2. **Direct same-method `this` aliases (`const self = this`).**
+   `collectDirectThisAliases` records direct assignments/initializers from
+   `this` within each `method_definition`'s lexical `this` scope (isolated per
+   method; never descending into nested functions, generators, classes, or
+   nested object-literal methods). `scanSubtreeMutations` threads those aliases
+   into both `isDynamicObjectMutationCall` and `recordMutatedTarget` (`self[k]
+   = ...`). Multi-hop alias chains (`const a = this; const b = a`) and
+   arbitrary wrapper helpers (`mutate(this)`) are documented as outside static
+   Rule 5 scope in
+   [ADR 034](../adr/034_typescript_same_class_private_this_calls.md) and
+   `docs/spec/capability_matrix.md#typescript`.
+
+Added regressions and controls in `tests/vertical_slice_test.zig`:
+
+- Negatives (`unresolved`, `"dynamic mutation"`): `Object?.assign(this, o)`,
+  `Object.assign?.(this, o)`, `Reflect?.set(this, k, 1)`,
+  `const self = this; Object.assign(self, o);`,
+  `const self = this; Object?.assign(self, o);`, and
+  `const self = this; self[k] = () => 2;`.
+- Positive controls (`CALLS / fact` to `start`): `mutateOther`
+  (`Object.assign(other, o)`), `unusedSelf` (`const self = this; return
+  this.start();`), and sibling-method isolation (`siblingSelf` with
+  `const self = {}; Object.assign(self, o);`).
+- Edit-history parity cycles (`expectTypeScriptMatchesFresh` after every step):
+  add `Object?.assign(this, {})` → `unresolved` → remove → `fact`;
+  add `const self = this; Object.assign(self, {});` → `unresolved` → remove →
+  `fact`.
+
+`clean_archive_7bbe3b7` replay confirmed all four frozen cases unchanged:
+`C1` (`found`, `2` hops, `59` inspected, `3,222 B`),
+`C2` (`found`, `1` hop `CALLS / fact` at `vscode/src/extension.ts:86`, `2`
+inspected, `2,441 B`, matching legacy `semidx_call_path`),
+`C3` (`no_path`, `145` inspected, `2,385 B`, `place(...)` unresolved),
+`C4` (`no_path`, `2` inspected, `2,974 B`, `0` false facts), and
+`this.backlogChanged()` (`line 46`) remaining `unresolved`.
+
+Verification lanes:
+
+| Command | Outcome |
+| --- | --- |
+| `./scripts/check-zig-version.sh` | Passed (`Zig version 0.17.1 matches semidx target`) |
+| `zig fmt --check build.zig build.zig.zon src tests` | Passed |
+| `zig build test-core -Dgrammars-dir=/nonexistent -Dtree-sitter-prefix=/nonexistent --summary all` | Passed (`9/9 steps succeeded; 7/7 tests passed`) |
+| `zig build test-mcp --summary all` | Passed (`20/20 steps succeeded; 144/145 tests passed (1 skipped)`) |
+| `zig build test --summary all` | Passed (`31/31 steps succeeded; 327/327 tests passed`) |
+| `zig build --summary all` | Passed (`22/22 steps succeeded`) |
+| `zig build preview-gate --summary all` | Passed (`22/22 steps succeeded; 7/7 tests passed`; `dogfood` recovery over `154` units: `32` one-shot / `28` rebuilds, `32` sticky / `29` rebuilds) |

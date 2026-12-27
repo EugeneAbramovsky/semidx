@@ -2758,10 +2758,15 @@ fn unwrapMutationTarget(node: ts.Node) ts.Node {
     return cur;
 }
 
-fn isPrototypeOrThis(node: ts.Node, source: []const u8) bool {
+fn isPrototypeOrThis(
+    node: ts.Node,
+    source: []const u8,
+    this_aliases: *const std.StringHashMapUnmanaged(void),
+) bool {
     const unwrapped = unwrapMutationTarget(node);
     const k = unwrapped.kind();
     if (std.mem.eql(u8, k, "this")) return true;
+    if (std.mem.eql(u8, k, "identifier") and this_aliases.contains(unwrapped.text(source))) return true;
     if (std.mem.eql(u8, k, "member_expression")) {
         if (unwrapped.childByFieldName("property")) |prop| {
             if (std.mem.eql(u8, prop.kind(), "property_identifier") and std.mem.eql(u8, prop.text(source), "prototype")) {
@@ -2772,10 +2777,14 @@ fn isPrototypeOrThis(node: ts.Node, source: []const u8) bool {
     return false;
 }
 
-fn isDynamicObjectMutationCall(call_node: ts.Node, source: []const u8) bool {
-    const fn_node = call_node.childByFieldName("function") orelse return false;
+fn isDynamicObjectMutationCall(
+    call_node: ts.Node,
+    source: []const u8,
+    this_aliases: *const std.StringHashMapUnmanaged(void),
+) bool {
+    const raw_fn = call_node.childByFieldName("function") orelse return false;
+    const fn_node = unwrapMutationTarget(raw_fn);
     if (!std.mem.eql(u8, fn_node.kind(), "member_expression")) return false;
-    if (isOptionalChained(fn_node)) return false;
     const obj = fn_node.childByFieldName("object") orelse return false;
     const prop = fn_node.childByFieldName("property") orelse return false;
     if (!std.mem.eql(u8, obj.kind(), "identifier") or !std.mem.eql(u8, prop.kind(), "property_identifier")) return false;
@@ -2794,35 +2803,113 @@ fn isDynamicObjectMutationCall(call_node: ts.Node, source: []const u8) bool {
     var list = args.namedChildren();
     while (list.next()) |arg| {
         if (isComment(arg.kind())) continue;
-        return isPrototypeOrThis(arg, source);
+        return isPrototypeOrThis(arg, source, this_aliases);
     }
     return false;
 }
 
+/// Collects direct local aliases of `this` (`const self = this`, `self = this`)
+/// inside one `method_definition`, staying inside its lexical `this` scope.
+/// Multi-hop alias chains and arbitrary helper wrappers are intentionally out
+/// of scope (ADR 034 Rule 5).
+fn collectDirectThisAliases(
+    gpa: Allocator,
+    method_node: ts.Node,
+    source: []const u8,
+    out: *std.StringHashMapUnmanaged(void),
+) Allocator.Error!void {
+    var stack: std.ArrayList(ts.Node) = .empty;
+    defer stack.deinit(gpa);
+    if (method_node.childByFieldName("parameters")) |params| try stack.append(gpa, params);
+    if (method_node.childByFieldName("body")) |body| try stack.append(gpa, body);
+    while (stack.pop()) |node| {
+        const kind = node.kind();
+        if (isTypeOnlySubtree(kind)) continue;
+        if (std.mem.eql(u8, kind, "function_expression") or
+            std.mem.eql(u8, kind, "function_declaration") or
+            std.mem.eql(u8, kind, "generator_function") or
+            std.mem.eql(u8, kind, "generator_function_declaration") or
+            std.mem.eql(u8, kind, "class") or
+            std.mem.eql(u8, kind, "class_declaration") or
+            std.mem.eql(u8, kind, "abstract_class_declaration") or
+            std.mem.eql(u8, kind, "method_definition") or
+            (std.mem.eql(u8, kind, "arrow_function") and hasExplicitThisParameter(node, source)))
+        {
+            continue;
+        }
+        if (std.mem.eql(u8, kind, "variable_declarator")) {
+            if (node.childByFieldName("name")) |name_node| {
+                if (node.childByFieldName("value")) |value_node| {
+                    if (std.mem.eql(u8, name_node.kind(), "identifier") and
+                        std.mem.eql(u8, unwrapMutationTarget(value_node).kind(), "this"))
+                    {
+                        try out.put(gpa, name_node.text(source), {});
+                    }
+                }
+            }
+        } else if (std.mem.eql(u8, kind, "assignment_expression")) {
+            if (node.childByFieldName("left")) |left_node| {
+                if (node.childByFieldName("right")) |right_node| {
+                    if (std.mem.eql(u8, unwrapMutationTarget(left_node).kind(), "identifier") and
+                        std.mem.eql(u8, unwrapMutationTarget(right_node).kind(), "this"))
+                    {
+                        try out.put(gpa, unwrapMutationTarget(left_node).text(source), {});
+                    }
+                }
+            }
+        }
+        var children = node.namedChildren();
+        while (children.next()) |child| try stack.append(gpa, child);
+    }
+}
+
 /// Records property names written, updated, or deleted anywhere in the unit,
-/// plus dynamic writes against `this` or a `.prototype` object (ADR 034 Rule 5).
+/// plus dynamic writes against `this`, direct same-method `this` aliases, or a
+/// `.prototype` object (ADR 034 Rule 5).
 fn collectPropertyMutations(
     gpa: Allocator,
     root: ts.Node,
     source: []const u8,
     scan: *TopScan,
 ) Allocator.Error!void {
+    const empty_aliases: std.StringHashMapUnmanaged(void) = .empty;
+    try scanSubtreeMutations(gpa, root, source, scan, &empty_aliases, false);
+}
+
+fn scanSubtreeMutations(
+    gpa: Allocator,
+    start_node: ts.Node,
+    source: []const u8,
+    scan: *TopScan,
+    this_aliases: *const std.StringHashMapUnmanaged(void),
+    enter_start_method: bool,
+) Allocator.Error!void {
     var stack: std.ArrayList(ts.Node) = .empty;
     defer stack.deinit(gpa);
-    try stack.append(gpa, root);
+    try stack.append(gpa, start_node);
+    var at_start = true;
     while (stack.pop()) |node| {
+        const is_start = at_start;
+        at_start = false;
         const kind = node.kind();
         if (isTypeOnlySubtree(kind)) continue;
+        if (std.mem.eql(u8, kind, "method_definition") and !(is_start and enter_start_method)) {
+            var method_aliases: std.StringHashMapUnmanaged(void) = .empty;
+            defer method_aliases.deinit(gpa);
+            try collectDirectThisAliases(gpa, node, source, &method_aliases);
+            try scanSubtreeMutations(gpa, node, source, scan, &method_aliases, true);
+            continue;
+        }
         if (std.mem.eql(u8, kind, "assignment_expression") or std.mem.eql(u8, kind, "augmented_assignment_expression")) {
-            if (node.childByFieldName("left")) |left| try recordMutatedTarget(gpa, left, source, scan);
+            if (node.childByFieldName("left")) |left| try recordMutatedTarget(gpa, left, source, scan, this_aliases);
         } else if (std.mem.eql(u8, kind, "update_expression")) {
-            if (node.childByFieldName("argument")) |arg| try recordMutatedTarget(gpa, arg, source, scan);
+            if (node.childByFieldName("argument")) |arg| try recordMutatedTarget(gpa, arg, source, scan, this_aliases);
         } else if (std.mem.eql(u8, kind, "for_in_statement") and node.childByFieldName("kind") == null) {
-            if (node.childByFieldName("left")) |left| try recordMutatedTarget(gpa, left, source, scan);
+            if (node.childByFieldName("left")) |left| try recordMutatedTarget(gpa, left, source, scan, this_aliases);
         } else if (std.mem.eql(u8, kind, "unary_expression") and hasAnonymousToken(node, "delete")) {
-            if (node.childByFieldName("argument")) |arg| try recordMutatedTarget(gpa, arg, source, scan);
+            if (node.childByFieldName("argument")) |arg| try recordMutatedTarget(gpa, arg, source, scan, this_aliases);
         } else if (std.mem.eql(u8, kind, "call_expression")) {
-            if (isDynamicObjectMutationCall(node, source)) {
+            if (isDynamicObjectMutationCall(node, source, this_aliases)) {
                 scan.has_dynamic_this_mutation = true;
             }
         }
@@ -2836,6 +2923,7 @@ fn recordMutatedTarget(
     target: ts.Node,
     source: []const u8,
     scan: *TopScan,
+    this_aliases: *const std.StringHashMapUnmanaged(void),
 ) Allocator.Error!void {
     var stack: std.ArrayList(ts.Node) = .empty;
     defer stack.deinit(gpa);
@@ -2861,7 +2949,7 @@ fn recordMutatedTarget(
                 }
             }
             if (node.childByFieldName("object")) |obj_node| {
-                if (isPrototypeOrThis(obj_node, source)) {
+                if (isPrototypeOrThis(obj_node, source, this_aliases)) {
                     scan.has_dynamic_this_mutation = true;
                 }
             }

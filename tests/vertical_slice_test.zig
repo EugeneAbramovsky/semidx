@@ -12370,6 +12370,33 @@ test "TypeScript same-class private this.name calls resolve only under ADR 034 R
     try tree.write("mut_obj_assign.ts", "class M7 { private start(): number { return 1; } req(o: object): number { Object.assign(this, o); return this.start(); } }\n");
     try tree.write("mut_define.ts", "class M8 { private start(): number { return 1; } req(): number { Object.defineProperty(this, \"x\", {}); return this.start(); } }\n");
     try tree.write("mut_reflect.ts", "class M9 { private start(): number { return 1; } req(k: string): number { Reflect.set(this, k, 1); return this.start(); } }\n");
+    try tree.write("mut_opt_obj.ts", "class M10 { private start(): number { return 1; } req(o: object): number { Object?.assign(this, o); return this.start(); } }\n");
+    try tree.write("mut_opt_method.ts", "class M11 { private start(): number { return 1; } req(o: object): number { Object.assign?.(this, o); return this.start(); } }\n");
+    try tree.write("mut_opt_reflect.ts", "class M12 { private start(): number { return 1; } req(k: string): number { Reflect?.set(this, k, 1); return this.start(); } }\n");
+    try tree.write("mut_self_assign.ts", "class M13 { private start(): number { return 1; } req(o: object): number { const self = this; Object.assign(self, o); return this.start(); } }\n");
+    try tree.write("mut_self_opt.ts", "class M14 { private start(): number { return 1; } req(o: object): number { const self = this; Object?.assign(self, o); return this.start(); } }\n");
+    try tree.write("mut_self_sub.ts", "class M15 { private start(): number { return 1; } req(k: string): number { const self = this; self[k] = () => 2; return this.start(); } }\n");
+
+    // Positive controls for non-mutating alias and unrelated Object.assign target.
+    try tree.write("pos_alias_ctrl.ts",
+        \\class AliasCtrl {
+        \\  private start(): number { return 1; }
+        \\  mutateOther(o: object): number {
+        \\    const other = {};
+        \\    Object.assign(other, o);
+        \\    return this.start();
+        \\  }
+        \\  unusedSelf(): number {
+        \\    const self = this;
+        \\    return this.start();
+        \\  }
+        \\  siblingSelf(o: object): void {
+        \\    const self = {};
+        \\    Object.assign(self, o);
+        \\  }
+        \\}
+        \\
+    );
 
     // Reloadable parameter control (`place(...)`).
     try tree.write("reload.ts",
@@ -12438,6 +12465,16 @@ test "TypeScript same-class private this.name calls resolve only under ADR 034 R
     try expectTsMethodCall(&snap, "mut_obj_assign.ts", "M7", "req", "start", null, "dynamic mutation");
     try expectTsMethodCall(&snap, "mut_define.ts", "M8", "req", "start", null, "dynamic mutation");
     try expectTsMethodCall(&snap, "mut_reflect.ts", "M9", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_opt_obj.ts", "M10", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_opt_method.ts", "M11", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_opt_reflect.ts", "M12", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_self_assign.ts", "M13", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_self_opt.ts", "M14", "req", "start", null, "dynamic mutation");
+    try expectTsMethodCall(&snap, "mut_self_sub.ts", "M15", "req", "start", null, "dynamic mutation");
+
+    // Non-mutating alias and unrelated Object.assign target still resolve.
+    try expectTsMethodCall(&snap, "pos_alias_ctrl.ts", "AliasCtrl", "mutateOther", "start", .{ "AliasCtrl", "start" }, "");
+    try expectTsMethodCall(&snap, "pos_alias_ctrl.ts", "AliasCtrl", "unusedSelf", "start", .{ "AliasCtrl", "start" }, "");
 
     // Reloadable callback parameter remains unresolved.
     const lp = snap.findDefinition("reload.ts", "layoutPoints").?;
@@ -12469,6 +12506,22 @@ test "TypeScript same-class private this.name calls stay identical to a fresh in
         \\class Worker {
         \\  private start(): number { return 1; }
         \\  request(): number { this.start = () => 2; return this.start(); }
+        \\}
+        \\
+    ;
+    const mutated_opt_assign =
+        \\class Base {}
+        \\class Worker {
+        \\  private start(): number { return 1; }
+        \\  request(): number { Object?.assign(this, {}); return this.start(); }
+        \\}
+        \\
+    ;
+    const mutated_self_assign =
+        \\class Base {}
+        \\class Worker {
+        \\  private start(): number { return 1; }
+        \\  request(): number { const self = this; Object.assign(self, {}); return this.start(); }
         \\}
         \\
     ;
@@ -12525,6 +12578,42 @@ test "TypeScript same-class private this.name calls stay identical to a fresh in
     try tree.write("worker.ts", base_ok);
     _ = try tree.rescan();
     try expectTypeScriptMatchesFresh(&tree, "mutation removed");
+
+    try tree.write("worker.ts", mutated_opt_assign);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "optional Object?.assign mutation added");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", null, "dynamic mutation");
+    }
+
+    try tree.write("worker.ts", base_ok);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "optional Object?.assign mutation removed");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", .{ "Worker", "start" }, "");
+    }
+
+    try tree.write("worker.ts", mutated_self_assign);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "direct self alias Object.assign mutation added");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", null, "dynamic mutation");
+    }
+
+    try tree.write("worker.ts", base_ok);
+    _ = try tree.rescan();
+    try expectTypeScriptMatchesFresh(&tree, "direct self alias Object.assign mutation removed");
+    {
+        var snap = try tree.index.publish();
+        defer snap.deinit();
+        try expectTsMethodCall(&snap, "worker.ts", "Worker", "request", "start", .{ "Worker", "start" }, "");
+    }
 
     try tree.write("worker.ts", with_extends);
     _ = try tree.rescan();
