@@ -27,6 +27,16 @@ which hold the install steps, supported platforms, upgrade notes, and checksums.
   lexical `this` scope and without observed property mutation
   ([ADR 034](docs/adr/034_typescript_same_class_private_this_calls.md)).
 
+- `semidx_references` and `semidx_impact` list `unanalyzed_calls`: the lines
+  with a call by that name in code semidx does not analyze, such as a
+  constructor, a field initializer, or a test block. Before, an answer said
+  nothing about them in any language. A `semidx_call_path` that finds no path
+  reports how many there are
+  ([ADR 037](docs/adr/037_tell_where_calls_were_not_analyzed.md)).
+- Functions of the container a Zig function returns
+  (`fn List(comptime T: type) type { return struct { ... }; }`) are definitions,
+  and their calls are analyzed
+  ([ADR 038](docs/adr/038_cover_functions_of_a_returned_zig_container.md)).
 - `--exclude <dir>` leaves a directory out of the index, for example generated
   copies that git ignores. Full `semidx_health` lists what was left out as
   `excluded` ([ADR 036](docs/adr/036_leave_out_directories_named_by_path.md)).

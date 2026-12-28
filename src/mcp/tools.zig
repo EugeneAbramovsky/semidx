@@ -256,7 +256,9 @@ pub const definitions = [_]Definition{
         "definition; outgoing ones start from it and may be unresolved designators. The separate unresolved_mentions " ++
         "list holds recorded claims whose own producer could not resolve them and which name this definition's exact " ++
         "name in its language: each keeps its unresolved category and reason and names no target, so a mention is a " ++
-        "name match over unresolved claims and never a relationship to this definition.", &.{
+        "name match over unresolved claims and never a relationship to this definition. unanalyzed_calls lists the places " ++
+        "where a call by this name stands in code semidx did not analyze, such as a field initializer or a test block: read " ++
+        "those lines, because who calls what there is not known. For outgoing it lists such calls inside this definition.", &.{
         shared_params.entity_id,
         shared_params.name,
         shared_params.path,
@@ -347,14 +349,14 @@ pub const definitions = [_]Definition{
         "diagnostics). For a resolved target, return bounded incoming current facts (direct CALLS before REFERENCES, with " ++
         "repeated entity metadata deduplicated to {id} while preserving distinct call sites) and bounded " ++
         "candidate_unresolved_mentions (same-language unresolved claims matching target.name, labelled as candidates that " ++
-        "establish no edge). When from is also resolved, run the shortest current fact CALLS search from from to target in the " ++
+        "establish no edge), and unanalyzed_calls, the places where a call by target.name stands in code semidx did not analyze. When from is also resolved, run the shortest current fact CALLS search from from to target in the " ++
         "same snapshot, returning the whole proof or, on no_path, an unresolved_example preferring a reached unresolved call " ++
         "that wrote target.name within the same candidate budget.", &.{
         .{ .name = "target", .type = .locator, .required = true, .description = "The changed or queried definition ({path, name, line?})." },
         .{ .name = "from", .type = .locator, .description = "Optional calling entry definition ({path, name, line?}) to test reachability toward target." },
         .{ .name = "max_hops", .type = .{ .bound = .{ .maximum = std.math.maxInt(u32) } }, .description = "Optional maximum call hops when from is given." },
         countParam("limit", 50, 500, "Maximum incoming current CALLS and REFERENCES facts returned for target (CALLS preferred)."),
-        countParam("mention_limit", 50, 500, "Maximum candidate_unresolved_mentions returned for target."),
+        countParam("mention_limit", 50, 500, "Maximum candidate_unresolved_mentions, and maximum unanalyzed_calls, returned for target."),
         shared_params.max_response_bytes,
     }),
 };
@@ -1621,6 +1623,90 @@ const TestFilter = struct {
     }
 };
 
+/// Which calls no relationship covers an answer about `targets` lists: the
+/// calls by a target's name, the calls inside a target, or both.
+const UnanalyzedCalls = struct {
+    by_name: bool,
+    inside: bool = false,
+    limit: usize,
+    tests: TestsArg = .include,
+    lines: bool,
+
+    fn targetOf(self: UnanalyzedCalls, targets: []const model.Entity, call: model.UnanalyzedCall, view: semidx.core.graph.SourceUnitView) ?struct { model.Entity, bool } {
+        for (targets) |target| {
+            if (self.by_name and target.identity.language == view.language) {
+                if (target.identity.name) |name| if (std.mem.eql(u8, name, call.name)) return .{ target, false };
+            }
+            if (!self.inside) continue;
+            const evidence = target.evidence orelse continue;
+            if (evidence.unit == call.unit and evidence.range.start_row <= call.row and call.row <= evidence.range.end_row) return .{ target, true };
+        }
+        return null;
+    }
+};
+
+const UnanalyzedOutcome = struct { total: usize = 0, returned: usize = 0, over_budget: usize = 0 };
+
+/// Writes `unanalyzed_calls` and its totals (ADR 037). They are listed whatever
+/// resolution was asked for, because they are not claims: each is a place where
+/// this answer may be missing one.
+fn writeUnanalyzedCalls(ctx: *Context, s: *Stringify, targets: []const model.Entity, wanted: UnanalyzedCalls) Error!UnanalyzedOutcome {
+    var outcome: UnanalyzedOutcome = .{};
+    var omitted_in_tests: usize = 0;
+    try s.objectField("unanalyzed_calls");
+    try s.beginArray();
+    for (ctx.snapshot.unanalyzed_calls) |call| {
+        const view = ctx.snapshot.unit(call.unit) orelse continue;
+        const target, const inside = wanted.targetOf(targets, call, view) orelse continue;
+        if (wanted.tests != .include) {
+            const from_tests = test_code.isTestPath(view.path, ctx.test_paths);
+            if (wanted.tests == .only and !from_tests) continue;
+            if (wanted.tests == .count and from_tests and !inTests(ctx, target.id, target.evidence)) {
+                omitted_in_tests += 1;
+                continue;
+            }
+        }
+        outcome.total += 1;
+        if (outcome.total > wanted.limit) continue;
+        if (try ctx.append(s, writeUnanalyzedCall, .{ call, view.path, inside, wanted.lines })) outcome.returned += 1 else outcome.over_budget += 1;
+    }
+    try s.endArray();
+    try s.objectField("unanalyzed_calls_total");
+    try s.write(outcome.total);
+    try s.objectField("unanalyzed_calls_omitted_in_tests");
+    try s.write(omitted_in_tests);
+    try s.objectField("unanalyzed_calls_truncated");
+    try s.write(outcome.returned < outcome.total);
+    return outcome;
+}
+
+fn countUnanalyzedCalls(ctx: *Context, target: model.Entity) usize {
+    const wanted: UnanalyzedCalls = .{ .by_name = true, .limit = 0, .lines = true };
+    var count: usize = 0;
+    for (ctx.snapshot.unanalyzed_calls) |call| {
+        const view = ctx.snapshot.unit(call.unit) orelse continue;
+        if (wanted.targetOf(&.{target}, call, view) != null) count += 1;
+    }
+    return count;
+}
+
+/// `path:line`, and `path:line -> name` for a call listed for where it is
+/// rather than for what it names.
+fn writeUnanalyzedCall(ctx: *Context, s: *Stringify, call: model.UnanalyzedCall, path: []const u8, named: bool, line: bool) Error!void {
+    if (line) {
+        const place = try std.fmt.allocPrint(ctx.arena, "{s}:{d}", .{ path, call.row + 1 });
+        return protocol.writeString(s, if (named) try std.fmt.allocPrint(ctx.arena, "{s} -> {s}", .{ place, call.name }) else place);
+    }
+    try s.beginObject();
+    try s.objectField("path");
+    try protocol.writeString(s, path);
+    try s.objectField("line");
+    try s.write(call.row + 1);
+    try s.objectField("name");
+    try protocol.writeString(s, call.name);
+    try s.endObject();
+}
+
 /// Compact drops the unit, which the context focus already names, and the
 /// revision.
 fn writeDiagnostic(ctx: *Context, s: *Stringify, diagnostic: model.Diagnostic, detail: DetailArg) Error!void {
@@ -2525,7 +2611,15 @@ pub fn references(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!voi
     try s.objectField("unresolved_mentions_truncated");
     try s.write(mention_returned < mention_total);
 
-    try writeBudgetOutcome(ctx, s, .{ .relationships = omitted, .unresolved_mentions = mention_omitted });
+    const unanalyzed = try writeUnanalyzedCalls(ctx, s, shown_targets, .{
+        .by_name = direction != .outgoing and freshness != .stale,
+        .inside = direction != .incoming and freshness != .stale,
+        .limit = mention_limit,
+        .tests = tests,
+        .lines = form == .lines,
+    });
+
+    try writeBudgetOutcome(ctx, s, .{ .relationships = omitted, .unresolved_mentions = mention_omitted, .unanalyzed_calls = unanalyzed.over_budget });
     var hints: Hints = .{};
     try writePage(ctx, s, .semidx_references, args, &hints, if (ctx.budget_exhausted) "response" else "relationships", position, returned, total);
     // `path` and `language` qualify a name; with `entity_id` they are refused.
@@ -2547,6 +2641,10 @@ pub fn references(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!voi
     if (mention_returned < mention_total) {
         try hints.add(ctx.arena, "unresolved_mentions", .narrow, narrow.items);
         try hints.add(ctx.arena, "unresolved_mentions", .raise, raisable(.semidx_references, "mention_limit", mention_limit));
+    }
+    if (unanalyzed.returned < unanalyzed.total) {
+        try hints.add(ctx.arena, "unanalyzed_calls", .narrow, narrow.items);
+        try hints.add(ctx.arena, "unanalyzed_calls", .raise, raisable(.semidx_references, "mention_limit", mention_limit));
     }
     if (ctx.budget_exhausted) {
         try hints.add(ctx.arena, "response", .narrow, narrow.items);
@@ -3375,9 +3473,20 @@ fn callPathChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!vo
     const inspect_callers = .{ .action = "inspect_callers", .entity_id = @backingInt(to) };
     switch (outcome) {
         .found => {},
-        .no_path => if (max_hops != null and unexamined_at_boundary) {
-            try s.objectField("next_step");
-            try s.write(.{ .action = "retry_without_max_hops" });
+        .no_path => {
+            // A path may run through a call nothing was recorded about.
+            const unanalyzed = if (ctx.snapshot.entityById(to)) |target| countUnanalyzedCalls(ctx, target) else 0;
+            if (unanalyzed != 0) {
+                try s.objectField("unanalyzed_calls_to_target_name");
+                try s.write(unanalyzed);
+            }
+            if (max_hops != null and unexamined_at_boundary) {
+                try s.objectField("next_step");
+                try s.write(.{ .action = "retry_without_max_hops" });
+            } else if (unanalyzed != 0) {
+                try s.objectField("next_step");
+                try s.write(inspect_callers);
+            }
         },
         .search_limit_reached => {
             try s.objectField("next_step");
@@ -3929,10 +4038,13 @@ fn impactChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void
     try s.objectField("candidate_unresolved_mentions_truncated");
     try s.write(mention_returned < mention_total);
 
+    const unanalyzed = try writeUnanalyzedCalls(ctx, s, &.{target_entity}, .{ .by_name = true, .limit = mention_limit, .lines = true });
+
     if (locator_truncated) ctx.budget_exhausted = true;
     try writeBudgetOutcome(ctx, s, .{
         .incoming_facts = incoming_omitted,
         .candidate_unresolved_mentions = mention_omitted,
+        .unanalyzed_calls = unanalyzed.over_budget,
         .unresolved_example = @as(usize, @intFromBool(example_omitted)),
     });
     var hints: Hints = .{};
@@ -3941,6 +4053,9 @@ fn impactChecked(ctx: *Context, s: *Stringify, arguments: ?ObjectMap) Error!void
     }
     if (mention_selected < mention_total) {
         try hints.add(ctx.arena, "candidate_unresolved_mentions", .raise, raisable(.semidx_impact, "mention_limit", mention_limit));
+    }
+    if (unanalyzed.returned < unanalyzed.total) {
+        try hints.add(ctx.arena, "unanalyzed_calls", .raise, raisable(.semidx_impact, "mention_limit", mention_limit));
     }
     if (ctx.budget_exhausted) {
         try hints.add(ctx.arena, "response", .raise, raisable(.semidx_impact, "max_response_bytes", max_bytes));

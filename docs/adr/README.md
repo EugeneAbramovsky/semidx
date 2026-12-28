@@ -56,3 +56,5 @@ The status column repeats each record's frontmatter `status`;
 | [034](034_typescript_same_class_private_this_calls.md) | accepted | Resolve TypeScript Same-Class Private `this.method` Calls |
 | [035](035_answer_references_in_lines_and_count_tests_apart.md) | accepted | Answer References In Lines And Count Tests Apart |
 | [036](036_leave_out_directories_named_by_path.md) | accepted | Leave Out Directories Named By Path |
+| [037](037_tell_where_calls_were_not_analyzed.md) | accepted | Tell Where Calls Were Not Analyzed |
+| [038](038_cover_functions_of_a_returned_zig_container.md) | accepted | Cover Functions Of A Returned Zig Container |

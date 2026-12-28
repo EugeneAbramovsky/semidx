@@ -51,8 +51,8 @@ You may infer:
 You must not infer:
 
 - that no caller exists because `semidx_references` lists none. Coverage is
-  narrow (see [Limits](#limits)); unsupported constructs and unresolved calls
-  are reported through diagnostics and resolution, not as absence;
+  narrow (see [Limits](#limits)); unresolved calls and calls in code no frontend
+  analyzed are listed beside the callers, not as callers;
 - that an unresolved designator such as `print` refers to a definition with
   that name. It is the name a producer read and could not resolve, and the same
   is true of an `unresolved_mentions` item: a mention is a name match over
@@ -562,6 +562,8 @@ Every item of its lists is one string:
 | `relationships`, incoming | `path:line caller` |
 | `relationships`, outgoing | `path:line -> callee callee-path:line` |
 | `unresolved_mentions` | `path:line writer -> name [1: reason]`, then `[1]` for the same reason |
+| `unanalyzed_calls`, incoming | `path:line` |
+| `unanalyzed_calls`, outgoing | `path:line -> name` |
 
 `line_format` names the producer an unmarked line speaks for: such a line is a
 current `CALLS` fact. What differs stands in brackets: `references`,
@@ -578,8 +580,10 @@ for all of them at once.
 `tests` works at every `detail`:
 
 - `count` (the default) leaves claims made from test code out and reports how
-  many as `relationships_omitted_in_tests` and
-  `unresolved_mentions_omitted_in_tests`; the totals do not include them. Claims
+  many as `relationships_omitted_in_tests`,
+  `unresolved_mentions_omitted_in_tests`, and
+  `unanalyzed_calls_omitted_in_tests`; the totals do not include them. An
+  unanalyzed call is told to be test code by its file alone. Claims
   about a definition that is itself test code are listed;
 - `include` lists them with the rest;
 - `only` lists nothing else.
@@ -701,6 +705,29 @@ are never counted in `relationships_total`.
 An empty section is a result. A definition nothing names returns
 `unresolved_mentions: []` with a total of 0, which says the graph holds no such
 claim — not that the server does not support the question.
+
+### Unanalyzed Calls
+
+Every frontend covers part of its language. `unanalyzed_calls` lists the lines
+where a call by the definition's name, in its language, stands in code the
+frontend recorded nothing about: a constructor, a field initializer, a nested
+class, a test block, or a file that does not parse. Read those lines: who calls
+what there is not known, and the server says no more than that a call is there
+([ADR 037](../adr/037_tell_where_calls_were_not_analyzed.md)).
+
+With `direction=outgoing` the list holds the unanalyzed calls inside the
+definition, each with the name it calls. `mention_limit` cuts the list, and
+`unanalyzed_calls_total` and `unanalyzed_calls_truncated` say so. A
+`resolution` filter does not hide them. `compact` and `full` return objects with
+`path`, `line`, and `name`.
+
+`semidx_impact` returns the same list for its target. A `semidx_call_path` with
+`no_path` adds `unanalyzed_calls_to_target_name` when there are any, and proposes
+`inspect_callers`.
+
+Only calls and object creation are listed. A function passed as a value, a
+method reference, an annotation, or a name in a string is not: search the text
+before you remove something.
 
 ### Cursors
 

@@ -80,8 +80,9 @@ const instructions = "Use semidx instead of text search to learn how code is con
     "languages semidx_health does not list.\n\n" ++
     "Call semidx_sync first, every session and after every edit. The tools that read the graph refuse to answer while files differ from it.\n\n" ++
     "Answers give paths and lines, not source text: read the lines they name. A fact is a connection proven from the source. An unresolved " ++
-    "call or mention was seen, but what it reaches could not be proven. So a list without callers does not prove that nothing calls the " ++
-    "code: look at the unresolved mentions and search the text before you remove or rename it. Stale means recorded from an older version " ++
+    "call or mention was seen, but what it reaches could not be proven. unanalyzed_calls are lines with a call by that name in code " ++
+    "semidx did not analyze. So a list without callers does not prove that nothing calls the code: read the unresolved mentions and the " ++
+    "unanalyzed calls, and search the text before you remove or rename it. Stale means recorded from an older version " ++
     "of the file.\n\n" ++
     "A name alone returns the candidates when several files define it; give the path to get one answer. When a result is cut, follow its " ++
     "narrowing_hints. semidx_refresh is another name for semidx_sync.";
@@ -2733,6 +2734,43 @@ test "an unresolved mention is a recorded claim beside the anchor, never a relat
     try testing.expect(std.mem.indexOf(u8, h.out.written(), "probe.zig") == null);
 }
 
+test "a call in code no frontend analyzed is told by every answer about callers" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var h: Harness = undefined;
+    try h.init(false, "pub fn target() void {}\n\nfn start() void {\n    const S = struct {\n        fn run() void {\n            target();\n        }\n    };\n    _ = S;\n}\n\ntest \"t\" {\n    target();\n}\n");
+    defer h.deinit();
+
+    const incoming = (try h.callTool(arena, "semidx_references", "{\"name\":\"target\",\"path\":\"extra.zig\"}")).object.get("structuredContent").?.object;
+    try testing.expectEqual(@as(i64, 0), incoming.get("relationships_total").?.integer);
+    try testing.expectEqual(@as(i64, 2), incoming.get("unanalyzed_calls_total").?.integer);
+    const places = try lineItems(arena, incoming, "unanalyzed_calls");
+    try testing.expectEqualStrings("extra.zig:6", places[0]);
+    try testing.expectEqualStrings("extra.zig:13", places[1]);
+
+    // From the other side: what the answer about `start` leaves out.
+    const outgoing = (try h.callTool(arena, "semidx_references", "{\"name\":\"start\",\"path\":\"extra.zig\",\"direction\":\"outgoing\"}")).object.get("structuredContent").?.object;
+    const inside = try lineItems(arena, outgoing, "unanalyzed_calls");
+    try testing.expectEqual(@as(usize, 1), inside.len);
+    try testing.expectEqualStrings("extra.zig:6 -> target", inside[0]);
+
+    // A limit cuts the list and says so.
+    const cut = (try h.callTool(arena, "semidx_references", "{\"name\":\"target\",\"path\":\"extra.zig\",\"mention_limit\":1,\"detail\":\"compact\"}")).object.get("structuredContent").?.object;
+    try testing.expectEqual(@as(usize, 1), cut.get("unanalyzed_calls").?.array.items.len);
+    try testing.expectEqual(@as(i64, 6), cut.get("unanalyzed_calls").?.array.items[0].object.get("line").?.integer);
+    try testing.expect(cut.get("unanalyzed_calls_truncated").?.bool);
+
+    // No path from `start` is no proof while such calls exist.
+    h.server.options.call_path = .{ .max_candidates = 1_000 };
+    const start = try lookupDefinition(&h, arena, "start");
+    const target = try lookupDefinition(&h, arena, "target");
+    const none = try callPathResult(&h, arena, try callPathArguments(arena, start.id, target.id, start.token, ""));
+    try testing.expectEqualStrings("no_path", none.get("outcome").?.string);
+    try testing.expectEqual(@as(i64, 2), none.get("unanalyzed_calls_to_target_name").?.integer);
+    try testing.expectEqualStrings("inspect_callers", none.get("next_step").?.object.get("action").?.string);
+}
+
 test "a mention section is exact, language-scoped, and present when it is empty" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -3813,7 +3851,7 @@ test "full semidx_health names the zig call rules, and a zig fact's full evidenc
         if (std.mem.eql(u8, entry.object.get("language").?.string, "zig")) break entry.object;
     } else return error.TestExpectedZigLanguage;
     try testing.expect(zig_entry.get("parser").?.object.get("available").?.bool);
-    try testing.expect(std.mem.startsWith(u8, zig_entry.get("producer").?.object.get("version").?.string, "plan-038+"));
+    try testing.expect(std.mem.startsWith(u8, zig_entry.get("producer").?.object.get("version").?.string, "adr-038+"));
     const note = zig_entry.get("coverage_note").?.string;
     for ([_][]const u8{ "bare (", "relative-import (", "container-qualified (", "typed-receiver (", "`alias.S.f(...)`", "`*const alias.S`", "exact path" }) |fragment| {
         if (std.mem.indexOf(u8, note, fragment) == null) {

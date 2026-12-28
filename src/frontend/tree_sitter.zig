@@ -274,7 +274,74 @@ pub const Node = struct {
     }
 };
 
+/// Visits a subtree in source order, a node before its children, in time linear
+/// in its size and without recursion, so no nesting is too deep for it.
+pub const Walker = struct {
+    cursor: c.TSTreeCursor,
+    state: enum { start, inside, done } = .start,
+    depth: u32 = 0,
+
+    pub fn init(node: Node) Walker {
+        return .{ .cursor = c.ts_tree_cursor_new(node.raw) };
+    }
+
+    pub fn deinit(self: *Walker) void {
+        c.ts_tree_cursor_delete(&self.cursor);
+        self.* = undefined;
+    }
+
+    /// The next node, below the last one returned when `descend` allows it.
+    pub fn next(self: *Walker, descend: bool) ?Node {
+        switch (self.state) {
+            .start => self.state = .inside,
+            .inside => if (!(descend and self.down()) and !self.onward()) {
+                self.state = .done;
+                return null;
+            },
+            .done => return null,
+        }
+        return .{ .raw = c.ts_tree_cursor_current_node(&self.cursor) };
+    }
+
+    fn down(self: *Walker) bool {
+        if (!c.ts_tree_cursor_goto_first_child(&self.cursor)) return false;
+        self.depth += 1;
+        return true;
+    }
+
+    fn onward(self: *Walker) bool {
+        while (!c.ts_tree_cursor_goto_next_sibling(&self.cursor)) {
+            if (self.depth == 0 or !c.ts_tree_cursor_goto_parent(&self.cursor)) return false;
+            self.depth -= 1;
+        }
+        return true;
+    }
+};
+
 const testing = std.testing;
+
+test "the walker visits a subtree in source order and leaves out what it is told to" {
+    var parser = try Parser.init(.java);
+    defer parser.deinit();
+    const source = "class A { int m() { return f(g(1)) + h(); } }";
+    var tree = try parser.parse(source, null);
+    defer tree.deinit();
+
+    var walker = Walker.init(tree.root());
+    defer walker.deinit();
+    var names: std.ArrayList(u8) = .empty;
+    defer names.deinit(testing.allocator);
+    var descend = true;
+    while (walker.next(descend)) |node| {
+        descend = true;
+        if (!std.mem.eql(u8, node.kind(), "method_invocation")) continue;
+        const name = node.childByFieldName("name").?.text(source);
+        try names.appendSlice(testing.allocator, name);
+        descend = !std.mem.eql(u8, name, "f");
+    }
+    try testing.expectEqualStrings("fh", names.items);
+    try testing.expect(walker.next(true) == null);
+}
 
 test "the local java grammar parses through the adapter" {
     var parser = try Parser.init(.java);

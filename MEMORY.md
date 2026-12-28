@@ -195,7 +195,7 @@ documents that own history, rationale, and evidence.
   [Plan 016](docs/plans/016_trustworthy_working_copy_sync.md)).
 - MCP schemas and validation share `src/mcp/tools.zig`. Map, context, and
   health default to compact; references answers in lines and counts claims from
-  tests apart ([ADR 035](docs/adr/035_answer_references_in_lines_and_count_tests_apart.md)). `--exclude <dir>` leaves directories out by path; `.gitignore` is not read ([ADR 036](docs/adr/036_leave_out_directories_named_by_path.md)). Map omits existence provenance. Full health
+  tests apart ([ADR 035](docs/adr/035_answer_references_in_lines_and_count_tests_apart.md)). `--exclude <dir>` leaves directories out by path; `.gitignore` is not read ([ADR 036](docs/adr/036_leave_out_directories_named_by_path.md)). Calls no claim covers are found by a second walk (`src/frontends/unanalyzed_calls.zig`) and listed as `unanalyzed_calls` ([ADR 037](docs/adr/037_tell_where_calls_were_not_analyzed.md)). Map omits existence provenance. Full health
   adds graph counts and coverage. Effective closed-root settings require launch
   arguments ([MCP discovery requirement](SPEC.md#mcp-capability-discovery)).
 - Plan 009 provides progressive outline/map discovery, whole-item response

@@ -132,6 +132,8 @@ pub const Graph = struct {
     unit_assertions: std.ArrayList(std.ArrayList(model.Assertion)),
     diagnostics: std.ArrayList(model.Diagnostic),
     unit_diagnostics: std.ArrayList(std.ArrayList(model.Diagnostic)),
+    /// Calls each unit's latest analysis attempt left unread (ADR 037).
+    unit_unanalyzed_calls: std.ArrayList(std.ArrayList(model.UnanalyzedCall)),
     /// Definitions introduced in each unit, for the same reason.
     unit_definitions: std.ArrayList(std.ArrayList(EntityId)),
     identity_events: std.ArrayList(model.IdentityEvent),
@@ -190,6 +192,7 @@ pub const Graph = struct {
             .unit_assertions = .empty,
             .diagnostics = .empty,
             .unit_diagnostics = .empty,
+            .unit_unanalyzed_calls = .empty,
             .unit_definitions = .empty,
             .identity_events = .empty,
             .units = .empty,
@@ -224,6 +227,7 @@ pub const Graph = struct {
         for (0..floor.units) |index| {
             try self.unit_assertions.append(gpa, .empty);
             try self.unit_diagnostics.append(gpa, .empty);
+            try self.unit_unanalyzed_calls.append(gpa, .empty);
             try self.unit_definitions.append(gpa, .empty);
             try self.units.append(gpa, .{
                 .id = @fromBackingInt(@intCast(@as(u32, @intCast(index)))),
@@ -267,6 +271,8 @@ pub const Graph = struct {
         self.unit_assertions.deinit(self.gpa);
         for (self.unit_diagnostics.items) |*bucket| bucket.deinit(self.gpa);
         self.unit_diagnostics.deinit(self.gpa);
+        for (self.unit_unanalyzed_calls.items) |*bucket| bucket.deinit(self.gpa);
+        self.unit_unanalyzed_calls.deinit(self.gpa);
         for (self.unit_definitions.items) |*bucket| bucket.deinit(self.gpa);
         self.unit_definitions.deinit(self.gpa);
         self.unit_paths.deinit(self.gpa);
@@ -327,6 +333,7 @@ pub const Graph = struct {
 
         try self.unit_assertions.append(self.gpa, .empty);
         try self.unit_diagnostics.append(self.gpa, .empty);
+        try self.unit_unanalyzed_calls.append(self.gpa, .empty);
         try self.unit_definitions.append(self.gpa, .empty);
         try self.unit_paths.put(self.gpa, interned_path, id);
 
@@ -851,6 +858,17 @@ pub const Graph = struct {
         bucket.clearRetainingCapacity();
     }
 
+    /// Replaces the calls a unit's previous analysis attempt left unread.
+    pub fn replaceUnanalyzedCalls(self: *Graph, id: SourceUnitId, calls: []const contract.DraftUnanalyzedCall) GraphError!void {
+        const bucket = &self.unit_unanalyzed_calls.items[id.index()];
+        self.unit_work += bucket.items.len;
+        bucket.clearRetainingCapacity();
+        try bucket.ensureTotalCapacity(self.gpa, calls.len);
+        for (calls) |call| {
+            bucket.appendAssumeCapacity(.{ .unit = id, .name = try self.pool.intern(call.name), .row = call.row });
+        }
+    }
+
     pub fn addDiagnostic(
         self: *Graph,
         kind: model.DiagnosticKind,
@@ -927,6 +945,12 @@ pub const Graph = struct {
             try diagnostics.appendSlice(self.gpa, bucket.items);
         }
 
+        var unanalyzed_calls: std.ArrayList(model.UnanalyzedCall) = .empty;
+        errdefer unanalyzed_calls.deinit(self.gpa);
+        for (self.units.items, self.unit_unanalyzed_calls.items) |record, bucket| {
+            if (record.isLive()) try unanalyzed_calls.appendSlice(self.gpa, bucket.items);
+        }
+
         // Only live records are copied above, so the `id == position` relation
         // the mutable store relies on does not survive publication. Without a
         // table, recovering it is a scan — and that scan is paid once per
@@ -967,6 +991,7 @@ pub const Graph = struct {
             .entities = try entities.toOwnedSlice(self.gpa),
             .assertions = try assertions.toOwnedSlice(self.gpa),
             .diagnostics = try diagnostics.toOwnedSlice(self.gpa),
+            .unanalyzed_calls = try unanalyzed_calls.toOwnedSlice(self.gpa),
             .identity_events = try self.gpa.dupe(model.IdentityEvent, self.identity_events.items),
             .units = try units.toOwnedSlice(self.gpa),
             .entity_positions = entity_positions,
@@ -1248,6 +1273,8 @@ pub const Snapshot = struct {
     entities: []const model.Entity,
     assertions: []const model.Assertion,
     diagnostics: []const model.Diagnostic,
+    /// The calls no relationship covers, grouped by unit in source order.
+    unanalyzed_calls: []const model.UnanalyzedCall,
     identity_events: []const model.IdentityEvent,
     units: []const SourceUnitView,
     /// Where each live entity id sits in `entities`, and each live unit id in
@@ -1266,6 +1293,7 @@ pub const Snapshot = struct {
         self.gpa.free(self.entities);
         self.gpa.free(self.assertions);
         self.gpa.free(self.diagnostics);
+        self.gpa.free(self.unanalyzed_calls);
         self.gpa.free(self.identity_events);
         self.gpa.free(self.units);
         self.gpa.free(self.entity_positions);

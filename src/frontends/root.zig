@@ -19,6 +19,7 @@ pub const clojure = @import("clojure.zig");
 pub const clojure_resources = @import("clojure_resources.zig");
 pub const closed_roots = @import("closed_roots.zig");
 pub const reader_hints = @import("reader_hints.zig");
+pub const unanalyzed_calls = @import("unanalyzed_calls.zig");
 pub const zig = @import("zig.zig");
 pub const zig_imports = @import("zig_imports.zig");
 pub const python = @import("python.zig");
@@ -345,6 +346,7 @@ pub const Analyzer = struct {
                 try typescript.analyze(builder, input, tree, context);
             },
         }
+        try unanalyzed_calls.collect(builder, language, tree.root(), input.unit.bytes);
     }
 
     /// The indexed Zig units the unit's top-level imports name, read from the
@@ -7174,4 +7176,225 @@ test "TypeScript records JSX component invocations as unresolved calls and skips
     }
     // An ordinary call inside an attribute still resolves.
     try testing.expect(hasRelationshipFact(&snapshot, .calls, page, snapshot.findDefinition(path, "text").?.id));
+}
+
+/// Every call of `helper` is either claimed by the frontend or recorded as
+/// unanalyzed, and exactly the lines marked MISS are the latter.
+fn expectUnanalyzedHelpers(language: model.Language, path: []const u8, source: []const u8) !void {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var builder = contract.BatchBuilder.init(testing.allocator, @fromBackingInt(@intCast(0)), capabilitiesFor(language));
+    defer builder.deinit();
+    try analyzer.analyze(null, .{ .unit = .{ .id = builder.unit, .path = path, .language = language, .bytes = source } }, &builder);
+
+    var expected: std.ArrayList(u32) = .empty;
+    defer expected.deinit(testing.allocator);
+    var lines = std.mem.splitScalar(u8, source, '\n');
+    var row: u32 = 0;
+    while (lines.next()) |line| : (row += 1) {
+        if (std.mem.indexOf(u8, line, "MISS") != null) try expected.append(testing.allocator, row);
+    }
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(testing.allocator);
+    for (builder.batch().unanalyzed_calls) |call| {
+        if (std.mem.eql(u8, call.name, "helper")) try found.append(testing.allocator, call.row);
+    }
+    errdefer std.debug.print("in {s}\n", .{path});
+    try testing.expectEqualSlices(u32, expected.items, found.items);
+}
+
+test "a call no frontend analyzed is recorded where it is, in every language" {
+    try expectUnanalyzedHelpers(.zig, "a.zig",
+        \\pub fn helper(x: u8) bool {
+        \\    return x > 1;
+        \\}
+        \\fn plain() bool {
+        \\    return helper(1) or !helper(2); // MISS
+        \\}
+        \\fn Generic(comptime T: type) type {
+        \\    return struct {
+        \\        value: T = helper(3), // MISS
+        \\        fn inside() bool {
+        \\            return helper(4);
+        \\        }
+        \\    };
+        \\}
+        \\fn local() void {
+        \\    const S = struct {
+        \\        fn callback() bool {
+        \\            return helper(5); // MISS
+        \\        }
+        \\    };
+        \\    _ = S;
+        \\}
+        \\const value = helper(6); // MISS
+        \\test "top" {
+        \\    _ = helper(7); // MISS
+        \\}
+    );
+    try expectUnanalyzedHelpers(.python, "b.py",
+        \\def helper(x):
+        \\    return x
+        \\
+        \\VALUE = helper(1)
+        \\
+        \\def plain(y=helper(2)):  # MISS
+        \\    class Local:
+        \\        def m(self):
+        \\            return helper(3)  # MISS
+        \\    return lambda: helper(4)
+        \\
+        \\class C:
+        \\    attr = helper(5)  # MISS
+        \\    def m(self):
+        \\        return helper(6)
+    );
+    try expectUnanalyzedHelpers(.typescript, "c.ts",
+        \\export function helper(x: number): number { return x; }
+        \\export const value = helper(1); // MISS
+        \\export function plain() {
+        \\  return [1].map((i) => helper(i));
+        \\}
+        \\export class C {
+        \\  attr = helper(2); // MISS
+        \\  other = new C(); // helper
+        \\  static { helper(3); } // MISS
+        \\  m() { return helper(4); }
+        \\}
+        \\export const table = { run() { return helper(5); } }; // MISS
+    );
+    try expectUnanalyzedHelpers(.java, "D.java",
+        \\class D {
+        \\  static int helper(int x) { return x; }
+        \\  int field = helper(1); // MISS
+        \\  static { helper(2); } // MISS
+        \\  D() {
+        \\    first()
+        \\      .helper(3); // MISS
+        \\  }
+        \\  int m() {
+        \\    return helper(4);
+        \\  }
+        \\  class Inner {
+        \\    int i() { return helper(5); } // MISS
+        \\  }
+        \\}
+    );
+    try expectUnanalyzedHelpers(.kotlin, "e.kt",
+        \\package e
+        \\fun helper(x: Int): Int = x
+        \\val value = helper(1) // MISS
+        \\fun plain(): Int = helper(2)
+        \\class C {
+        \\    val attr = helper(3) // MISS
+        \\    val got: Int get() = `helper`(4) // MISS
+        \\    init { helper(5) } // MISS
+        \\    fun m() = helper(6)
+        \\}
+    );
+    try expectUnanalyzedHelpers(.swift, "f.swift",
+        \\func helper(_ x: Int) -> Int { return x }
+        \\let value = helper(1) // MISS
+        \\func plain() -> Int { return helper(2) }
+        \\struct S {
+        \\    var got: Int { return helper(3) } // MISS
+        \\    init() { _ = self.helper(4) } // MISS
+        \\    func m() -> Int { return helper(5) }
+        \\}
+    );
+    try expectUnanalyzedHelpers(.elixir, "g.ex",
+        \\defmodule G do
+        \\  @spec helper(integer) :: integer
+        \\  def helper(x) when x > 0, do: x
+        \\  @attr G.helper(0) # MISS
+        \\  def plain(y) do
+        \\    helper(y)
+        \\    quote do
+        \\      helper(3) # MISS
+        \\    end
+        \\  end
+        \\end
+        \\G.helper(8) # MISS
+    );
+    try expectUnanalyzedHelpers(.clojure, "h.clj",
+        \\(ns h)
+        \\(defn helper [x] x)
+        \\(defn plain [y]
+        \\  (letfn [(helper [] 1)]
+        \\    (helper 5)))
+        \\(def data '(helper 1))
+        \\(defn mapped [ys] (map #(helper %) ys)) ; MISS
+        \\(defrecord R [a]
+        \\  Runnable
+        \\  (helper [_] 1)
+        \\  (run [_] (h/helper 7))) ; MISS
+        \\(helper 9) ; MISS
+    );
+}
+
+test "a source that does not parse still tells which calls it makes" {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var graph = try core.Graph.init(testing.allocator, "fixtures");
+    defer graph.deinit();
+    const outcome = try indexZig(&analyzer, &graph, "fn helper() void {}\nfn run() void {\n    helper();\n}\nfn broken( void {\n");
+    try testing.expect(!outcome.applied);
+    var snapshot = try graph.publish();
+    defer snapshot.deinit();
+    try testing.expectEqual(@as(usize, 1), snapshot.unanalyzed_calls.len);
+    try testing.expectEqualStrings("helper", snapshot.unanalyzed_calls[0].name);
+    try testing.expectEqual(@as(u32, 2), snapshot.unanalyzed_calls[0].row);
+}
+
+test "a function of the struct a zig function returns is a definition whose calls resolve by the ordinary rules" {
+    var analyzer = Analyzer.init(testing.allocator, null);
+    defer analyzer.deinit();
+    var builder = contract.BatchBuilder.init(testing.allocator, @fromBackingInt(@intCast(0)), zig.capabilities);
+    defer builder.deinit();
+    try analyzer.analyze(null, .{ .unit = .{ .id = builder.unit, .path = "a.zig", .language = .zig, .bytes =
+        \\fn helper() void {}
+        \\fn shared() void {}
+        \\fn List(comptime T: type, helperOf: fn () void) type {
+        \\    const size = 1;
+        \\    return struct {
+        \\        items: []T,
+        \\        fn shared() void {}
+        \\        fn fill() void {
+        \\            helper();
+        \\            shared();
+        \\            helperOf();
+        \\            _ = size;
+        \\        }
+        \\    };
+        \\}
+        \\fn Choice(comptime wide: bool) type {
+        \\    if (wide) return struct {
+        \\        fn hidden() void {}
+        \\    };
+        \\    return u8;
+        \\}
+    } }, &builder);
+    const batch = builder.batch();
+    var fill: ?u32 = null;
+    for (batch.entities, 0..) |entity, index| {
+        try testing.expect(!std.mem.eql(u8, entity.identity.name.?, "hidden"));
+        if (!std.mem.eql(u8, entity.identity.name.?, "fill")) continue;
+        try testing.expectEqual(@as(usize, 1), entity.identity.container_path.len);
+        try testing.expectEqualStrings("List", entity.identity.container_path[0]);
+        fill = @intCast(index);
+    }
+    var facts: usize = 0;
+    var unresolved: usize = 0;
+    for (batch.relationships) |relationship| {
+        if (relationship.kind != .calls) continue;
+        try testing.expectEqual(fill.?, relationship.source.entity);
+        if (relationship.resolution == .fact) {
+            facts += 1;
+            try testing.expectEqualStrings("helper", batch.entities[relationship.target.local].identity.name.?);
+        } else unresolved += 1;
+    }
+    // `shared` may be the member, and `helperOf` is a parameter of `List`.
+    try testing.expectEqual(@as(usize, 1), facts);
+    try testing.expectEqual(@as(usize, 2), unresolved);
+    try testing.expectEqual(@as(usize, 0), batch.unanalyzed_calls.len);
 }
