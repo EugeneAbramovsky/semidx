@@ -4,7 +4,7 @@ doc_type: "reference"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-23"
+updated: "2026-12-28"
 ---
 
 # Local MCP Preview
@@ -65,7 +65,7 @@ You must not infer:
 
 ## Install
 
-`0.2.0` is prebuilt for macOS 15 or later on Apple silicon and for Linux on
+`0.3.0` is prebuilt for macOS 15 or later on Apple silicon and for Linux on
 x86-64 and arm64. Every channel installs the same `semidx-mcp` binary for a
 platform. The macOS binary links only system libraries; the Linux binaries are
 static and run on any distribution. None needs Zig or tree-sitter at run time:
@@ -74,10 +74,10 @@ static and run on any distribution. None needs Zig or tree-sitter at run time:
 | --- | --- |
 | Homebrew (macOS and Linux) | `brew install eugeneabramovsky/tap/semidx` |
 | npm (Node.js 18 or later) | `npm install -g semidx` |
-| GitHub Release | `semidx-0.2.0-<platform>.tar.gz` and its `.sha256` from the [`v0.2.0` release](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.2.0), where `<platform>` is `macos-arm64`, `linux-x64`, or `linux-arm64` |
+| GitHub Release | `semidx-0.3.0-<platform>.tar.gz` and its `.sha256` from the [`v0.3.0` release](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.3.0), where `<platform>` is `macos-arm64`, `linux-x64`, or `linux-arm64` |
 | MCP Registry | `io.github.EugeneAbramovsky/semidx`, which points at the npm package |
 
-`semidx-mcp --version` prints `semidx-mcp 0.2.0`. [Updates](#updates) says how
+`semidx-mcp --version` prints `semidx-mcp 0.3.0`. [Updates](#updates) says how
 to find and install a newer release. npm installs `semidx` with one optional
 platform package, `semidx-darwin-arm64`, `semidx-linux-x64`, or
 `semidx-linux-arm64`, and its `semidx-mcp` command is a Node.js script that starts
@@ -85,7 +85,7 @@ that package's binary. Without the platform package, for example after
 `--omit=optional` or on another platform, the command names what is missing and
 exits 1. The macOS binary is ad hoc signed and not notarized: an archive
 downloaded with a web browser can be refused by Gatekeeper until its quarantine
-attribute is removed. The [release notes](../releases/v0.2.0.md) give the
+attribute is removed. The [release notes](../releases/v0.3.0.md) give the
 digests, the remedy, and the systems each binary was checked on. On Intel Macs
 and Windows, build from source.
 
@@ -137,7 +137,7 @@ From the root of a semidx checkout:
 ./scripts/check-zig-version.sh
 ./scripts/setup-tree-sitter-grammars.sh   # prepares the pinned sources and translate-c locally
 zig build                                  # installs zig-out/bin/semidx-mcp
-zig-out/bin/semidx-mcp --version           # semidx-mcp 0.2.0
+zig-out/bin/semidx-mcp --version           # semidx-mcp 0.3.0
 zig build test-mcp                         # optional: unit tests and the stdio smoke test
 zig build dogfood                          # optional: habit loop and refresh recovery on a copy of this repository
 zig build preview-gate                     # optional: the habit loop gate, dogfood plus a small fixture profile
@@ -438,7 +438,7 @@ diagnose a mismatch rather than being blocked by one. `semidx_sync` and
 `semidx_refresh` report the post-operation state, always `"in_sync"`, since a
 completed sync is itself the comparison.
 
-The product version (`0.2.0`) is reported by `--version`, in
+The product version (`0.3.0`) is reported by `--version`, in
 `serverInfo.version`, and as `product_version` in `semidx_health`. It versions
 the binary and its behavior; it is not a semantic contract version.
 

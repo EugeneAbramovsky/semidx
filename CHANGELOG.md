@@ -12,6 +12,10 @@ which hold the install steps, supported platforms, upgrade notes, and checksums.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
+[Release notes](docs/releases/v0.3.0.md).
+
 ### Added
 
 - Experimental `semidx_impact` MCP query combining path-qualified endpoint
@@ -26,7 +30,6 @@ which hold the install steps, supported platforms, upgrade notes, and checksums.
   labels on methods for undecorated base-less top-level classes within local
   lexical `this` scope and without observed property mutation
   ([ADR 034](docs/adr/034_typescript_same_class_private_this_calls.md)).
-
 - `semidx_references` and `semidx_impact` list `unanalyzed_calls`: the lines
   with a call by that name in code semidx does not analyze, such as a
   constructor, a field initializer, or a test block. Before, an answer said
@@ -229,7 +232,8 @@ which hold the install steps, supported platforms, upgrade notes, and checksums.
 - Tools for health, repository maps, definition lookup, references and calls,
   graph context, and refresh, over Java, Clojure, and Zig.
 
-[unreleased]: https://github.com/EugeneAbramovsky/semidx/compare/v0.2.0...HEAD
+[unreleased]: https://github.com/EugeneAbramovsky/semidx/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/EugeneAbramovsky/semidx/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/EugeneAbramovsky/semidx/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/EugeneAbramovsky/semidx/compare/v0.1.0-preview.5...v0.1.0
 [0.1.0-preview.5]: https://github.com/EugeneAbramovsky/semidx/compare/v0.1.0-preview.4...v0.1.0-preview.5
