@@ -20,6 +20,7 @@ Lifecycle and workflow status are owned by the companion progress log:
 | `stage2_hadoop_edit_repeat_summary.json` | `017-replay-summary-v1` | Single confirmation repeat reproducing the `hadoop-edit` `4 GiB` server RSS cap hit. |
 | `memory_calibration.json` | `017-memory-calibration-v1` | Stage 3 `dubbo` pilot timings, formula inputs, `derived_N` (`1000`), and `pilot_churn` RSS-cap hit record (committed before measured runs). |
 | `stage3_memory_summary.json` | `017-memory-summary-v1` | Stage 3 `dubbo` measured lane outcomes: two churn runs hitting `server_rss_cap_exceeded`, `1,000`-cycle unchanged control (`+3.37 MiB`), and fresh-server comparison. |
+| `memory_fix_20f6a5c/` | as above | Separate data set on the server of `20f6a5c`, which returns freed memory on macOS: its manifest, both edit cards, calibration, and memory lane. Not to be mixed with the `f99ce8b` records. |
 | `runs.jsonl` | JSONL | Sanitized per-operation/per-session records (written during Stages 2–3). |
 | `scores.csv` | CSV | Per-session TP/FP/FN, outcome classifications, and timing/byte accounting (written during Stage 2). |
 | `003_summary.md` | Narrative (YAML frontmatter) | Aggregates, exclusions, censoring reasons, and Stage 4 decision summary. |

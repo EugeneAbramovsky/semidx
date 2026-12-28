@@ -1,0 +1,116 @@
+{
+  "schema_version": "017-replay-summary-v1",
+  "server_binary_sha256": "48b6a5e01ca89789726f45ba41f305df61c84f6214718f7d2aa8423caac5c6ca",
+  "protocol_era": "2026-07-28",
+  "parameters": {
+    "detail": "compact",
+    "max_response_bytes": 32000,
+    "references_limit": 100,
+    "references_mention_limit": 50,
+    "context_depth": 2,
+    "context_relationship_limit": 50,
+    "blocks_per_card": 2,
+    "warmups_per_block": 5,
+    "measured_reps_per_block": 15
+  },
+  "startup_probes": [],
+  "cards": [
+    {
+      "card_id": "hadoop-edit",
+      "corpus": "hadoop",
+      "card_type": "edit",
+      "blocks": [
+        {
+          "block": 0,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            1465526707,
+            1466037708,
+            1468597707,
+            1481361001,
+            1475743292
+          ],
+          "last_5_ns": [
+            1469061208,
+            1465403126,
+            1467961792,
+            1464113583,
+            1481611251
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 1603026944,
+          "rss_end_bytes": 1179336704,
+          "exit_code": 0
+        },
+        {
+          "block": 1,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            1475900875,
+            1467515624,
+            1474912249,
+            1467234459,
+            1474137959
+          ],
+          "last_5_ns": [
+            1471065542,
+            1609976625,
+            1475710708,
+            1547297958,
+            1650690040
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 1535803392,
+          "rss_end_bytes": 1188708352,
+          "exit_code": 0
+        }
+      ],
+      "censored_reason": null,
+      "wall_ns": 168714565792,
+      "reset_and_startup_ns": 124122695921,
+      "n_success": 30,
+      "n_failed": 0,
+      "p50_ns": 1472420208,
+      "p95_ns": 1609976625,
+      "peak_server_rss_bytes": 1603026944,
+      "edit_entity_id_preserved": true,
+      "edit_baseline_state_restored": true,
+      "per_op_stats": [
+        {
+          "op": "semidx_context_stale",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 329930375,
+          "p95_ns": 362413708
+        },
+        {
+          "op": "semidx_sync_after_edit",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 469125000,
+          "p95_ns": 505005291
+        },
+        {
+          "op": "semidx_find_definitions_after_edit",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 335093125,
+          "p95_ns": 363993333
+        },
+        {
+          "op": "semidx_context_after_edit",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 30,
+          "p50_ns": 335797625,
+          "p95_ns": 395144708
+        }
+      ]
+    }
+  ]
+}

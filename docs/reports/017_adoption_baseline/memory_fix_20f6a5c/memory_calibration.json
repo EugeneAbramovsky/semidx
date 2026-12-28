@@ -1,0 +1,104 @@
+{
+  "schema_version": "017-memory-calibration-v1",
+  "corpus": "dubbo",
+  "server_binary_sha256": "48b6a5e01ca89789726f45ba41f305df61c84f6214718f7d2aa8423caac5c6ca",
+  "protocol_era": "2026-07-28",
+  "pilot_cycles": 10,
+  "max_cycle_sec": 0.773662958,
+  "max_health_sec": 0.140603791,
+  "c_sec": 0.77506899591,
+  "o_sec": 5.9707239990000005,
+  "derived_N": 1000,
+  "budget_status": "ready_for_measured",
+  "formula": "N = min(1000, floor(0.8 * max(0, 2700 - o) / c))",
+  "pilot_runs": [
+    {
+      "run_label": "pilot_churn",
+      "kind": "churn",
+      "status": "completed",
+      "target_cycles": 10,
+      "completed_cycles": 10,
+      "all_states_restored": true,
+      "startup_and_baseline_ns": 5658318542,
+      "cleanup_ns": 31197875,
+      "total_wall_ns": 14639228000,
+      "max_cycle_ns": 773662958,
+      "max_health_ns": 120263584,
+      "baseline_rss_median_bytes": 228196352,
+      "end_rss_median_bytes": 228818944,
+      "peak_server_rss_bytes": 305414144,
+      "peak_driver_rss_bytes": 19677184,
+      "effective_server_rss_cap_bytes": 765067264,
+      "baseline_source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+      "rss_samples": 60,
+      "rss_missing": 0,
+      "exit_code": 0,
+      "signal": null,
+      "killed": false,
+      "health_snapshots": [
+        {
+          "cycle": 0,
+          "duration_ns": 120263584,
+          "server_rss_bytes": 228196352,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 10,
+          "duration_ns": 105229458,
+          "server_rss_bytes": 231899136,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        }
+      ]
+    },
+    {
+      "run_label": "pilot_control",
+      "kind": "control",
+      "status": "completed",
+      "target_cycles": 10,
+      "completed_cycles": 10,
+      "all_states_restored": true,
+      "startup_and_baseline_ns": 5658634584,
+      "cleanup_ns": 26278791,
+      "total_wall_ns": 12983249209,
+      "max_cycle_ns": 609631416,
+      "max_health_ns": 140603791,
+      "baseline_rss_median_bytes": 228147200,
+      "end_rss_median_bytes": 228409344,
+      "peak_server_rss_bytes": 247496704,
+      "peak_driver_rss_bytes": 19709952,
+      "effective_server_rss_cap_bytes": 765018112,
+      "baseline_source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+      "rss_samples": 53,
+      "rss_missing": 0,
+      "exit_code": 0,
+      "signal": null,
+      "killed": false,
+      "health_snapshots": [
+        {
+          "cycle": 0,
+          "duration_ns": 140603791,
+          "server_rss_bytes": 228147200,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 10,
+          "duration_ns": 103286292,
+          "server_rss_bytes": 247496704,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        }
+      ]
+    }
+  ]
+}
