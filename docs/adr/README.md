@@ -58,3 +58,4 @@ The status column repeats each record's frontmatter `status`;
 | [036](036_leave_out_directories_named_by_path.md) | accepted | Leave Out Directories Named By Path |
 | [037](037_tell_where_calls_were_not_analyzed.md) | accepted | Tell Where Calls Were Not Analyzed |
 | [038](038_cover_functions_of_a_returned_zig_container.md) | accepted | Cover Functions Of A Returned Zig Container |
+| [039](039_keep_a_copy_of_the_binding_generator_sources.md) | accepted | Keep A Copy Of The Binding Generator Sources |

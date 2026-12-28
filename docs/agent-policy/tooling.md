@@ -250,7 +250,9 @@ against that compiler and its standard library.
    official toolchain and update `.zigversion`, the manifest, and the pinned
    Linux digests in `scripts/setup-linux-ci.sh` together.
 2. Check the pinned [binding generator](../../scripts/tree-sitter-translate-c.rev)
-   against the new compiler. Run the setup script with the new compiler.
+   against the new compiler. A new revision needs its own source archive and
+   digest ([ADR 039](../adr/039_keep_a_copy_of_the_binding_generator_sources.md)).
+   Run the setup script with the new compiler.
    Apply [ADR 002](../adr/002_local_tree_sitter_parser_dependency.md) when
    touching parser inputs. Check the effective header and linked archive paths
    and expect an incomplete explicit prefix to fail.

@@ -42,7 +42,9 @@ module.
   fails, even if a default installation is present. The selected prefix must
   contain the matching header and archive for the build target.
 - The setup script installs official `translate-c` at the revision in
-  `scripts/tree-sitter-translate-c.rev`, scoped to the selected Zig version.
+  `scripts/tree-sitter-translate-c.rev`, scoped to the selected Zig version. Its
+  sources come from an archive this repository publishes
+  ([ADR 039](039_keep_a_copy_of_the_binding_generator_sources.md)).
   The full build translates the selected header for the compilation target
   and caches the generated module. The adapter imports it as
   `tree_sitter_c`.

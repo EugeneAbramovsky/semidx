@@ -9,8 +9,13 @@ TREE_SITTER_CLI_SOURCE="${SEMIDX_TREE_SITTER_CLI_PATH:-}"
 RUNTIME_REPO="${SEMIDX_TREE_SITTER_RUNTIME_REPO:-https://github.com/tree-sitter/tree-sitter.git}"
 # v0.26.3
 RUNTIME_REF="${SEMIDX_TREE_SITTER_RUNTIME_REF:-cd4b6e2ef996d4baca12caadb78dffc8b55bc869}"
-TRANSLATE_C_REPO="https://codeberg.org/ziglang/translate-c.git"
+# The sources of translate-c at this commit with its one dependency, arocc, in a
+# release of this repository: their own host has been down when a build needed
+# them (ADR 039). The digest decides whether the archive is accepted. A new
+# revision needs its own archive and digest.
 TRANSLATE_C_REF="$(cat "$ROOT_DIR/scripts/tree-sitter-translate-c.rev")"
+TRANSLATE_C_URL="https://github.com/EugeneAbramovsky/semidx/releases/download/build-inputs-translate-c/translate-c-$TRANSLATE_C_REF.tar.gz"
+TRANSLATE_C_SHA256="53f2f17fbbbc0e9cae2e824b5a6cdb99ca801a54c05490ae316f0c3d5b4ceddc"
 ZIG_VERSION="$(cat "$ROOT_DIR/.zigversion")"
 CLOJURE_REPO="${SEMIDX_TREE_SITTER_CLOJURE_GRAMMAR_REPO:-https://github.com/sogaiu/tree-sitter-clojure.git}"
 JAVA_REPO="${SEMIDX_TREE_SITTER_JAVA_GRAMMAR_REPO:-https://github.com/tree-sitter/tree-sitter-java.git}"
@@ -136,10 +141,22 @@ if [[ ! -x "$TRANSLATE_C_PREFIX/bin/translate-c" ||
       ! -f "$TRANSLATE_C_PREFIX/lib/c_builtins.zig" ||
       ! -f "$TRANSLATE_C_PREFIX/lib/helpers.zig" ||
       ! -f "$TRANSLATE_C_PREFIX/include/stdint.h" ]]; then
-  sync_checkout ".translate-c-source" "$TRANSLATE_C_REPO" "$TRANSLATE_C_REF"
-  retry_download zig build --fetch --build-file "$GRAMMARS_DIR/.translate-c-source/build.zig"
-  zig build --build-file "$GRAMMARS_DIR/.translate-c-source/build.zig" \
-    --prefix "$TRANSLATE_C_PREFIX" -Doptimize=fast
+  TRANSLATE_C_WORK="$(mktemp -d "$GRAMMARS_DIR/.translate-c-build.XXXXXX")"
+  trap 'rm -rf "$TRANSLATE_C_WORK"' EXIT
+  retry_download curl -fsSL --connect-timeout 15 --max-time 180 \
+    -o "$TRANSLATE_C_WORK/source.tar.gz" "$TRANSLATE_C_URL"
+  # Linux has sha256sum, macOS has shasum.
+  SHA256_TOOL=(shasum -a 256)
+  if command -v sha256sum >/dev/null 2>&1; then SHA256_TOOL=(sha256sum); fi
+  TRANSLATE_C_ACTUAL="$("${SHA256_TOOL[@]}" "$TRANSLATE_C_WORK/source.tar.gz" | cut -d' ' -f1)"
+  if [[ "$TRANSLATE_C_ACTUAL" != "$TRANSLATE_C_SHA256" ]]; then
+    echo "error: $TRANSLATE_C_URL has the digest $TRANSLATE_C_ACTUAL, not the pinned $TRANSLATE_C_SHA256" >&2
+    exit 1
+  fi
+  tar -xzf "$TRANSLATE_C_WORK/source.tar.gz" -C "$TRANSLATE_C_WORK"
+  # `--system` takes arocc from the archive and turns fetching off.
+  (cd "$TRANSLATE_C_WORK/translate-c" &&
+    zig build --system "$PWD/zig-pkg" --prefix "$TRANSLATE_C_PREFIX" -Doptimize=fast)
 fi
 echo "translate_c=$TRANSLATE_C_PREFIX/bin/translate-c"
 
