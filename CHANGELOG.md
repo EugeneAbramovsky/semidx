@@ -27,6 +27,9 @@ which hold the install steps, supported platforms, upgrade notes, and checksums.
   lexical `this` scope and without observed property mutation
   ([ADR 034](docs/adr/034_typescript_same_class_private_this_calls.md)).
 
+- `--exclude <dir>` leaves a directory out of the index, for example generated
+  copies that git ignores. Full `semidx_health` lists what was left out as
+  `excluded` ([ADR 036](docs/adr/036_leave_out_directories_named_by_path.md)).
 - `--test-path <path>` names files or directories that hold test code besides
   those told by role, directory, or file name. Full `semidx_health` reports the
   rule as `test_code`.

@@ -27,6 +27,7 @@ pub const sync = @import("sync.zig");
 pub const call_path = @import("call_path.zig");
 pub const updates = @import("updates.zig");
 pub const server_allocator = @import("server_allocator.zig");
+const test_code = @import("test_code.zig");
 
 const model = semidx.model;
 
@@ -50,6 +51,8 @@ pub const Options = struct {
     /// `--test-path`: normalized root-relative files and directories that hold
     /// test code besides those told by convention (test_code.zig).
     test_paths: []const []const u8 = &.{},
+    /// `--exclude`: normalized root-relative directories no scan enters.
+    excluded_paths: []const []const u8 = &.{},
     /// Validated Jev ranking outbound consent (ADR 013 D2), or null when
     /// `--enable-jev-ranking` was absent or consent was incomplete. Never
     /// carries the API key: its value is read and checked for presence in
@@ -178,8 +181,24 @@ pub const Server = struct {
             owned_count += 1;
         }
 
-        var found = try semidx.source.discovery.scan(gpa, io, options.root, .{});
+        // Declaring a closed root promises that all of it is seen, so a closed
+        // root inside an excluded directory is a contradiction, not a setting.
+        for (options.excluded_paths) |excluded| {
+            for (normalized_roots) |rel| {
+                if (test_code.isUnder(rel, excluded)) return refuseExcluded(log, "--kotlin-closed-root", rel, excluded);
+            }
+            if (index.clojureClosedRoot()) |rel| {
+                if (test_code.isUnder(rel, excluded)) return refuseExcluded(log, "--clojure-closed-root", rel, excluded);
+            }
+        }
+
+        var found = try semidx.source.discovery.scan(gpa, io, options.root, .{ .excluded_paths = options.excluded_paths });
         defer found.deinit();
+        for (options.excluded_paths) |excluded| {
+            if (found.omitted(excluded)) continue;
+            try log.print("semidx-mcp: --exclude {s} matches no directory now; it is left out if it appears\n", .{excluded});
+            try log.flush();
+        }
         const outcome = try index.applyScan(found);
         var snapshot = try index.publish();
         errdefer snapshot.deinit();
@@ -433,7 +452,13 @@ pub const Server = struct {
         };
         var preflight_failure: ?tools.Error = null;
         if (fails_closed or tool == .semidx_health) {
-            const observed_state = try self.preflight();
+            const skipped: ?[]bool = if (tool == .semidx_health) try arena.alloc(bool, self.options.excluded_paths.len) else null;
+            const observed_state = try self.preflight(skipped);
+            if (skipped) |flags| {
+                const excluded = try arena.alloc(tools.ExcludedDirectory, flags.len);
+                for (self.options.excluded_paths, flags, excluded) |path, flag, *entry| entry.* = .{ .path = path, .skipped = flag };
+                ctx.excluded = excluded;
+            }
             rendered_retained = semidx.source.identity.toHex(self.source_state_id);
             ctx.source_state_id = &rendered_retained;
             ctx.working_copy_status = switch (observed_state.status) {
@@ -569,6 +594,7 @@ pub const Server = struct {
             .gpa = self.gpa,
             .io = self.io,
             .root = self.options.root,
+            .excluded_paths = self.options.excluded_paths,
             .log = self.log,
             .index = &self.index,
             .snapshot = &self.snapshot,
@@ -638,11 +664,17 @@ pub const Server = struct {
     /// `semidx_health` perform immediately before answering
     /// ([ADR 014](../../docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md)
     /// D4-D5). Never mutates the index, snapshot, or `source_state_id`.
-    fn preflight(self: *Server) Allocator.Error!sync.Preflight {
+    fn preflight(self: *Server, skipped: ?[]bool) Allocator.Error!sync.Preflight {
         self.preflight_scans += 1;
-        return sync.preflight(self.gpa, self.io, self.options.root, self.source_state_id);
+        return sync.preflight(self.gpa, self.io, self.options.root, self.options.excluded_paths, self.source_state_id, skipped);
     }
 };
+
+fn refuseExcluded(log: *Writer, option: []const u8, root: []const u8, excluded: []const u8) (Writer.Error || error{ExcludedClosedRoot}) {
+    try log.print("semidx-mcp: {s} {s} lies in --exclude {s}; remove one of the two\n", .{ option, root, excluded });
+    try log.flush();
+    return error.ExcludedClosedRoot;
+}
 
 fn writeServerCapabilities(s: *Stringify) Writer.Error!void {
     try s.objectField("capabilities");
@@ -704,15 +736,22 @@ const Harness = struct {
     /// The same root with any extra units the caller names, so a test can put
     /// units of several languages in it.
     fn initUnits(self: *Harness, evidence_text: bool, extras: []const Unit) !void {
+        return self.initExcluding(evidence_text, extras, &.{});
+    }
+
+    fn initExcluding(self: *Harness, evidence_text: bool, extras: []const Unit, excluded_paths: []const []const u8) !void {
         self.tmp = testing.tmpDir(.{});
         errdefer self.tmp.cleanup();
         try self.tmp.dir.writeFile(test_io, .{ .sub_path = "greeter.zig", .data = greeter_source });
-        for (extras) |unit| try self.tmp.dir.writeFile(test_io, .{ .sub_path = unit.path, .data = unit.data });
+        for (extras) |unit| {
+            if (std.fs.path.dirnamePosix(unit.path)) |parent| try self.tmp.dir.createDirPath(test_io, parent);
+            try self.tmp.dir.writeFile(test_io, .{ .sub_path = unit.path, .data = unit.data });
+        }
         self.root = try self.tmp.dir.realPathFileAlloc(test_io, ".", testing.allocator);
         errdefer testing.allocator.free(self.root);
         self.log = .init(testing.allocator);
         errdefer self.log.deinit();
-        self.server = try Server.init(testing.allocator, test_io, .{ .root = self.root, .evidence_text = evidence_text }, &self.log.writer, null);
+        self.server = try Server.init(testing.allocator, test_io, .{ .root = self.root, .evidence_text = evidence_text, .excluded_paths = excluded_paths }, &self.log.writer, null);
         self.out = .init(testing.allocator);
     }
 
@@ -1751,6 +1790,64 @@ test "a mention line spells a reason out once and names it by number afterwards"
     const first = "extra.zig:6 twice -> std.debug.print [1: target_entity unresolved: ";
     try testing.expectEqualStrings(first, mentions[0][0..first.len]);
     try testing.expectEqualStrings("extra.zig:7 twice -> std.debug.print [1]", mentions[1]);
+}
+
+test "an excluded directory stays out of the index, by path and through every sync" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const copy = "pub fn copied() void {}\n";
+    var h: Harness = undefined;
+    try h.initExcluding(false, &.{
+        .{ .path = "data/release/copy.zig", .data = copy },
+        .{ .path = "src/data/kept.zig", .data = copy },
+        .{ .path = "database.zig", .data = copy },
+    }, &.{ "data", "absent" });
+    defer h.deinit();
+    const Look = struct {
+        fn units(server: *Harness, a: Allocator) !i64 {
+            const health = (try server.callTool(a, "semidx_health", "{\"detail\":\"full\"}")).object.get("structuredContent").?.object;
+            try testing.expectEqualStrings("in_sync", health.get("working_copy").?.object.get("status").?.string);
+            const excluded = health.get("excluded").?.array.items;
+            try testing.expectEqual(@as(usize, 2), excluded.len);
+            try testing.expectEqualStrings("data", excluded[0].object.get("path").?.string);
+            try testing.expect(excluded[0].object.get("skipped").?.bool);
+            try testing.expect(!excluded[1].object.get("skipped").?.bool);
+            return health.get("units").?.object.get("total").?.integer;
+        }
+    };
+    // greeter.zig, src/data/kept.zig and database.zig: neither a deeper
+    // directory of that name nor a longer name is touched.
+    try testing.expectEqual(@as(i64, 3), try Look.units(&h, arena));
+    try testing.expect(std.mem.indexOf(u8, h.log.written(), "--exclude absent matches no directory now") != null);
+    try testing.expect(std.mem.indexOf(u8, h.log.written(), "--exclude data ") == null);
+
+    // A change inside is no change of the working copy.
+    try h.tmp.dir.writeFile(test_io, .{ .sub_path = "data/release/copy.zig", .data = "pub fn other() void {}\n" });
+    try testing.expectEqual(@as(i64, 3), try Look.units(&h, arena));
+
+    // A sync that has work to do leaves the directory out as well.
+    try h.tmp.dir.writeFile(test_io, .{ .sub_path = "added.zig", .data = "pub fn added() void {}\n" });
+    const synced = (try h.callTool(arena, "semidx_sync", "{}")).object.get("structuredContent").?.object;
+    try testing.expect(synced.get("changed").?.bool);
+    try testing.expectEqual(@as(i64, 4), try Look.units(&h, arena));
+}
+
+test "a closed root inside an excluded directory is refused" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(test_io, "data/app");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "data/app/Main.kt", .data = "package app\nfun main() {}\n" });
+    const root = try tmp.dir.realPathFileAlloc(test_io, ".", testing.allocator);
+    defer testing.allocator.free(root);
+    var log: Writer.Allocating = .init(testing.allocator);
+    defer log.deinit();
+    try testing.expectError(error.ExcludedClosedRoot, Server.init(testing.allocator, test_io, .{
+        .root = root,
+        .kotlin_closed_roots = &.{"data/app"},
+        .excluded_paths = &.{"data"},
+    }, &log.writer, null));
+    try testing.expect(std.mem.indexOf(u8, log.written(), "--kotlin-closed-root data/app lies in --exclude data") != null);
 }
 
 test "the outline lists a directory's children with exact counts and no definitions" {

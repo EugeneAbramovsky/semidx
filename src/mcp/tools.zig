@@ -528,6 +528,8 @@ pub const Context = struct {
     /// `--test-path`: root-relative places that are test code besides those
     /// told by convention.
     test_paths: []const []const u8 = &.{},
+    /// `--exclude`, as the scan of this call met it; filled for semidx_health.
+    excluded: []const ExcludedDirectory = &.{},
 
     pub fn fail(self: *Context, comptime fmt: []const u8, args: anytype) Error {
         self.failure = try std.fmt.allocPrint(self.arena, fmt, args);
@@ -1780,6 +1782,17 @@ pub fn health(ctx: *Context, s: *Stringify, arguments: ?ObjectMap, status: Statu
         try s.endObject();
         try s.objectField("test_code");
         try writeTestCode(ctx, s);
+        try s.objectField("excluded");
+        try s.beginArray();
+        for (ctx.excluded) |entry| {
+            try s.beginObject();
+            try s.objectField("path");
+            try protocol.writeString(s, entry.path);
+            try s.objectField("skipped");
+            try s.write(entry.skipped);
+            try s.endObject();
+        }
+        try s.endArray();
         try s.objectField("closed_roots");
         try s.beginObject();
         try s.objectField("kotlin");
@@ -1811,6 +1824,13 @@ pub fn health(ctx: *Context, s: *Stringify, arguments: ?ObjectMap, status: Statu
     try s.endObject();
     try s.endObject();
 }
+
+/// A directory named by `--exclude`, and whether the scan of this call met it.
+/// One that was not met is absent or, most likely, misspelled.
+pub const ExcludedDirectory = struct {
+    path: []const u8,
+    skipped: bool,
+};
 
 /// The rule behind the `tests` argument of semidx_references. A configured
 /// place without units is most likely a typo, so its count is shown.

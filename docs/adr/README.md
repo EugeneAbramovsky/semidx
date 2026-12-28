@@ -55,3 +55,4 @@ The status column repeats each record's frontmatter `status`;
 | [033](033_distribute_static_binaries_for_several_platforms.md) | accepted | Distribute Static Binaries For Several Platforms |
 | [034](034_typescript_same_class_private_this_calls.md) | accepted | Resolve TypeScript Same-Class Private `this.method` Calls |
 | [035](035_answer_references_in_lines_and_count_tests_apart.md) | accepted | Answer References In Lines And Count Tests Apart |
+| [036](036_leave_out_directories_named_by_path.md) | accepted | Leave Out Directories Named By Path |
