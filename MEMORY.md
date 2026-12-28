@@ -81,7 +81,9 @@ documents that own history, rationale, and evidence.
   `zig build test`.
 - Full build prerequisites are local. `./scripts/setup-tree-sitter-grammars.sh`
   prepares the pinned grammars, the pinned tree-sitter runtime source, and
-  `translate-c` for the pinned compiler. `build.zig` compiles the runtime for the
+  `translate-c` for the pinned compiler from a copy of its sources in this
+  repository's release `build-inputs-translate-c`, accepted only with the pinned digest
+  ([ADR 039](docs/adr/039_keep_a_copy_of_the_binding_generator_sources.md)). `build.zig` compiles the runtime for the
   target and generates bindings from its header, unless `-Dtree-sitter-prefix`
   names an installed one ([ADR 002](docs/adr/002_local_tree_sitter_parser_dependency.md),
   [ADR 033](docs/adr/033_distribute_static_binaries_for_several_platforms.md)).
