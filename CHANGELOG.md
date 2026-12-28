@@ -48,10 +48,10 @@ which hold the install steps, supported platforms, upgrade notes, and checksums.
 
 ### Fixed
 
-- On macOS the server gives memory back after every changed sync. Before, the
-  system allocator kept each replaced snapshot mapped: with 4,050 Java files the
-  process grew from 217 MB to 1.7 GB although its live data stayed at 198 MB.
-  Now it stays at about 226 MB.
+- A server built from source with `-Doptimize=ReleaseFast` on macOS gives memory
+  back after every changed sync. Before, it grew from 217 MB to 1.7 GB with 4,050
+  Java files. Published binaries never had this: they are built with
+  `ReleaseSafe`, which uses another allocator.
 - Antigravity quick-start instructions register `semidx-mcp` globally without
   `--root "$PWD"` (`agy mcp add semidx "$(command -v semidx-mcp)"`), so
   `~/.gemini/config/mcp_config.json` indexes whichever workspace is open instead

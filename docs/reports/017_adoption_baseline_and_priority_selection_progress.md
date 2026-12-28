@@ -415,6 +415,28 @@ changed syncs with fresh names; what it consists of was not examined. The result
 holds for `dubbo`, macOS and 1,000 cycles. The cards without edits were not
 repeated.
 
+**What this means for published binaries.** The plan measures `ReleaseFast`, but
+`scripts/package-release.sh` builds `ReleaseSafe`, where Zig gives the server its
+checking allocator instead of the C allocator. The installed `0.2.0` therefore
+never had this growth: 20 edit+restore pairs on `dubbo` left it at `332 MB` (start
+`331`, peak `436`), 5 pairs on `hadoop` at `1,491 MB` (start `1,491`, peak
+`2,083`). Timings and memory of this plan describe a development build; a changed
+sync of `dubbo` takes `146 ms` in `0.2.0` against `128 ms`.
+
+**Linux** (backlog item 18; arm64 VM, static musl builds, parts of Dubbo because
+the VM had 260 MB free; `URL.java`, which many units depend on, edited and
+restored):
+
+| Build | Units | Changed syncs | Resident size |
+| --- | ---: | ---: | --- |
+| `ReleaseSafe`, as published | `882` | `200` | `106` → `133 MB`, peak `155 MB` |
+| `ReleaseFast` | `1,170` | `200` | `63` → `91 MB`, peak `119 MB` |
+
+Linux does not keep freed snapshots. What remains is about `0.14 MB` per changed
+sync, and macOS shows the same with both builds (`+56` and `+57 MB` after 400
+changed syncs, `1,170` units), so it is data of the graph, not of the allocator
+(backlog item 24). x86-64 and full `dubbo` were not run on Linux.
+
 **Corrections to the record above**
 
 - A first probe with the driver of `4751f2b` ran at 13:19 and was cut off at
