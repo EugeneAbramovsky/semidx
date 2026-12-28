@@ -217,11 +217,11 @@ documents that own history, rationale, and evidence.
   [032](docs/followups/032_launcher_defaults_to_source_build_outside_semidx.md)). `scripts/start-mcp-server.sh` and `scripts/mcp-stdio.sh` remain aliases.
 - Product `0.1.0-preview.4` is tagged and pushed at `e095d95`, without a GitHub
   release; history belongs to the [release notes](docs/releases/v0.1.0-preview.4.md).
-- `0.2.0` (`db52ab8`; macOS 15+ arm64, Linux x86-64 and arm64) is published as
-  GitHub release `v0.2.0`, npm `semidx` (`latest` and `preview`) with
+- `0.3.0` (`8f0e86d`; macOS 15+ arm64, Linux x86-64 and arm64) is published as
+  GitHub release `v0.3.0`, npm `semidx` (`latest` and `preview`) with
   `semidx-darwin-arm64`, `semidx-linux-x64`, and `semidx-linux-arm64`, Homebrew
   `eugeneabramovsky/tap/semidx`, and MCP Registry
-  `io.github.EugeneAbramovsky/semidx` ([Plan 041](docs/plans/041_linux_distribution.md)).
+  `io.github.EugeneAbramovsky/semidx` (procedure: [Plan 041](docs/plans/041_linux_distribution.md)).
   `scripts/package-release.sh` builds `macos-arm64`,
   `linux-x64`, and `linux-arm64` (static musl, stripped) from one commit: archives,
   one npm package per platform, and `semidx`, whose command is a Node launcher
@@ -346,7 +346,7 @@ documents that own history, rationale, and evidence.
 
 - Each plan's history lives in its progress log under [docs/reports/](docs/reports/),
   the change list per version in [CHANGELOG.md](CHANGELOG.md), and release notes
-  in [docs/releases/](docs/releases/) (current: [v0.2.0](docs/releases/v0.2.0.md)).
+  in [docs/releases/](docs/releases/) (current: [v0.3.0](docs/releases/v0.3.0.md)).
 - Active follow-ups: [docs/followups/README.md](docs/followups/README.md).
 - Product direction: [docs/design/001_project_roadmap.md](docs/design/001_project_roadmap.md),
   [docs/design/002_product_adoption_strategy.md](docs/design/002_product_adoption_strategy.md).
