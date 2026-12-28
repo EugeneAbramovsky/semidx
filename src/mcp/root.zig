@@ -70,14 +70,21 @@ pub const Options = struct {
     release_time: ?i64 = protocol.release_time,
 };
 
-const instructions = "semidx answers from an in-memory semantic graph of the configured root. " ++
-    "Every relationship carries its resolution (fact, unresolved, approximate), freshness, and producer; " ++
-    "an unresolved designator is a name the graph could not resolve, not a relationship to a definition of that name. " ++
-    "Results carry paths and ranges, not source text. Call semidx_sync first, every session and after every edit: every " ++
-    "other graph-reading tool fails closed instead of answering when the working copy does not match the published " ++
-    "snapshot. Then start orientation with semidx_outline, then semidx_repo_map for one path_prefix; " ++
-    "when a result is cut, follow its narrowing_hints. For the callers of a definition give semidx_references its name and path; " ++
-    "a name alone answers with the candidates when several files define it. semidx_refresh remains a compatible alias for semidx_sync.";
+/// The first thing an agent reads, and in clients that load tool descriptions
+/// on demand the only thing until it searches for a tool. So it opens with the
+/// questions semidx answers better than text search, and with those it does not.
+const instructions = "Use semidx instead of text search to learn how code is connected: where a function, method or type is defined " ++
+    "(semidx_find_definitions), who calls it and on which line (semidx_references with its name and path), what a change to it may reach " ++
+    "(semidx_impact), whether one function leads to another (semidx_call_path), and what a directory holds (semidx_outline, then " ++
+    "semidx_repo_map with a path_prefix). It pays off most where several definitions share a name. Use text search for everything else: strings, comments, settings, SQL, documentation, and " ++
+    "languages semidx_health does not list.\n\n" ++
+    "Call semidx_sync first, every session and after every edit. The tools that read the graph refuse to answer while files differ from it.\n\n" ++
+    "Answers give paths and lines, not source text: read the lines they name. A fact is a connection proven from the source. An unresolved " ++
+    "call or mention was seen, but what it reaches could not be proven. So a list without callers does not prove that nothing calls the " ++
+    "code: look at the unresolved mentions and search the text before you remove or rename it. Stale means recorded from an older version " ++
+    "of the file.\n\n" ++
+    "A name alone returns the candidates when several files define it; give the path to get one answer. When a result is cut, follow its " ++
+    "narrowing_hints. semidx_refresh is another name for semidx_sync.";
 
 /// How long a client may cache the tool list and discovery result. The tool
 /// set is fixed for the lifetime of the binary.
@@ -1790,6 +1797,22 @@ test "a mention line spells a reason out once and names it by number afterwards"
     const first = "extra.zig:6 twice -> std.debug.print [1: target_entity unresolved: ";
     try testing.expectEqualStrings(first, mentions[0][0..first.len]);
     try testing.expectEqualStrings("extra.zig:7 twice -> std.debug.print [1]", mentions[1]);
+}
+
+test "the server instructions open with the choice between semidx and text search" {
+    const choice = instructions[0..std.mem.indexOf(u8, instructions, "\n\n").?];
+    try testing.expect(std.mem.startsWith(u8, choice, "Use semidx instead of text search"));
+    try testing.expect(std.mem.indexOf(u8, choice, "Use text search for everything else") != null);
+    // Every tool the text sends the agent to exists.
+    var words = std.mem.tokenizeAny(u8, instructions, " \n(),.:;");
+    while (words.next()) |word| {
+        if (std.mem.startsWith(u8, word, "semidx_")) try testing.expect(std.meta.stringToEnum(tools.Tool, word) != null);
+    }
+    // Claude Code cuts longer texts, by default
+    // (https://code.claude.com/docs/en/mcp#for-mcp-server-authors).
+    const limit = 4096;
+    try testing.expect(instructions.len <= limit);
+    for (tools.definitions) |definition| try testing.expect(definition.description.len <= limit);
 }
 
 test "an excluded directory stays out of the index, by path and through every sync" {

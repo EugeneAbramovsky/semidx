@@ -218,7 +218,7 @@ pub const definitions = [_]Definition{
         "content by itself: source_state_id is what makes two observations of the same source state comparable.", &.{
         shared_params.detail,
     }),
-    define(.semidx_outline, "Repository outline", "List the directories and files directly under one directory, each with counts of " ++
+    define(.semidx_outline, "Repository outline", "What is in this repository or directory? List the directories and files directly under one directory, each with counts of " ++
         "source units by language and analysis state, diagnostics by kind, and top-level and nested definitions, without " ++
         "listing any definition. Start orientation here, then call semidx_repo_map with a path_prefix. Bounded; results report truncation.", &.{
         .{ .name = "path_prefix", .type = .string, .description = "Root-relative, '/'-separated directory; omit for the root." },
@@ -227,8 +227,8 @@ pub const definitions = [_]Definition{
         shared_params.max_response_bytes,
         shared_params.cursor,
     }),
-    define(.semidx_repo_map, "Repository map", "List indexed source units with their analysis state and the top-level definitions the graph " ++
-        "records in each. Bounded; results report truncation.", &.{
+    define(.semidx_repo_map, "Repository map", "What do the files here define? List indexed source units with their analysis state and the " ++
+        "top-level definitions the graph records in each. Bounded; results report truncation.", &.{
         .{ .name = "path_prefix", .type = .string, .description = "Root-relative, '/'-separated path prefix." },
         shared_params.language,
         countParam("limit", 100, 1000, "Maximum files."),
@@ -237,7 +237,8 @@ pub const definitions = [_]Definition{
         shared_params.max_response_bytes,
         shared_params.cursor,
     }),
-    define(.semidx_find_definitions, "Find definitions", "Find definition entities by exact name, root-relative path, language, and role, with the " ++
+    define(.semidx_find_definitions, "Find definitions", "Where is this function, method or type defined? Find definitions by exact name, root-relative " ++
+        "path, language, and role, with path and lines and the " ++
         "producer, resolution, and freshness of each definition's existence claim.", &.{
         .{ .name = "name", .type = .string, .description = "Exact definition name." },
         .{ .name = "path", .type = .string, .description = "Exact root-relative path of the source unit." },
@@ -249,8 +250,9 @@ pub const definitions = [_]Definition{
         shared_params.max_response_bytes,
         shared_params.cursor,
     }),
-    define(.semidx_references, "References and calls", "Return the REFERENCES and CALLS relationships recorded for a definition, identified by " ++
-        "entity_id or by exact name. A call is one occurrence and is listed once. Incoming relationships target the " ++
+    define(.semidx_references, "References and calls", "Who calls or uses this function, method or type, and on which line? Use it instead of " ++
+        "searching for the name: it leaves out other definitions of the same name and counts tests apart. Give name and path, or " ++
+        "entity_id. Returns the recorded CALLS and REFERENCES relationships. A call is one occurrence and is listed once. Incoming relationships target the " ++
         "definition; outgoing ones start from it and may be unresolved designators. The separate unresolved_mentions " ++
         "list holds recorded claims whose own producer could not resolve them and which name this definition's exact " ++
         "name in its language: each keeps its unresolved category and reason and names no target, so a mention is a " ++
@@ -274,7 +276,7 @@ pub const definitions = [_]Definition{
         shared_params.max_response_bytes,
         shared_params.cursor,
     }),
-    define(.semidx_context, "Graph context", "Return a bounded graph neighborhood around an entity (entity_id), a definition name, or a " ++
+    define(.semidx_context, "Graph context", "What surrounds this definition: what it calls, what calls it, what contains it? Return a bounded graph neighborhood around an entity (entity_id), a definition name, or a " ++
         "source unit (path): the entity, its unit's analysis state, incoming and outgoing relationships of every " ++
         "kind, the unit's diagnostics, and the entity's last identity event; with depth 2 or 3, also the relationships " ++
         "of the entities those reach.", &.{
@@ -296,7 +298,7 @@ pub const definitions = [_]Definition{
         "configured root and compare it with the published snapshot's source-state identity. An unchanged identity keeps the " ++
         "current snapshot, revision, and entity ids untouched; a changed one reconciles and publishes the next snapshot exactly " ++
         "once. A failed refresh keeps the previous snapshot published.", &.{}),
-    define(.semidx_sync, "Synchronize with the working copy", "Scan the configured root and compare it with the published snapshot's " ++
+    define(.semidx_sync, "Synchronize with the working copy", "Call it first, every session and after every edit. Scan the configured root and compare it with the published snapshot's " ++
         "source-state identity. An unchanged identity keeps the current snapshot, revision, and entity ids untouched " ++
         "(idempotent); a changed one reconciles through the same incremental path as semidx_refresh and publishes the next " ++
         "snapshot exactly once.", &.{}),
@@ -318,7 +320,7 @@ pub const definitions = [_]Definition{
         countParam("candidate_limit", ranking.default_candidates, ranking.max_candidates, "Maximum candidates selected and ranked."),
         shared_params.max_response_bytes,
     }),
-    define(.semidx_call_path, "Shortest call path", "Find one shortest chain of statically established calls from " ++
+    define(.semidx_call_path, "Shortest call path", "Can this function reach that one, and through which calls? Find one shortest chain of statically established calls from " ++
         "from_entity_id to to_entity_id in the published snapshot, with the call site and producer of every hop. Order the " ++
         "endpoints as the calls go: to ask whether a change in parseCurrency may affect handleInvoice, search from " ++
         "handleInvoice to parseCurrency. Call semidx_sync, resolve both endpoints with semidx_find_definitions, and pass the " ++
@@ -338,8 +340,8 @@ pub const definitions = [_]Definition{
         countParam("max_response_bytes", 32_000, 2_000_000, "Most bytes of the encoded path or unresolved_example. A proof " ++
             "that does not fit is never cut: it is omitted, and response_limit_reached reports its exact size."),
     }),
-    define(.semidx_impact, "Focused impact query (experimental)", "Answer a bounded impact question over the published snapshot in " ++
-        "one preflight-checked request without a separate definition-lookup or snapshot-token round-trip. Resolve target " ++
+    define(.semidx_impact, "Focused impact query (experimental)", "What may break if this definition changes? One request with name and " ++
+        "path answers it, without looking the definition up first. Resolve target " ++
         "({path, name, line?}) and optional from ({path, name, line?}) to current definitions in current units (returning " ++
         "resolved, not_found, ambiguous with bounded candidate locations, or unavailable with unit analysis state and " ++
         "diagnostics). For a resolved target, return bounded incoming current facts (direct CALLS before REFERENCES, with " ++

@@ -36,6 +36,9 @@ which hold the install steps, supported platforms, upgrade notes, and checksums.
 
 ### Changed
 
+- The server instructions open with the questions semidx answers better than text
+  search and those it does not, and tool descriptions start with the question the
+  tool answers.
 - `semidx_references` answers in lines by default (`detail: "lines"`), one
   `path:line caller` per place, and lists the candidates when several files
   define the name. Claims from test code are left out and counted; `tests:
