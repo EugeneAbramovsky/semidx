@@ -55,6 +55,8 @@ pub const Target = struct {
     gpa: Allocator,
     io: Io,
     root: []const u8,
+    /// `--exclude`: normalized root-relative directories no scan enters.
+    excluded_paths: []const []const u8 = &.{},
     log: *Writer,
     index: *semidx.Index,
     snapshot: *semidx.Snapshot,
@@ -115,11 +117,19 @@ pub const Preflight = struct {
 /// perform before answering (ADR 014 D4-D5): one discovery scan, compared
 /// against `retained`. Never mutates the index or the published snapshot —
 /// unlike `run`, this never applies or publishes, even on a mismatch.
-pub fn preflight(gpa: Allocator, io: Io, root: []const u8, retained: SourceStateId) Allocator.Error!Preflight {
-    var found = semidx.source.discovery.scan(gpa, io, root, .{}) catch {
+///
+/// `skipped`, when given, holds one entry per excluded path and tells which of
+/// them this scan met and left out.
+pub fn preflight(gpa: Allocator, io: Io, root: []const u8, excluded_paths: []const []const u8, retained: SourceStateId, skipped: ?[]bool) Allocator.Error!Preflight {
+    if (skipped) |flags| @memset(flags, false);
+    var found = semidx.source.discovery.scan(gpa, io, root, .{ .excluded_paths = excluded_paths }) catch {
         return .{ .status = .scan_failed, .observed = null };
     };
     defer found.deinit();
+
+    if (skipped) |flags| {
+        for (excluded_paths, flags) |path, *flag| flag.* = found.omitted(path);
+    }
 
     const observed = try identity.calculate(gpa, found);
     return .{
@@ -143,7 +153,7 @@ fn checkRootAvailability(
 
 /// Runs one scan/compare/apply/publish cycle against `target`.
 pub fn run(target: Target) Error!Outcome {
-    var found = semidx.source.discovery.scan(target.gpa, target.io, target.root, .{}) catch |err| {
+    var found = semidx.source.discovery.scan(target.gpa, target.io, target.root, .{ .excluded_paths = target.excluded_paths }) catch |err| {
         return .{ .scan_failed = err };
     };
     defer found.deinit();

@@ -129,7 +129,7 @@ test "habit loop gate: fixture profile degrades honestly over a controlled root"
     try testing.expectEqualStrings("fact", greet.get("existence").?.object.get("resolution").?.object.get("category").?.string);
 
     // -- references: `announce` calls `greet` as a current fact -----------------
-    const references = try gate.call(5, "semidx_references", try std.fmt.allocPrint(arena, "{{\"entity_id\":{d}}}", .{greet_id}));
+    const references = try gate.call(5, "semidx_references", try std.fmt.allocPrint(arena, "{{\"detail\":\"compact\",\"entity_id\":{d}}}", .{greet_id}));
     var announce_calls = false;
     for (references.get("relationships").?.array.items) |relationship| {
         if (std.mem.eql(u8, "announce", relationship.object.get("source").?.object.get("name").?.string) and

@@ -272,6 +272,15 @@ const Walk = struct {
                 return;
             }
         }
+        if (self.options.excluded_paths.len > 0) {
+            const path = try self.childPath(name);
+            for (self.options.excluded_paths) |excluded| {
+                if (std.mem.eql(u8, path, excluded)) {
+                    try self.omitted.append(self.gpa, path);
+                    return;
+                }
+            }
+        }
 
         if (depth + 1 > self.options.budgets.max_depth) {
             try self.report(

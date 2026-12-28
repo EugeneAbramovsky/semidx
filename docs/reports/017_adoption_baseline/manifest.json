@@ -1,0 +1,152 @@
+{
+  "schema_version": "017-manifest-v1",
+  "created": "2026-12-26",
+  "product_version": "0.2.0",
+  "measured_source_commit": "f99ce8b42aa79b380a2c0348881f7f29647260dd",
+  "build": {
+    "optimize": "ReleaseFast",
+    "zig_version": "0.17.1",
+    "server_binary_placeholder": "<IMMUTABLE_SERVER_BIN>",
+    "server_binary_sha256": "63b1ab8fa14f914c7da3368d20e2416eced9c5cf3870763571cd631b2a607b2e",
+    "build_cmd": "zig build -Doptimize=ReleaseFast --summary all",
+    "build_exit": 0,
+    "build_steps": "22/22",
+    "test_cmd": "zig build test -Doptimize=ReleaseFast --summary all",
+    "test_exit": 0,
+    "test_summary": "31/31 steps succeeded; 589/590 tests passed (1 skipped)",
+    "preview_gate_cmd": "zig build preview-gate -Doptimize=ReleaseFast --summary all",
+    "preview_gate_exit": 0,
+    "preview_gate_summary": "22/22 steps succeeded; 7/7 tests passed (dogfood recovery over 154 units: 32 one-shot / 28 rebuilds, 32 sticky / 29 rebuilds)"
+  },
+  "host": {
+    "os": "Darwin 27.2.0",
+    "arch": "arm64",
+    "kernel_release": "RELEASE_ARM64_T8132",
+    "physical_ram_bytes": 17179869184,
+    "server_rss_ceiling_H_bytes": 4294967296
+  },
+  "parser_inputs": {
+    "tree_sitter_runtime": "cd4b6e2ef996d4baca12caadb78dffc8b55bc869",
+    "translate_c": "cfac21f3199b2b02ce3fd7db652aa456421fe4ab",
+    "java": "e10607b45ff745f5f876bfa3e94fbcc6b44bdc11",
+    "clojure": "e43eff80d17cf34852dcd92ca5e6986d23a7040f",
+    "zig": "6479aa13f32f701c383083d8b28360ebd682fb7d",
+    "python": "293fdc02038ee2bf0e2e206711b69c90ac0d413f",
+    "elixir": "e2d9e6e0e76b0c436fa48a0b8c32a031d0cbdf49",
+    "kotlin": "77dd60ea0a9003ce062c9728a513ffe1aaff8c82",
+    "swift": "82bb3a533e0801fd2bbaa11dc49676e10bf41948",
+    "typescript": "f975a621f4e7f532fe322e13c4f79495e0a7b2e7"
+  },
+  "clients_installed": {
+    "claude_code": "2.1.332",
+    "codex_cli": "0.179.0",
+    "auth_and_isolation_verified": false
+  },
+  "protocol_era": "2026-07-28",
+  "corpora": [
+    {
+      "id": "petclinic",
+      "role": "paired_task_and_replay",
+      "repo_url": "https://github.com/spring-projects/spring-petclinic.git",
+      "commit": "818c4136ea971c21674525f9053de0d9c7ad8cfe",
+      "language": "java",
+      "tracked_lang_files": 50,
+      "tracked_lang_bytes": 138117,
+      "pom_xml_files": 1,
+      "total_tracked_files": 132,
+      "root_placeholder": "<LOCAL_ROOTS_JSON>:petclinic"
+    },
+    {
+      "id": "dubbo",
+      "role": "paired_task_replay_and_memory",
+      "repo_url": "https://github.com/apache/dubbo.git",
+      "commit": "df9c5e13bc014ef492ec20824f8623a5e092a5b1",
+      "language": "java",
+      "tracked_lang_files": 4050,
+      "tracked_lang_bytes": 18446742,
+      "pom_xml_files": 119,
+      "total_tracked_files": 4847,
+      "root_placeholder": "<LOCAL_ROOTS_JSON>:dubbo"
+    },
+    {
+      "id": "hadoop",
+      "role": "scale_completeness_and_replay",
+      "repo_url": "https://github.com/apache/hadoop.git",
+      "commit": "8545d5e3a949746f5f23a9587d5cad8e72d2e741",
+      "language": "java",
+      "tracked_lang_files": 12624,
+      "tracked_lang_bytes": 108974540,
+      "pom_xml_files": 121,
+      "total_tracked_files": 16582,
+      "root_placeholder": "<LOCAL_ROOTS_JSON>:hadoop"
+    },
+    {
+      "id": "camel",
+      "role": "known_boundary_probe_only",
+      "repo_url": "https://github.com/apache/camel.git",
+      "commit": "3ebbf2fd4b7d3a2231f36afc45d831e9c75953d8",
+      "language": "java",
+      "tracked_lang_files": 27326,
+      "tracked_lang_blob_bytes": 165655631,
+      "disk_lang_bytes_note": "165,668,314 B on disk (+12,683 B from 4 documentation symlinks under docs/components/modules/ROOT/examples/; semidx reports symlinks and never follows them)",
+      "pom_xml_files": 716,
+      "total_tracked_files": 41739,
+      "root_placeholder": "<LOCAL_ROOTS_JSON>:camel"
+    },
+    {
+      "id": "semidx",
+      "role": "scripted_control_replay",
+      "commit": "f99ce8b42aa79b380a2c0348881f7f29647260dd",
+      "language": "zig",
+      "tracked_lang_files": 104,
+      "tracked_lang_bytes": 3747064,
+      "total_tracked_files": 458,
+      "root_placeholder": "<LOCAL_ROOTS_JSON>:semidx"
+    }
+  ],
+  "budgets": {
+    "startup_timeout_seconds": 180,
+    "request_timeout_seconds": 30,
+    "shutdown_timeout_seconds": 5,
+    "replay_card_timeout_seconds": 1200,
+    "replay_lane_timeout_seconds": 14400,
+    "agent_session_timeout_seconds": 900,
+    "rss_sample_interval_ms": 250,
+    "driver_rss_growth_cap_bytes": 268435456,
+    "server_rss_ceiling_H_bytes": 4294967296,
+    "memory_pilot_timeout_seconds": 600,
+    "memory_run_timeout_seconds": 2700,
+    "memory_lane_timeout_seconds": 9600,
+    "server_discovery_unit_limit": 20000,
+    "server_max_file_bytes": 4194304,
+    "server_max_dir_depth": 64
+  },
+  "readiness": {
+    "stage_0_local_inputs": "ready",
+    "stage_1_driver": "completed",
+    "hosted_agent_and_client_lanes": "blocked",
+    "blocked_reasons": [
+      "Missing explicit user transmission consent naming provider/destination, model, corpora, and allowed data (source excerpts, graph values, prompts/tool results).",
+      "Missing verified disposable isolated client runner profiles (no inherited global semidx mandates, egress-denied tool sandbox probe)."
+    ]
+  },
+  "memory_churn": {
+    "corpus": "dubbo",
+    "edit_id": "dubbo-edit",
+    "temp_dir": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring",
+    "temp_package": "org.apache.dubbo.test.spring",
+    "temp_name_prefix": "MemChurnTmp",
+    "rename_source_path": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring/SpringXmlConfigTest.java",
+    "rename_dir": "dubbo-test/dubbo-test-spring/src/main/java/org/apache/dubbo/test/spring",
+    "rename_prefix": "SpringXmlC",
+    "rename_suffix": "est.java",
+    "rename_source_sha256": "8efe4f97913a7c577ef6b08bb13405967065259ee058f4e90889466b3f97ceb6",
+    "pilot_cycles": 10,
+    "health_interval_cycles": 100,
+    "baseline_unchanged_syncs": 5,
+    "baseline_rss_samples": 5,
+    "min_headroom_bytes": 134217728,
+    "min_growth_allowance_bytes": 536870912,
+    "excess_growth_min_bytes": 134217728
+  }
+}

@@ -59,6 +59,9 @@ pub const Path = struct {
 pub const UnresolvedExample = struct {
     prefix: Path,
     call: model.Assertion,
+    /// Whether `call`'s unresolved designator name equals the requested target
+    /// definition's name byte for byte. Guides reading only; establishes no edge.
+    matched_target_name: bool = false,
 };
 
 pub const NoPath = struct {
@@ -124,7 +127,7 @@ fn unitIsCurrent(snapshot: *const Snapshot, id: model.SourceUnitId) bool {
 }
 
 /// A claim about its unit's current contents, read by a current analysis.
-fn evidenceIsCurrent(snapshot: *const Snapshot, assertion: model.Assertion) bool {
+pub fn evidenceIsCurrent(snapshot: *const Snapshot, assertion: model.Assertion) bool {
     if (snapshot.assertionFreshness(assertion) != .current) return false;
     const evidence = assertion.evidence orelse return false;
     return unitIsCurrent(snapshot, evidence.unit);
@@ -169,6 +172,21 @@ pub fn search(
     to: EntityId,
     bounds: Bounds,
 ) Allocator.Error!Result {
+    return searchWithExamplePreference(gpa, snapshot, from, to, bounds, null);
+}
+
+/// Like `search`, and when no path is found prefers the first reached
+/// unresolved call within the same traversal budget whose designator `name`
+/// equals `preferred_example_name` byte for byte, falling back to the first
+/// reached unresolved call otherwise. Inspects no extra candidate.
+pub fn searchWithExamplePreference(
+    gpa: Allocator,
+    snapshot: *const Snapshot,
+    from: EntityId,
+    to: EntityId,
+    bounds: Bounds,
+    preferred_example_name: ?[]const u8,
+) Allocator.Error!Result {
     std.debug.assert(from != to);
     std.debug.assert(bounds.max_candidates > 0);
 
@@ -181,9 +199,11 @@ pub fn search(
     try queue.append(gpa, from);
 
     var inspected: u64 = 0;
-    // The first eligible unresolved call read, by snapshot position. Selecting
-    // it reads nothing the search would not read anyway.
-    var example: ?u32 = null;
+    // The first eligible unresolved call read, and the first whose designator
+    // name matches `preferred_example_name`, by snapshot position. Selecting
+    // either reads nothing the search would not read anyway.
+    var first_example: ?u32 = null;
+    var matching_example: ?u32 = null;
     var unexamined_at_boundary = false;
 
     var head: usize = 0;
@@ -230,17 +250,28 @@ pub fn search(
                     return .{ .outcome = .{ .found = path }, .inspected = inspected };
                 }
                 try queue.append(gpa, target);
-            } else if (example == null and isExampleCall(snapshot, assertion)) {
-                example = position;
+            } else if (isExampleCall(snapshot, assertion)) {
+                if (first_example == null) first_example = position;
+                if (matching_example == null) {
+                    if (preferred_example_name) |wanted| {
+                        const designator = assertion.relationship().?.target.designator;
+                        if (std.mem.eql(u8, designator.name, wanted)) matching_example = position;
+                    }
+                }
             }
         }
     }
 
     var none: NoPath = .{ .example = null, .unexamined_at_boundary = unexamined_at_boundary };
-    if (example) |position| {
+    const chosen = matching_example orelse first_example;
+    if (chosen) |position| {
         const call = snapshot.assertions[position];
         const owner = call.relationship().?.source;
-        none.example = .{ .prefix = try reconstruct(gpa, snapshot, &reached, owner), .call = call };
+        none.example = .{
+            .prefix = try reconstruct(gpa, snapshot, &reached, owner),
+            .call = call,
+            .matched_target_name = matching_example != null,
+        };
     }
     return .{ .outcome = .{ .no_path = none }, .inspected = inspected };
 }
@@ -814,4 +845,35 @@ test "search releases everything when any allocation fails" {
     // A found path and a negative answer with an example both reconstruct.
     try testing.checkAllAllocationFailures(testing.allocator, searchUnderFailures, .{ &snapshot, a, c });
     try testing.checkAllAllocationFailures(testing.allocator, searchUnderFailures, .{ &snapshot, a, target });
+}
+
+test "searchWithExamplePreference prefers a reached unresolved call naming the target without reading extra candidates" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const caller = try f.definition("request");
+    const helper = try f.definition("prepare");
+    const target = try f.definition("start");
+    const noise = try f.unresolvedCall(caller, "trace");
+    _ = try f.call(caller, helper);
+    const matching = try f.unresolvedCall(helper, "start");
+    _ = try f.unresolvedCall(helper, "start");
+    var snapshot = try f.publish();
+    defer snapshot.deinit();
+
+    var plain = try search(testing.allocator, &snapshot, caller, target, unbounded);
+    defer plain.deinit(testing.allocator);
+    var preferred = try searchWithExamplePreference(testing.allocator, &snapshot, caller, target, unbounded, "start");
+    defer preferred.deinit(testing.allocator);
+    var unmatched = try searchWithExamplePreference(testing.allocator, &snapshot, caller, target, unbounded, "absent");
+    defer unmatched.deinit(testing.allocator);
+
+    try testing.expectEqual(plain.inspected, preferred.inspected);
+    try testing.expectEqual(plain.inspected, unmatched.inspected);
+    try testing.expectEqual(noise, plain.outcome.no_path.example.?.call.id);
+    try testing.expect(!plain.outcome.no_path.example.?.matched_target_name);
+    try testing.expectEqual(matching, preferred.outcome.no_path.example.?.call.id);
+    try testing.expect(preferred.outcome.no_path.example.?.matched_target_name);
+    try testing.expectEqual(@as(usize, 1), preferred.outcome.no_path.example.?.prefix.hops());
+    try testing.expectEqual(noise, unmatched.outcome.no_path.example.?.call.id);
+    try testing.expect(!unmatched.outcome.no_path.example.?.matched_target_name);
 }

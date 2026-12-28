@@ -53,3 +53,9 @@ The status column repeats each record's frontmatter `status`;
 | [031](031_resolve_zig_container_qualified_and_typed_receiver_calls.md) | accepted | Resolve Zig Container-Qualified And Typed Receiver Calls |
 | [032](032_add_minimal_typescript_frontend.md) | accepted | Add A Minimal TypeScript Frontend |
 | [033](033_distribute_static_binaries_for_several_platforms.md) | accepted | Distribute Static Binaries For Several Platforms |
+| [034](034_typescript_same_class_private_this_calls.md) | accepted | Resolve TypeScript Same-Class Private `this.method` Calls |
+| [035](035_answer_references_in_lines_and_count_tests_apart.md) | accepted | Answer References In Lines And Count Tests Apart |
+| [036](036_leave_out_directories_named_by_path.md) | accepted | Leave Out Directories Named By Path |
+| [037](037_tell_where_calls_were_not_analyzed.md) | accepted | Tell Where Calls Were Not Analyzed |
+| [038](038_cover_functions_of_a_returned_zig_container.md) | accepted | Cover Functions Of A Returned Zig Container |
+| [039](039_keep_a_copy_of_the_binding_generator_sources.md) | accepted | Keep A Copy Of The Binding Generator Sources |

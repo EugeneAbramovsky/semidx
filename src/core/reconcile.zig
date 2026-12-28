@@ -56,6 +56,9 @@ pub fn integrate(graph: *Graph, batch: contract.FrontendBatch) Error!Outcome {
     // Diagnostics describe the latest analysis attempt for this unit, so the
     // previous attempt's are withdrawn whether this one succeeds or not.
     graph.dropDiagnosticsForUnit(batch.unit);
+    // So do the calls it left unread. They come from the current contents even
+    // when the attempt was blocked.
+    try graph.replaceUnanalyzedCalls(batch.unit, batch.unanalyzed_calls);
 
     if (batch.hasBlockingDiagnostic()) {
         for (batch.diagnostics) |diagnostic| {

@@ -4,7 +4,7 @@ doc_type: "policy"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-20"
+updated: "2026-12-23"
 ---
 
 # Tooling Policy
@@ -16,13 +16,31 @@ always-loaded summary and points here.
 
 The MCP sections below describe repository-development tooling available to
 agents today. This repository's `.mcp.json` registers the experimental local
-`semidx-mcp` preview built by this repository
-([ADR 005](../adr/005_add_zig_frontend_and_local_mcp_preview.md)). It is a local
-consumer over published graph snapshots, not a public semantic contract.
+`semidx-mcp` preview
+([ADR 005](../adr/005_add_zig_frontend_and_local_mcp_preview.md)) in its released
+build, as the next section requires. It is a local consumer over published graph
+snapshots, not a public semantic contract.
 
 The tool names, wire shapes, and error codes below describe the preview as it
 currently behaves. They do not define or constrain the future stable public API,
 which is an open requirement owned by [SPEC.md](../../SPEC.md).
+
+## Which semidx-mcp Agents Run
+
+- Agents run the released `semidx-mcp`, installed by Homebrew or npm, in every
+  repository: `scripts/semidx-mcp.sh` runs that installed release by default
+  (keeping `--installed` as a compatibility alias). A build in progress must
+  not answer an agent's ordinary work, and a release keeps its update notices.
+- `scripts/semidx-mcp.sh` fails when no release is installed and never falls
+  back to `zig-out`; install the release rather than pointing `semidx` at
+  `zig-out`.
+- To try an unreleased change in a live agent on this repository, register the
+  source build as a second server named `semidx-dev`
+  (`scripts/semidx-mcp.sh --dev`, after `zig build`), name the change it
+  verifies in that change's progress log, and remove `semidx-dev` when the
+  check is done. `--dev` refuses to target any repository other than this
+  `semidx` checkout. `semidx_health` of each server reports its
+  `product_version` and the file it runs.
 
 ## MCP-First Workflow
 
@@ -71,8 +89,11 @@ which is an open requirement owned by [SPEC.md](../../SPEC.md).
   [Call Paths](../mcp/local_preview.md#call-paths)).
 - The server indexes one root at startup. In this repository `.mcp.json` passes
   the repository root explicitly. For other repositories, register
-  `/Users/ae/workspaces/semidx/scripts/semidx-mcp.sh` with that repository's
-  absolute path as `--root`.
+  `scripts/semidx-mcp.sh` with that repository's absolute path as `--root` in a
+  project-scoped config, or without `--root` in a global config whose client
+  spawns `stdio` servers in the active workspace directory (such as
+  Antigravity's `~/.gemini/config/mcp_config.json`), so it indexes the Git root
+  of the active workspace instead of pinning one repository globally.
 - Prefer `semidx_context` for focused orientation around an entity, name, or
   path. It returns graph values, diagnostics, freshness, and relationship
   context, not source bodies.
@@ -170,7 +191,7 @@ Network access is limited to explicit dependency setup.
 | --- | --- | --- |
 | Guards and launchers | Run by git hooks, by build lanes, or in the daily loop — `check-*.sh`, `semidx-mcp.sh`, `install-git-hooks.sh` | POSIX `sh`. A hook that cannot start is a hook that is not there |
 | Environment setup | Run once to prepare a machine — `setup-*.sh` | External tools and the network, named in the script and failing loudly when absent |
-| Developer tools | Inspection and measurement commands — `semidx-dev`, `semidx-claim-sample`, `semidx-designator-shape`, `semidx-java-coverage`, `semidx-method-eval`, `semidx-call-path-measure` | Zig, built by `zig build` as its own step that no lane depends on |
+| Developer tools | Inspection and measurement commands — `semidx-dev`, `semidx-claim-sample`, `semidx-designator-shape`, `semidx-java-coverage`, `semidx-method-eval`, `semidx-call-path-measure`, `semidx-adoption-measure` | Zig, built by `zig build` as its own step that no lane depends on |
 
 **A developer tool is written in Zig.** The toolchain is already required, the
 formatter and compiler check it like any other source, and it can read the graph
@@ -229,7 +250,9 @@ against that compiler and its standard library.
    official toolchain and update `.zigversion`, the manifest, and the pinned
    Linux digests in `scripts/setup-linux-ci.sh` together.
 2. Check the pinned [binding generator](../../scripts/tree-sitter-translate-c.rev)
-   against the new compiler. Run the setup script with the new compiler.
+   against the new compiler. A new revision needs its own source archive and
+   digest ([ADR 039](../adr/039_keep_a_copy_of_the_binding_generator_sources.md)).
+   Run the setup script with the new compiler.
    Apply [ADR 002](../adr/002_local_tree_sitter_parser_dependency.md) when
    touching parser inputs. Check the effective header and linked archive paths
    and expect an incomplete explicit prefix to fail.

@@ -96,6 +96,11 @@ pub const default_excluded_directories = [_][]const u8{
 pub const Options = struct {
     budgets: Budgets = .{},
     excluded_directories: []const []const u8 = &default_excluded_directories,
+    /// Normalized root-relative directories the walk does not enter either.
+    /// Unlike a name, a path leaves out one place: `data` here does not touch
+    /// `src/data`. Each one found joins `SourceScan.omitted_directories`
+    /// (ADR 036).
+    excluded_paths: []const []const u8 = &.{},
 };
 
 pub const SourceScan = struct {
@@ -128,6 +133,16 @@ pub const SourceScan = struct {
     /// The walk reached its unit budget and skipped every later file. The
     /// budget diagnostic names only the first skipped path.
     units_exhausted: bool = false,
+
+    /// Whether the exclusion policy kept this scan out of `path`, itself or
+    /// through a directory above it.
+    pub fn omitted(self: *const SourceScan, path: []const u8) bool {
+        for (self.omitted_directories) |directory| {
+            if (!std.mem.startsWith(u8, path, directory)) continue;
+            if (path.len == directory.len or path[directory.len] == '/') return true;
+        }
+        return false;
+    }
 
     pub fn deinit(self: *SourceScan) void {
         self.arena.deinit();

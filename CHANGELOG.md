@@ -12,6 +12,67 @@ which hold the install steps, supported platforms, upgrade notes, and checksums.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
+[Release notes](docs/releases/v0.3.0.md).
+
+### Added
+
+- Experimental `semidx_impact` MCP query combining path-qualified endpoint
+  lookup, incoming current facts (`CALLS` before `REFERENCES`), labelled
+  `candidate_unresolved_mentions`, and bounded shortest call-path proof in one
+  preflight-checked request without `snapshot.token` or `source_text`
+  ([Plan 043](docs/plans/043_focused_impact_queries_and_typescript_receiver_calls.md)
+  Stage 1). Full `semidx_health` now reports `preflight_scans` and
+  `call_path: {enabled, candidate_budget}`.
+- Narrow TypeScript same-class `private` `this.method(...)` `CALLS` facts
+  (`frontend.typescript` `plan-043+ts-abi15`) and `typescript.accessibility`
+  labels on methods for undecorated base-less top-level classes within local
+  lexical `this` scope and without observed property mutation
+  ([ADR 034](docs/adr/034_typescript_same_class_private_this_calls.md)).
+- `semidx_references` and `semidx_impact` list `unanalyzed_calls`: the lines
+  with a call by that name in code semidx does not analyze, such as a
+  constructor, a field initializer, or a test block. Before, an answer said
+  nothing about them in any language. A `semidx_call_path` that finds no path
+  reports how many there are
+  ([ADR 037](docs/adr/037_tell_where_calls_were_not_analyzed.md)).
+- Functions of the container a Zig function returns
+  (`fn List(comptime T: type) type { return struct { ... }; }`) are definitions,
+  and their calls are analyzed
+  ([ADR 038](docs/adr/038_cover_functions_of_a_returned_zig_container.md)).
+- `--exclude <dir>` leaves a directory out of the index, for example generated
+  copies that git ignores. Full `semidx_health` lists what was left out as
+  `excluded` ([ADR 036](docs/adr/036_leave_out_directories_named_by_path.md)).
+- `--test-path <path>` names files or directories that hold test code besides
+  those told by role, directory, or file name. Full `semidx_health` reports the
+  rule as `test_code`.
+
+### Changed
+
+- The server instructions open with the questions semidx answers better than text
+  search and those it does not, and tool descriptions start with the question the
+  tool answers.
+- `semidx_references` answers in lines by default (`detail: "lines"`), one
+  `path:line caller` per place, and lists the candidates when several files
+  define the name. Claims from test code are left out and counted; `tests:
+  "include"` or `"only"` lists them. A client that reads objects passes
+  `detail: "compact"`
+  ([ADR 035](docs/adr/035_answer_references_in_lines_and_count_tests_apart.md)).
+- `scripts/semidx-mcp.sh` runs the installed `semidx-mcp` release by default
+  (keeping `--installed` for compatibility) and runs `<checkout>/zig-out/bin/semidx-mcp`
+  only when `--dev` is given for that `semidx` checkout itself.
+
+### Fixed
+
+- A server built from source with `-Doptimize=ReleaseFast` on macOS gives memory
+  back after every changed sync. Before, it grew from 217 MB to 1.7 GB with 4,050
+  Java files. Published binaries never had this: they are built with
+  `ReleaseSafe`, which uses another allocator.
+- Antigravity quick-start instructions register `semidx-mcp` globally without
+  `--root "$PWD"` (`agy mcp add semidx "$(command -v semidx-mcp)"`), so
+  `~/.gemini/config/mcp_config.json` indexes whichever workspace is open instead
+  of pinning every project to one directory.
+
 ## [0.2.0] - 2026-12-21
 
 [Release notes](docs/releases/v0.2.0.md).
@@ -171,7 +232,8 @@ which hold the install steps, supported platforms, upgrade notes, and checksums.
 - Tools for health, repository maps, definition lookup, references and calls,
   graph context, and refresh, over Java, Clojure, and Zig.
 
-[unreleased]: https://github.com/EugeneAbramovsky/semidx/compare/v0.2.0...HEAD
+[unreleased]: https://github.com/EugeneAbramovsky/semidx/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/EugeneAbramovsky/semidx/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/EugeneAbramovsky/semidx/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/EugeneAbramovsky/semidx/compare/v0.1.0-preview.5...v0.1.0
 [0.1.0-preview.5]: https://github.com/EugeneAbramovsky/semidx/compare/v0.1.0-preview.4...v0.1.0-preview.5

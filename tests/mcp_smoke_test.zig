@@ -32,8 +32,8 @@ test "semidx-mcp --version prints the product version to stdout and exits" {
     try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
     // The release this tree prepares. The version itself is defined once, in
     // build.zig.zon; this pins what the gate expects of it.
-    try testing.expectEqualStrings("0.2.0", build_options.product_version);
-    try testing.expectEqualStrings("semidx-mcp 0.2.0\n", result.stdout);
+    try testing.expectEqualStrings("0.3.0", build_options.product_version);
+    try testing.expectEqualStrings("semidx-mcp 0.3.0\n", result.stdout);
     try testing.expectEqualStrings("", result.stderr);
 }
 
@@ -137,7 +137,7 @@ test "semidx-mcp serves both protocol eras over stdio with nothing but protocol 
 
     const list = try client.request(2, "tools/list", "{" ++ modern_meta ++ "}");
     const listed = list.object.get("result").?.object.get("tools").?.array.items;
-    const expected_tools = [_][]const u8{ "semidx_health", "semidx_outline", "semidx_repo_map", "semidx_find_definitions", "semidx_references", "semidx_context", "semidx_refresh", "semidx_sync", "semidx_call_path" };
+    const expected_tools = [_][]const u8{ "semidx_health", "semidx_outline", "semidx_repo_map", "semidx_find_definitions", "semidx_references", "semidx_context", "semidx_refresh", "semidx_sync", "semidx_call_path", "semidx_impact" };
     try testing.expectEqual(expected_tools.len, listed.len);
     for (expected_tools, listed) |name, tool| try testing.expectEqualStrings(name, tool.object.get("name").?.string);
 
@@ -333,8 +333,8 @@ test "semidx-mcp stays default-off even when the key is present without the enab
 
     const list = try client.request(1, "tools/list", "{" ++ modern_meta ++ "}");
     const listed = list.object.get("result").?.object.get("tools").?.array.items;
-    // The default tools and semidx_call_path; no semidx_rank_context.
-    try testing.expectEqual(@as(usize, 9), listed.len);
+    // The default tools, semidx_call_path, and semidx_impact; no semidx_rank_context.
+    try testing.expectEqual(@as(usize, 10), listed.len);
 
     const health = try client.callTool(2, "semidx_health", "{}");
     try testing.expect(health.get("outbound_projection") == null);
@@ -381,7 +381,7 @@ test "semidx-mcp advertises and serves semidx_rank_context under complete consen
 
     const list = try client.request(1, "tools/list", "{" ++ modern_meta ++ "}");
     const listed = list.object.get("result").?.object.get("tools").?.array.items;
-    try testing.expectEqual(@as(usize, 10), listed.len);
+    try testing.expectEqual(@as(usize, 11), listed.len);
     var saw_rank_tool = false;
     for (listed) |tool| {
         if (std.mem.eql(u8, tool.object.get("name").?.string, "semidx_rank_context")) saw_rank_tool = true;
@@ -557,4 +557,85 @@ test "a server restarted over unchanged content does not resume the revision it 
     };
 
     try testing.expectEqual(first_revision, second_revision);
+}
+
+test "semidx-mcp.sh serves MCP over stdio from an installed binary by default and from zig-out with --dev" {
+    const gpa = testing.allocator;
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "checkout/scripts");
+    try tmp.dir.createDirPath(io, "checkout/zig-out/bin");
+    try tmp.dir.createDirPath(io, "installed/bin");
+    try tmp.dir.createDirPath(io, "external");
+
+    const script_src = try std.fs.path.join(gpa, &.{ build_options.scripts_dir, "semidx-mcp.sh" });
+    defer gpa.free(script_src);
+    const script_data = try std.Io.Dir.cwd().readFileAlloc(io, script_src, gpa, .limited(1 << 18));
+    defer gpa.free(script_data);
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "checkout/scripts/semidx-mcp.sh",
+        .data = script_data,
+        .flags = .{ .permissions = .executable_file },
+    });
+
+    const mcp_exe_abs = try std.Io.Dir.cwd().realPathFileAlloc(io, build_options.mcp_exe, gpa);
+    defer gpa.free(mcp_exe_abs);
+    try tmp.dir.writeFile(io, .{ .sub_path = "checkout/a.zig", .data = "pub fn inCheckout() void {}\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "external/b.zig", .data = "pub fn inExternal() void {}\n" });
+    try tmp.dir.symLink(io, mcp_exe_abs, "installed/bin/semidx-mcp", .{});
+    try tmp.dir.symLink(io, mcp_exe_abs, "checkout/zig-out/bin/semidx-mcp", .{});
+
+    const base = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(base);
+    const launcher = try std.fs.path.join(gpa, &.{ base, "checkout", "scripts", "semidx-mcp.sh" });
+    defer gpa.free(launcher);
+    const checkout = try std.fs.path.join(gpa, &.{ base, "checkout" });
+    defer gpa.free(checkout);
+    const external = try std.fs.path.join(gpa, &.{ base, "external" });
+    defer gpa.free(external);
+    const installed_bin = try std.fs.path.join(gpa, &.{ base, "installed", "bin" });
+    defer gpa.free(installed_bin);
+    const path = try std.fmt.allocPrint(gpa, "{s}:/usr/bin:/bin", .{installed_bin});
+    defer gpa.free(path);
+
+    var env = std.process.Environ.Map.init(gpa);
+    defer env.deinit();
+    try env.put("PATH", path);
+    try env.put("SEMIDX_MCP_FALLBACK_BINDIRS", "");
+
+    // Default launcher mode serves an external repository through the installed binary.
+    {
+        var log_dir = testing.tmpDir(.{});
+        defer log_dir.cleanup();
+        const stderr_file = try log_dir.dir.createFile(io, "stderr.log", .{});
+        const client = client: {
+            defer stderr_file.close(io);
+            break :client try Client.startWithEnviron(gpa, launcher, external, &.{}, log_dir.dir, stderr_file, &env);
+        };
+        defer client.destroy();
+        const health = try client.callTool(1, "semidx_health", "{}");
+        try testing.expectEqualStrings(build_options.product_version, health.get("product_version").?.string);
+        try testing.expectEqualStrings(external, health.get("root").?.string);
+    }
+
+    // Developer mode (--dev) serves the semidx checkout itself from zig-out/bin.
+    {
+        var dev_env = std.process.Environ.Map.init(gpa);
+        defer dev_env.deinit();
+        try dev_env.put("PATH", "/usr/bin:/bin");
+        try dev_env.put("SEMIDX_MCP_FALLBACK_BINDIRS", "");
+
+        var log_dir = testing.tmpDir(.{});
+        defer log_dir.cleanup();
+        const stderr_file = try log_dir.dir.createFile(io, "stderr.log", .{});
+        const client = client: {
+            defer stderr_file.close(io);
+            break :client try Client.startWithEnviron(gpa, launcher, checkout, &.{"--dev"}, log_dir.dir, stderr_file, &dev_env);
+        };
+        defer client.destroy();
+        const health = try client.callTool(1, "semidx_health", "{}");
+        try testing.expectEqualStrings(build_options.product_version, health.get("product_version").?.string);
+        try testing.expectEqualStrings(checkout, health.get("root").?.string);
+    }
 }

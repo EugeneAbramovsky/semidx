@@ -55,7 +55,7 @@ const contract = core.contract;
 
 pub const grammar: ts.Grammar = .zig;
 
-pub const version = std.fmt.comptimePrint("plan-038+ts-abi{d}", .{ts.runtime_abi_version});
+pub const version = std.fmt.comptimePrint("adr-038+ts-abi{d}", .{ts.runtime_abi_version});
 
 pub const capabilities: contract.Capabilities = .{
     .language = .zig,
@@ -65,7 +65,8 @@ pub const capabilities: contract.Capabilities = .{
     .coverage_note = "named top-level `fn` declarations, top-level `const` " ++
         "declarations bound directly to a struct, enum, union, or opaque " ++
         "expression, and named `fn` declarations directly inside those " ++
-        "containers; call expressions in those functions' bodies, under four " ++
+        "containers or inside a container a top-level function returns " ++
+        "directly; call expressions in those functions' bodies, under four " ++
         "rules: bare (a callee name resolves only to the unit's one top-level " ++
         "function of that name); relative-import (`alias.name` resolves only " ++
         "when `alias` is a top-level `@import` of a relative path naming one " ++
@@ -237,7 +238,7 @@ const max_depth: u32 = 64;
 const max_reported_kinds: usize = 16;
 
 /// Where an uncovered construct was found.
-const Placement = enum { top_level, container_member, function_body };
+const Placement = enum { top_level, container_member, returned_member, function_body };
 
 /// Counts uncovered constructs by node kind and placement, so a unit full of
 /// imports yields one diagnostic per kind rather than one per line.
@@ -272,6 +273,10 @@ const Uncovered = struct {
                 ),
                 .container_member => try builder.print(
                     "{d} `{s}` declared inside a top-level container, outside this frontend's coverage",
+                    .{ entry.count, entry.kind },
+                ),
+                .returned_member => try builder.print(
+                    "{d} `{s}` declared inside a container a function returns, outside this frontend's coverage",
                     .{ entry.count, entry.kind },
                 ),
                 .function_body => try builder.print(
@@ -401,8 +406,14 @@ const FunctionBody = struct {
     index: u32,
     declaration: ts.Node,
     body: ts.Node,
-    /// Set for a member function of a covered top-level container.
+    /// Set for a member function of a covered container.
     container: ?ContainerScope,
+    /// The top-level function that returns that container, whose parameters
+    /// and bindings are in scope in the member (ADR 038).
+    enclosing: ?*const FunctionBody = null,
+    /// The container this function returns, whose members are covered on
+    /// their own and not as part of this body.
+    returned: ?ts.Node = null,
     /// Read before the walk; empty until then.
     parameters: []const Parameter = &.{},
 };
@@ -633,6 +644,61 @@ pub fn analyze(
         }
     }
 
+    // A top-level function that returns a container is how Zig writes a generic
+    // type, and the container's functions are that type's functions (ADR 038).
+    // They come last, so every other definition keeps its batch order. They
+    // are no call targets: nothing here evaluates the call that makes the type.
+    var generics: std.ArrayList(FunctionBody) = .empty;
+    defer generics.deinit(gpa);
+    for (bodies.items) |*body| {
+        if (body.container != null) continue;
+        body.returned = returnedContainer(body.body) orelse continue;
+        try generics.append(gpa, body.*);
+    }
+    for (generics.items) |*generic| {
+        const value = generic.returned.?;
+        const path = try builder.dupeSlice(&.{try builder.dupe(generic.declaration.childByFieldName("name").?.text(source))});
+        const container_scope = try containerScope(builder, source, value);
+        var inner = value.namedChildren();
+        while (inner.next()) |member| {
+            const kind = member.kind();
+            if (isComment(kind)) continue;
+            const name_node = (if (std.mem.eql(u8, kind, "function_declaration")) member.childByFieldName("name") else null) orelse {
+                uncovered.note(kind, .returned_member);
+                continue;
+            };
+            const name = try builder.dupe(name_node.text(source));
+            const index = try addDefinition(
+                builder,
+                scope,
+                member,
+                name,
+                "function",
+                path,
+                &.{ .{ .key = "zig.construct", .value = "function" }, .{ .key = "zig.placement", .value = "returned_container_member" } },
+                "named `fn` declared directly inside the container a top-level function of the analyzed source unit returns",
+            );
+            try builder.addRelationship(.{
+                .kind = .defines,
+                .source = .{ .entity = generic.index },
+                .target = .{ .local = index },
+                .evidence = evidenceOf(builder, member, name),
+                .resolution = .{ .fact = .{
+                    .method = "declared directly inside the container this top-level function returns",
+                } },
+            });
+            if (member.childByFieldName("body")) |body| {
+                try bodies.append(gpa, .{
+                    .index = index,
+                    .declaration = member,
+                    .body = body,
+                    .container = container_scope,
+                    .enclosing = generic,
+                });
+            }
+        }
+    }
+
     const unit_scope: CallScope = .{
         .source = source,
         .names = names.items,
@@ -649,6 +715,15 @@ pub fn analyze(
         defer locals.deinit(gpa);
         try collectParameters(gpa, arena, source, function.declaration, &locals);
         try collectBindings(gpa, arena, source, function.body, &locals, 0);
+        if (function.enclosing) |enclosing| {
+            try collectParameters(gpa, arena, source, enclosing.declaration, &locals);
+            // The container itself is left out: what its other functions bind
+            // is not in scope here.
+            var statements = enclosing.body.namedChildren();
+            while (statements.next()) |statement| {
+                if (returnedBy(statement) == null) try collectBindings(gpa, arena, source, statement, &locals, 0);
+            }
+        }
         try walkCalls(builder, unit_scope, function, locals.items, function.body, &uncovered, &too_deep, 0);
     }
 
@@ -1172,6 +1247,7 @@ fn walkCalls(
     if (containerLabel(kind) != null) {
         // A container opens its own namespace, where a bare name may mean one
         // of its members instead.
+        if (function.returned) |returned| if (returned.startByte() == node.startByte()) return;
         uncovered.note(kind, .function_body);
         return;
     }
@@ -1818,6 +1894,22 @@ fn declaredIdentifier(node: ts.Node) ?ts.Node {
         return null;
     }
     return null;
+}
+
+/// The container a function body returns as one of its own statements:
+/// `return struct { ... };`. A container returned from a nested block or an
+/// `if` is one of several the function may return, and is not covered.
+fn returnedContainer(body: ts.Node) ?ts.Node {
+    var statements = body.namedChildren();
+    while (statements.next()) |statement| if (returnedBy(statement)) |container| return container;
+    return null;
+}
+
+fn returnedBy(statement: ts.Node) ?ts.Node {
+    const expression = if (std.mem.eql(u8, statement.kind(), "expression_statement")) statement.namedChild(0) orelse return null else statement;
+    if (!std.mem.eql(u8, expression.kind(), "return_expression")) return null;
+    const value = expression.namedChild(0) orelse return null;
+    return if (containerLabel(value.kind()) != null) value else null;
 }
 
 fn containerLabel(kind: []const u8) ?[]const u8 {

@@ -2,9 +2,9 @@
 title: "Adoption baseline and priority selection"
 doc_type: "plan"
 lifecycle: "active"
-status: "planned"
+status: "in_progress"
 agent_action: "reference_for_context"
-updated: "2026-11-29"
+updated: "2026-12-26"
 ---
 
 # 017: Adoption Baseline And Priority Selection
@@ -133,9 +133,10 @@ mapping; record placeholders in committed commands. Reports never need secrets.
 
 ### Build, Roots, And Consent
 
-Record the clean source commit to measure, product version, exact Zig 0.16.0,
-OS/architecture, RAM, parser inputs, and client versions. Product version is
-informational: preview.4 also labels post-Plan-016 source. The build identity is
+Record the clean source commit to measure, product version, exact Zig version
+from `.zigversion` (`0.17.1`), OS/architecture, RAM, parser inputs, and client
+versions. Product version is informational: `0.2.0` also labels post-Plan-043
+source on `dev`. The build identity is
 full source commit + SHA-256 of the executable + build mode + parser inputs.
 
 Run `./scripts/check-zig-version.sh`, `zig build -Doptimize=ReleaseFast`,
@@ -239,7 +240,10 @@ semidx control use `src/**/*.zig`. Order candidate paths by
 order and declarations in increasing source-byte order. Select the first three
 eligible distinct declarations, assigning them in order to locate, impact, and
 post-edit cards. A declaration cannot serve two cards in that corpus. Stop after
-50 files per corpus if fewer than three targets qualify: record selection blocked
+100 files per corpus (revised from 50 on 2026-12-26 because `hadoop` had zero
+eligible non-overridden direct-call declarations in its first 50 files, while
+`petclinic`, `dubbo`, and `semidx` all qualify within their first five files)
+if fewer than three targets qualify: record selection blocked
 and revise the selection rule explicitly, not by hand-picking a favorable example.
 
 Within a candidate file consider each named, concrete top-level-class method
@@ -249,7 +253,15 @@ Java/Zig files in lexical path order; include the target file or reject the
 candidate. Accept only 1-10 independently provable direct call/reference
 occurrences inside that scope. Cap its combined source at 64 KiB; reject larger
 scopes, ambiguous overload targets, and unprovable runtime dispatch for the main
-card, recording why. Search outside scope is allowed for disambiguation but
+card, recording why. Stage 0 revision (2026-12-26): every multi-file `src/`
+directory in the `semidx` control exceeds 64 KiB (`src/source` 79 KiB through
+`src/frontends` 1.49 MiB), and `semidx` runs scripted replay only (no agent
+sessions); the 64 KiB agent-scope byte cap is therefore waived for `semidx`
+only, keeping the deterministic `(sha256("017-v1\nsemidx\n" + path), path)`
+order, 50-file candidate cap, 20-file lexical subtree scope with target in
+scope, named top-level `fn` with a body in source-byte order, and 1-10
+independently provable direct in-scope call occurrences. The 64 KiB cap stays
+unchanged for all three Java corpora. Search outside scope is allowed for disambiguation but
 answers are scored only inside scope. This is a positive, within-source-root
 sample, biased toward currently resolvable local relationships (ADRs 004/008).
 It excludes cross-module and test-to-main visibility questions by construction;
@@ -307,7 +319,7 @@ Implement `src/adoption_measure.zig` (CLI), `src/adoption/stdio.zig` (bounded
 subprocess I/O), and `src/adoption/measure.zig` (replay, edit validation, counters,
 RSS sampling, and summaries). Add opt-in `adoption-measure` and
 `test-adoption-measure` steps to `build.zig`; neither default install, ordinary
-tests, hooks, nor MCP launchers may depend on them. The driver uses Zig 0.16.0
+tests, hooks, nor MCP launchers may depend on them. The driver uses the pinned Zig version from `.zigversion` (`0.17.1`)
 and existing OS interfaces only. First measurement target is macOS; RSS comes
 from process information for the child pid, in bytes, sampled every 250 ms.
 Unsupported platforms or unavailable RSS fail the memory lane explicitly; do

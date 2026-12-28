@@ -52,8 +52,9 @@ documents that own history, rationale, and evidence.
   admits explicit Clojure alias calls in an opt-in closed source root
   ([Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md) Stage 2).
   [ADR 032](docs/adr/032_add_minimal_typescript_frontend.md) admits the minimal
-  TypeScript frontend and explicit relative ES-import calls
-  ([Plan 039](docs/plans/039_minimal_typescript_frontend.md), completed).
+  TypeScript frontend and explicit relative ES-import calls ([Plan 039](docs/plans/039_minimal_typescript_frontend.md));
+  [ADR 034](docs/adr/034_typescript_same_class_private_this_calls.md) adds
+  same-class `private` `this.method(...)` calls ([Plan 043](docs/plans/043_focused_impact_queries_and_typescript_receiver_calls.md)).
 
 ## Implementation Reality
 
@@ -67,7 +68,8 @@ documents that own history, rationale, and evidence.
 - Main commands: `zig build test-core`, `zig build test`,
   `zig fmt --check build.zig src tests`, `zig build run -- <files>`,
   `zig build mcp -- --root <dir>`, `zig build test-mcp`, `zig build dogfood`,
-  and `zig build preview-gate`. The format check names its paths because
+  `zig build preview-gate`, and opt-in `zig build adoption-measure` /
+  `zig build test-adoption-measure`. The format check names its paths because
   `zig fmt --check .` can never pass: `fixtures/` holds source that is
   deliberately unparsable. `zig build test-core -Doptimize=fast` also
   runs the query work-bound proof at external scale, which a debug build skips.
@@ -79,7 +81,9 @@ documents that own history, rationale, and evidence.
   `zig build test`.
 - Full build prerequisites are local. `./scripts/setup-tree-sitter-grammars.sh`
   prepares the pinned grammars, the pinned tree-sitter runtime source, and
-  `translate-c` for the pinned compiler. `build.zig` compiles the runtime for the
+  `translate-c` for the pinned compiler from a copy of its sources in this
+  repository's release `build-inputs-translate-c`, accepted only with the pinned digest
+  ([ADR 039](docs/adr/039_keep_a_copy_of_the_binding_generator_sources.md)). `build.zig` compiles the runtime for the
   target and generates bindings from its header, unless `-Dtree-sitter-prefix`
   names an installed one ([ADR 002](docs/adr/002_local_tree_sitter_parser_dependency.md),
   [ADR 033](docs/adr/033_distribute_static_binaries_for_several_platforms.md)).
@@ -178,21 +182,22 @@ documents that own history, rationale, and evidence.
   BFS in `src/mcp/call_path.zig` charged per raw outgoing candidate
   ([ADR 027](docs/adr/027_explain_impact_with_bounded_call_paths.md),
   [Plan 032](docs/plans/032_bounded_call_paths_for_impact_analysis.md)).
-  Outcomes are `found`, a scoped `no_path` that may cite one reached unresolved
-  call, `search_limit_reached`, and `response_limit_reached` with the exact
-  proof size; `next_step` guides the retry. Endpoint ids need the
-  `snapshot.token` that `semidx_find_definitions` returns: a per-process MAC of
-  the revision, refused after a publication or restart. The qualified candidate
-  budget is 100,000. `--call-path-max-candidates` can only lower it. No result
-  carries source text.
+  Endpoint ids require `snapshot.token` from `semidx_find_definitions`.
+  Qualified budget: 100,000 (`--call-path-max-candidates` lowers only).
+  Experimental `semidx_impact` ([Plan 043](docs/plans/043_focused_impact_queries_and_typescript_receiver_calls.md)
+  Stage 1) composes locator lookup, incoming facts (`CALLS` first),
+  `candidate_unresolved_mentions`, and the same BFS in one preflight scan
+  without `snapshot.token`; full `semidx_health` exposes `preflight_scans` and
+  `call_path: {enabled, candidate_budget}`. No result carries source text.
 - MCP results return graph values only by default, with per-claim resolution,
   freshness, and producer (`semantic_contract_version: null`), plus
   `snapshot.source_state_id` and `working_copy.status`; every graph-reading tool
   except `semidx_health` fails closed on a mismatch
   ([ADR 014](docs/adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md),
   [Plan 016](docs/plans/016_trustworthy_working_copy_sync.md)).
-- MCP schemas and validation share `src/mcp/tools.zig`. Map, references, context,
-  and health default to compact. Map omits existence provenance. Full health
+- MCP schemas and validation share `src/mcp/tools.zig`. Map, context, and
+  health default to compact; references answers in lines and counts claims from
+  tests apart ([ADR 035](docs/adr/035_answer_references_in_lines_and_count_tests_apart.md)). `--exclude <dir>` leaves directories out by path; `.gitignore` is not read ([ADR 036](docs/adr/036_leave_out_directories_named_by_path.md)). Calls no claim covers are found by a second walk (`src/frontends/unanalyzed_calls.zig`) and listed as `unanalyzed_calls` ([ADR 037](docs/adr/037_tell_where_calls_were_not_analyzed.md)). Map omits existence provenance. Full health
   adds graph counts and coverage. Effective closed-root settings require launch
   arguments ([MCP discovery requirement](SPEC.md#mcp-capability-discovery)).
 - Plan 009 provides progressive outline/map discovery, whole-item response
@@ -205,9 +210,11 @@ documents that own history, rationale, and evidence.
   reconciliation when nothing changed (`src/mcp/sync.zig`);
   [Follow-up 028](docs/followups/028_java_new_package_refresh_allocation_failure.md)
   records a recovery crash on allocation failure for a new Java package.
-- `scripts/semidx-mcp.sh` is the stable local launcher for agents. The older
-  `scripts/start-mcp-server.sh` and `scripts/mcp-stdio.sh` remain compatibility
-  aliases.
+- `scripts/semidx-mcp.sh` is the stable local launcher for agents: it runs the
+  installed release by default (`--installed` stays accepted) and runs the
+  `zig-out` source build only with `--dev` on this `semidx` checkout
+  ([tooling.md](docs/agent-policy/tooling.md#which-semidx-mcp-agents-run),
+  [032](docs/followups/032_launcher_defaults_to_source_build_outside_semidx.md)). `scripts/start-mcp-server.sh` and `scripts/mcp-stdio.sh` remain aliases.
 - Product `0.1.0-preview.4` is tagged and pushed at `e095d95`, without a GitHub
   release; history belongs to the [release notes](docs/releases/v0.1.0-preview.4.md).
 - `0.2.0` (`db52ab8`; macOS 15+ arm64, Linux x86-64 and arm64) is published as
@@ -236,10 +243,9 @@ documents that own history, rationale, and evidence.
 - No admitted shared-core `module` or `IMPORTS`.
 - Fixture coverage for Java, Clojure, Zig, Python, Elixir, Kotlin, Swift, and
   TypeScript is scoped in the [preview capability matrix](docs/spec/capability_matrix.md).
-  No TypeScript receiver/method dispatch, `new C()`, JSX `<Comp />`, default
-  imports, re-exports, `tsconfig.json`/`package.json`, `.d.ts`/`@types/*`/`.js`
-  ([tooling boundary](docs/agent-policy/tooling.md#typescript-frontend-addendum)),
-  or SQL ([Idea 015](docs/ideas/015_cross_language_edges.md)).
+  No arbitrary TypeScript receiver/method dispatch, public/protected/`#private`
+  `this.m()`, `super.m()`, `new C()`, JSX `<Comp />`, default imports, re-exports,
+  `tsconfig.json`/`package.json`, `.d.ts`/`@types/*`/`.js`, or SQL ([Idea 015](docs/ideas/015_cross_language_edges.md)).
 - Python intentional non-scope: runtime-mutating decorators, untyped value receivers, dynamic
   `importlib`/`__getattr__`, `.venv` packages. Open gap: `X | None` on `TypedDict`/`NamedTuple` ([Follow-up 027](docs/followups/027_python_union_annotations_on_typeddict_and_namedtuple.md)).
 - No Elixir framework/custom `use` (`Phoenix.*`, `Ecto.*`, `Plug.*`, `__using__/1`),
@@ -319,20 +325,19 @@ documents that own history, rationale, and evidence.
   and prioritize further coverage by gaps that repeatedly block real work.
 - [Plan 034](docs/plans/034_cross_file_call_paths_for_all_preview_languages.md),
   [Plan 037](docs/plans/037_first_installable_mcp_preview.md),
-  [Plan 038](docs/plans/038_zig_container_and_typed_receiver_calls.md), and
+  [Plan 038](docs/plans/038_zig_container_and_typed_receiver_calls.md),
   [Plan 039](docs/plans/039_minimal_typescript_frontend.md) (TypeScript frontend,
-  [progress log](docs/reports/039_minimal_typescript_frontend_progress.md)) are
-  closed; standalone `.sql` waits for
+  [log](docs/reports/039_minimal_typescript_frontend_progress.md)), and
+  [Plan 043](docs/plans/043_focused_impact_queries_and_typescript_receiver_calls.md)
+  ([log](docs/reports/043_focused_impact_queries_and_typescript_receiver_calls_progress.md))
+  are closed; standalone `.sql` waits for
   [Idea 015](docs/ideas/015_cross_language_edges.md).
 - [Roadmap adoption levels](docs/design/001_project_roadmap.md#adoption-levels)
   prioritize task value, context cost, Java relationships, installation, and
   sustained local sessions, with early memory screening.
-- Active work: [Plan 015](docs/plans/015_optional_jev_ranking_projection.md)
-  Stages 4A-4C (loopback local models, rebuilt fixture, 3-model evaluation;
-  hosted 4D blocked; ADR 013 proposed; [Idea 003](docs/ideas/003_graph_decision_model.md)
-  keeps graph edges out), followed by
-  [Plan 017](docs/plans/017_adoption_baseline_and_priority_selection.md)
-  (paired evaluation on Petclinic/Dubbo, Hadoop replay, Camel boundary probe).
+- Active work: [Plan 017](docs/plans/017_adoption_baseline_and_priority_selection.md)
+  (`in_progress`, [log](docs/reports/017_adoption_baseline_and_priority_selection_progress.md)):
+  Stages 0–1 + local Stage 2/3 complete (`f99ce8b`/`9abac53`); the RSS-cap hits were freed blocks kept by the macOS allocator in `ReleaseFast` builds only, fixed in `20f6a5c`; published `ReleaseSafe` binaries never had them, Linux neither; hosted lanes blocked. `AISymphony` `backlogChanged` leads [Idea 015](docs/ideas/015_cross_language_edges.md); [Plan 015](docs/plans/015_optional_jev_ranking_projection.md) Stages 4A-4C (4D blocked; ADR 013 proposed; [Idea 003](docs/ideas/003_graph_decision_model.md)).
 - Text fallback duplication stays for compatibility ([Follow-up 010](docs/followups/010_mcp_text_fallback_client_measurement.md) open; [ADR 007](docs/adr/007_text_fallback_migration_flag.md) proposed).
 - Move-plus-edit identity needs VCS/IDE move evidence, and storage/persistence remain [SPEC.md](SPEC.md)-owned unresolved areas.
 - Keep frontend coverage tied to stated risk in the [capability matrix](docs/spec/capability_matrix.md), never as broad language-support claims; remove the inert `scripts/git-hooks/pre-push` `code-context.md` block once replaced.

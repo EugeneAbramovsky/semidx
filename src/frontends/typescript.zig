@@ -1,5 +1,6 @@
 //! TypeScript frontend (`.ts` and `.tsx`) under
-//! [ADR 032](../../docs/adr/032_add_minimal_typescript_frontend.md).
+//! [ADR 032](../../docs/adr/032_add_minimal_typescript_frontend.md) and
+//! [ADR 034](../../docs/adr/034_typescript_same_class_private_this_calls.md).
 //!
 //! Covered:
 //! - definitions, `DEFINES` edges, `typescript.*` extension labels, overload
@@ -12,11 +13,16 @@
 //! - explicit relative ES-import `CALLS` (`./` and `../` named, aliased, and
 //!   `import * as ns` namespace calls across `.ts`/`.tsx`, ESM `.js`/`.jsx`
 //!   mappings, and unique extensionless candidates) under ADR 032 Rules 2 & 4;
-//!   and
 //! - same-file and cross-file simple `type_identifier` (and `class extends`
 //!   identifier) `REFERENCES` in parameter/return annotations, `class`
 //!   `extends` / `implements`, `interface` `extends`, and `type` alias values
-//!   under ADR 032 Rule 3.
+//!   under ADR 032 Rule 3; and
+//! - same-class plain non-optional `this.name(...)` `CALLS` from ordinary
+//!   undecorated instance methods (without explicit `this` parameters, inside
+//!   local lexical `this` scope) to the unique ordinary `private` instance
+//!   method on the same undecorated base-less top-level class with no computed
+//!   members, no `static` blocks, and no observed property mutation of `.name`
+//!   under ADR 034 Rule 5.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -34,7 +40,7 @@ pub fn grammarForPath(path: []const u8) ts.Grammar {
     return .typescript;
 }
 
-pub const version = std.fmt.comptimePrint("plan-039+ts-abi{d}", .{ts.runtime_abi_version});
+pub const version = std.fmt.comptimePrint("plan-043+ts-abi{d}", .{ts.runtime_abi_version});
 
 const max_traversal_depth: u32 = 64;
 
@@ -51,23 +57,31 @@ pub const capabilities: contract.Capabilities = .{
         "and top-level `interface`, `type` alias, and `enum` declarations across " ++
         "`.ts` (excluding `.d.ts`) and `.tsx` units (parsed with separate " ++
         "`typescript` and `tsx` grammars; `dist` and `.next` excluded by scan " ++
-        "policy); `CALLS` in covered callable and method bodies under two rules: " ++
+        "policy); `CALLS` in covered callable and method bodies under three rules: " ++
         "(1) same-file bare calls to unique immutable covered top-level callables " ++
         "where unshadowed and untainted by `with`/direct `eval`, keeping value " ++
-        "and type spaces separate; and (2) explicit relative ES imports (`./` and " ++
+        "and type spaces separate; (2) explicit relative ES imports (`./` and " ++
         "`../` named, aliased, and `import * as ns` namespace calls) resolving " ++
         "without `tsconfig.json` or `package.json` to a unique live current `.ts` " ++
         "or `.tsx` provider (explicit `.ts`/`.tsx`, ESM `.js`/`.jsx` -> " ++
         "`.ts`/`.tsx`, or unique extensionless `S.ts`/`S.tsx`/`S/index.ts`/" ++
         "`S/index.tsx` when unshadowed by an unindexed `.js`/`.jsx`/`.d.ts` " ++
         "sibling, directory `package.json`, or scan gap and free of `export *`); " ++
+        "and (3) same-class plain non-optional `this.name(...)` calls from " ++
+        "ordinary undecorated instance methods (without explicit `this` " ++
+        "parameters, inside local lexical `this` scope) to the unique ordinary " ++
+        "`private` instance method on the same undecorated base-less top-level " ++
+        "class (type-only `implements` allowed) with no computed members, no " ++
+        "`static` blocks, and no observed property mutation of `.name` (ADR 034); " ++
         "simple `type_identifier` " ++
         "and `class extends` `REFERENCES` locally and across relative `import` / " ++
         "`import type`; present providers declare dependencies and absent or " ++
-        "competing candidates use exact-path `Upkeep` hints; receiver/method " ++
-        "dispatch, `new C()`, JSX `<Comp />`, default imports, re-exports, " ++
-        "dynamic `import()`, CommonJS `require()`, package specifiers, and `.d.ts` " ++
-        "or `.js` files stay unresolved or unsupported (ADR 032)",
+        "competing candidates use exact-path `Upkeep` hints; public/protected " ++
+        "`this.m()`, `super.m()`, optional chains, arbitrary receiver/method " ++
+        "dispatch, fields and constructor parameter properties, `new C()`, JSX " ++
+        "`<Comp />`, default imports, re-exports, dynamic `import()`, CommonJS " ++
+        "`require()`, package specifiers, and `.d.ts` or `.js` files stay " ++
+        "unresolved or unsupported (ADR 032, ADR 034)",
 };
 
 pub const ExportedCallable = struct {
@@ -391,6 +405,76 @@ const CoveredClass = struct {
     name: []const u8,
     decl: ts.Node,
     body: ts.Node,
+    is_abstract: bool,
+    decorated: bool,
+};
+
+const MemberRecord = struct {
+    ordinary_method_count: u32 = 0,
+    method_entity_index: ?u32 = null,
+    method_is_private: bool = false,
+    method_is_static: bool = false,
+    method_decorated: bool = false,
+    method_has_this_param: bool = false,
+    has_field_or_param_prop: bool = false,
+    has_accessor: bool = false,
+    has_other_competing: bool = false,
+};
+
+const PrivateTargetLookup = union(enum) {
+    eligible: u32,
+    ineligible: []const u8,
+};
+
+const ClassThisInfo = struct {
+    ineligible_reason: ?[]const u8 = null,
+    members: std.StringHashMapUnmanaged(MemberRecord) = .empty,
+
+    fn deinit(self: *ClassThisInfo, gpa: Allocator) void {
+        self.members.deinit(gpa);
+    }
+
+    fn noteIneligible(self: *ClassThisInfo, reason: []const u8) void {
+        if (self.ineligible_reason == null) self.ineligible_reason = reason;
+    }
+
+    fn entryPtr(self: *ClassThisInfo, gpa: Allocator, name: []const u8) Allocator.Error!*MemberRecord {
+        const gop = try self.members.getOrPut(gpa, name);
+        if (!gop.found_existing) gop.value_ptr.* = .{};
+        return gop.value_ptr;
+    }
+
+    fn lookupPrivateTarget(self: *const ClassThisInfo, name: []const u8) PrivateTargetLookup {
+        const rec = self.members.get(name) orelse
+            return .{ .ineligible = "the enclosing class declares no private instance method with this name" };
+        if (rec.ordinary_method_count == 0) {
+            if (rec.has_field_or_param_prop) {
+                return .{ .ineligible = "the target member on the enclosing class is a field or constructor parameter property, not a private instance method" };
+            }
+            if (rec.has_accessor) {
+                return .{ .ineligible = "the target member on the enclosing class is a getter/setter accessor, not a private instance method" };
+            }
+            return .{ .ineligible = "the target member name has competing or ineligible declarations on the enclosing class" };
+        }
+        if (rec.ordinary_method_count > 1 or rec.has_field_or_param_prop or rec.has_accessor or rec.has_other_competing) {
+            return .{ .ineligible = "the target member name has competing or ineligible declarations on the enclosing class" };
+        }
+        if (rec.method_is_static) {
+            return .{ .ineligible = "the target method on the enclosing class is `static`, not an instance method" };
+        }
+        if (!rec.method_is_private) {
+            return .{ .ineligible = "the target method on the enclosing class is not declared `private`" };
+        }
+        if (rec.method_decorated) {
+            return .{ .ineligible = "the target private method on the enclosing class is decorated" };
+        }
+        if (rec.method_has_this_param) {
+            return .{ .ineligible = "the target private method declares an explicit `this` parameter" };
+        }
+        const idx = rec.method_entity_index orelse
+            return .{ .ineligible = "the enclosing class declares no private instance method with this name" };
+        return .{ .eligible = idx };
+    }
 };
 
 const LocalTarget = struct {
@@ -412,6 +496,10 @@ const CallableWork = struct {
     /// Enclosing class node for a method, so class `type_parameters` hide
     /// module types in method signatures.
     enclosing_class: ?ts.Node = null,
+    /// Class eligibility & member table for ADR 034 Rule 5 (`this.name(...)`).
+    enclosing_class_info: ?*const ClassThisInfo = null,
+    /// Caller-level refusal for `this.name(...)` (static, decorated, explicit `this` param).
+    caller_this_ineligible_reason: ?[]const u8 = null,
 };
 
 const TypeOwnerWork = struct {
@@ -491,6 +579,13 @@ const TopScan = struct {
     /// `class` declarations are mutable bindings, so a match means the
     /// declaration may not be what a later call or `extends` reaches.
     reassigned: std.StringHashMapUnmanaged(void) = .empty,
+    /// Every property name mutated via member write, update, `delete`, or
+    /// string-literal subscript write anywhere in the unit (ADR 034 Rule 5).
+    mutated_properties: std.StringHashMapUnmanaged(void) = .empty,
+    /// True when a dynamic subscript write/delete or `Object.assign`/
+    /// `Object.defineProperty`/`Reflect.set`-family call targets `this` or a
+    /// `.prototype` object anywhere in the unit (ADR 034 Rule 5).
+    has_dynamic_this_mutation: bool = false,
 
     fn deinit(self: *TopScan, gpa: Allocator) void {
         self.value_names.deinit(gpa);
@@ -505,6 +600,7 @@ const TopScan = struct {
         self.exported_value_names.deinit(gpa);
         self.exported_type_names.deinit(gpa);
         self.reassigned.deinit(gpa);
+        self.mutated_properties.deinit(gpa);
     }
 
     fn isReassigned(self: *const TopScan, name: []const u8) bool {
@@ -587,8 +683,12 @@ pub fn analyze(
 
     var scan: TopScan = .{};
     defer scan.deinit(gpa);
+    var decode_arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer decode_arena_state.deinit();
+    const decode_alloc = decode_arena_state.allocator();
     try preScanTopLevel(gpa, root, source, &scan);
     try collectReassignedNames(gpa, root, source, &scan.reassigned);
+    try collectPropertyMutations(gpa, decode_alloc, root, source, &scan);
 
     var uncovered: Uncovered = .{};
     defer uncovered.deinit(gpa);
@@ -834,7 +934,14 @@ pub fn analyze(
             try addDefines(builder, evidence_node, name, index);
             definitions += 1;
             try local_types.append(gpa, .{ .name = name, .index = index, .is_class = true });
-            try classes.append(gpa, .{ .index = index, .name = name, .decl = decl, .body = body_node });
+            try classes.append(gpa, .{
+                .index = index,
+                .name = name,
+                .decl = decl,
+                .body = body_node,
+                .is_abstract = is_abstract,
+                .decorated = decorated,
+            });
             try type_owners.append(gpa, .{ .index = index, .kind = .class_decl, .node = decl });
             continue;
         }
@@ -965,20 +1072,99 @@ pub fn analyze(
         }
     }
 
+    // Allocate one ClassThisInfo per covered class after `classes` is complete
+    // so pointers stored in CallableWork stay stable.
+    const class_infos = try gpa.alloc(ClassThisInfo, classes.items.len);
+    for (class_infos) |*info| info.* = .{};
+    defer {
+        for (class_infos) |*info| info.deinit(gpa);
+        gpa.free(class_infos);
+    }
+
     // Class direct methods come after top-level declarations for stable batch order.
-    for (classes.items) |cls| {
+    for (classes.items, class_infos) |cls, *cls_info| {
+        if (cls.is_abstract) {
+            cls_info.noteIneligible("same-class `this` calls in `abstract` classes are not resolved");
+        } else if (cls.decorated) {
+            cls_info.noteIneligible("same-class `this` calls in decorated classes are not resolved");
+        } else if (scan.valueCount(cls.name) != 1) {
+            cls_info.noteIneligible("the enclosing class name is bound more than once in module value scope");
+        } else if (scan.isReassigned(cls.name)) {
+            cls_info.noteIneligible("the enclosing class binding is reassigned in this source unit");
+        } else if (classHasExtends(cls.decl)) {
+            cls_info.noteIneligible("same-class `this` calls in classes with an `extends` superclass are not resolved");
+        }
+
         const container_path = try builder.dupeSlice(&.{cls.name});
         var impl_methods: std.ArrayList(MethodKey) = .empty;
         defer impl_methods.deinit(gpa);
         try collectImplMethods(gpa, cls.body, source, &impl_methods);
 
+        var pending_decorator = false;
         var members = cls.body.namedChildren();
         while (members.next()) |member| {
             const mkind = member.kind();
             if (isComment(mkind)) continue;
 
+            // In tree-sitter-typescript, member decorators are direct siblings
+            // inside `class_body` immediately preceding the decorated member.
+            if (std.mem.eql(u8, mkind, "decorator")) {
+                pending_decorator = true;
+                try uncovered.note(gpa, mkind, .class_member);
+                continue;
+            }
+            const member_decorated = pending_decorator or hasNamedChildKind(member, "decorator");
+            pending_decorator = false;
+
+            if (std.mem.eql(u8, mkind, "class_static_block")) {
+                cls_info.noteIneligible("same-class `this` calls in classes with a `static` initialization block are not resolved");
+                try uncovered.note(gpa, mkind, .class_member);
+                continue;
+            }
+
+            if (std.mem.eql(u8, mkind, "public_field_definition")) {
+                if (member.childByFieldName("name")) |name_node| {
+                    if (std.mem.eql(u8, name_node.kind(), "computed_property_name")) {
+                        cls_info.noteIneligible("same-class `this` calls in classes with computed member names are not resolved");
+                    } else if (plainMemberName(name_node, source)) |mname| {
+                        const rec = try cls_info.entryPtr(gpa, mname);
+                        rec.has_field_or_param_prop = true;
+                    }
+                }
+                try uncovered.note(gpa, mkind, .class_member);
+                continue;
+            }
+
+            if (std.mem.eql(u8, mkind, "abstract_method_signature")) {
+                if (member.childByFieldName("name")) |name_node| {
+                    if (std.mem.eql(u8, name_node.kind(), "computed_property_name")) {
+                        cls_info.noteIneligible("same-class `this` calls in classes with computed member names are not resolved");
+                    } else if (plainMemberName(name_node, source)) |mname| {
+                        const rec = try cls_info.entryPtr(gpa, mname);
+                        rec.has_other_competing = true;
+                    }
+                }
+                try uncovered.note(gpa, mkind, .class_member);
+                continue;
+            }
+
             if (std.mem.eql(u8, mkind, "method_signature")) {
-                if (methodSignatureMatchesImpl(member, source, impl_methods.items)) continue;
+                const is_static_sig = hasAnonymousToken(member, "static");
+                const acc_sig = accessibilityModifier(member, source);
+                const sig_is_private = acc_sig != null and std.mem.eql(u8, acc_sig.?, "private");
+                const sig_has_this = hasExplicitThisParameter(member, source);
+                const matches_impl = methodSignatureMatchesImpl(member, source, impl_methods.items);
+                if (member.childByFieldName("name")) |name_node| {
+                    if (std.mem.eql(u8, name_node.kind(), "computed_property_name")) {
+                        cls_info.noteIneligible("same-class `this` calls in classes with computed member names are not resolved");
+                    } else if (plainMemberName(name_node, source)) |mname| {
+                        if (!matches_impl or !sig_is_private or is_static_sig or member_decorated or sig_has_this) {
+                            const rec = try cls_info.entryPtr(gpa, mname);
+                            rec.has_other_competing = true;
+                        }
+                    }
+                }
+                if (matches_impl) continue;
                 try uncovered.note(gpa, mkind, .class_member);
                 continue;
             }
@@ -989,6 +1175,14 @@ pub fn analyze(
             }
 
             if (hasAnonymousToken(member, "get") or hasAnonymousToken(member, "set")) {
+                if (member.childByFieldName("name")) |name_node| {
+                    if (std.mem.eql(u8, name_node.kind(), "computed_property_name")) {
+                        cls_info.noteIneligible("same-class `this` calls in classes with computed member names are not resolved");
+                    } else if (plainMemberName(name_node, source)) |mname| {
+                        const rec = try cls_info.entryPtr(gpa, mname);
+                        rec.has_accessor = true;
+                    }
+                }
                 try uncovered.note(gpa, "method_accessor", .class_member);
                 continue;
             }
@@ -997,18 +1191,32 @@ pub fn analyze(
                 try uncovered.note(gpa, "method_definition", .class_member);
                 continue;
             };
+            if (std.mem.eql(u8, name_node.kind(), "computed_property_name")) {
+                cls_info.noteIneligible("same-class `this` calls in classes with computed member names are not resolved");
+                try uncovered.note(gpa, name_node.kind(), .class_member);
+                continue;
+            }
             if (!std.mem.eql(u8, name_node.kind(), "property_identifier")) {
                 try uncovered.note(gpa, name_node.kind(), .class_member);
                 continue;
             }
             const raw_name = name_node.text(source);
             if (std.mem.eql(u8, raw_name, "constructor")) {
+                try collectConstructorParamProperties(gpa, member, source, cls_info);
                 try uncovered.note(gpa, "constructor", .class_member);
                 continue;
             }
             const is_static = hasAnonymousToken(member, "static");
+            const acc = accessibilityModifier(member, source);
+            const has_this_param = hasExplicitThisParameter(member, source);
             if (member.childByFieldName("body") == null) {
-                if (hasMethodImpl(impl_methods.items, raw_name, is_static)) continue;
+                const matches_impl = hasMethodImpl(impl_methods.items, raw_name, is_static);
+                const sig_is_private = acc != null and std.mem.eql(u8, acc.?, "private");
+                if (!matches_impl or !sig_is_private or is_static or member_decorated or has_this_param) {
+                    const rec = try cls_info.entryPtr(gpa, raw_name);
+                    rec.has_other_competing = true;
+                }
+                if (matches_impl) continue;
                 try uncovered.note(gpa, "method_signature", .class_member);
                 continue;
             }
@@ -1016,11 +1224,14 @@ pub fn analyze(
             const name = try builder.dupe(raw_name);
             const is_async = hasAnonymousToken(member, "async");
             const is_gen = hasAnonymousToken(member, "*");
-            const decorated = hasNamedChildKind(member, "decorator");
-            var labels_buf: [5]model.ExtensionLabel = undefined;
+            var labels_buf: [6]model.ExtensionLabel = undefined;
             var n: usize = 0;
             labels_buf[n] = .{ .key = "typescript.construct", .value = "method" };
             n += 1;
+            if (acc) |access| {
+                labels_buf[n] = .{ .key = "typescript.accessibility", .value = try builder.dupe(access) };
+                n += 1;
+            }
             if (is_static) {
                 labels_buf[n] = .{ .key = "typescript.static", .value = "true" };
                 n += 1;
@@ -1033,7 +1244,7 @@ pub fn analyze(
                 labels_buf[n] = .{ .key = "typescript.generator", .value = "true" };
                 n += 1;
             }
-            if (decorated) {
+            if (member_decorated) {
                 labels_buf[n] = .{ .key = "typescript.decorated", .value = "true" };
                 n += 1;
             }
@@ -1057,10 +1268,28 @@ pub fn analyze(
                 } },
             });
             definitions += 1;
+            const rec = try cls_info.entryPtr(gpa, raw_name);
+            rec.ordinary_method_count += 1;
+            rec.method_entity_index = index;
+            rec.method_is_private = acc != null and std.mem.eql(u8, acc.?, "private");
+            rec.method_is_static = is_static;
+            rec.method_decorated = member_decorated;
+            rec.method_has_this_param = has_this_param;
+
+            const caller_ineligible: ?[]const u8 = if (is_static)
+                "same-class `this` calls inside `static` methods are not resolved"
+            else if (member_decorated)
+                "same-class `this` calls inside decorated methods are not resolved"
+            else if (has_this_param)
+                "same-class `this` calls inside methods with an explicit `this` parameter are not resolved"
+            else
+                null;
             try callables.append(gpa, .{
                 .index = index,
                 .node = member,
                 .enclosing_class = cls.decl,
+                .enclosing_class_info = cls_info,
+                .caller_this_ineligible_reason = caller_ineligible,
             });
         }
     }
@@ -1083,6 +1312,7 @@ pub fn analyze(
         try analyzeCallableTypeReferences(gpa, builder, type_ctx, callable);
         try analyzeCallableBodyCalls(
             gpa,
+            decode_alloc,
             builder,
             source,
             &scan,
@@ -1554,6 +1784,7 @@ fn addUnresolvedRef(
 
 fn analyzeCallableBodyCalls(
     gpa: Allocator,
+    decode_alloc: Allocator,
     builder: *contract.BatchBuilder,
     source: []const u8,
     scan: *const TopScan,
@@ -1582,6 +1813,7 @@ fn analyzeCallableBodyCalls(
     if (local_too_deep) too_deep.* = true;
 
     const call_ctx: CallScope = .{
+        .decode_alloc = decode_alloc,
         .source = source,
         .scan = scan,
         .local_callables = local_callables,
@@ -1589,6 +1821,8 @@ fn analyzeCallableBodyCalls(
         .context = context,
         .locals = locals.items,
         .tainted = scan.has_with_or_eval or local_tainted or local_too_deep,
+        .this_class = callable.enclosing_class_info,
+        .this_ineligible_reason = callable.caller_this_ineligible_reason,
     };
 
     if (callable.node.childByFieldName("parameters")) |params| {
@@ -1714,6 +1948,7 @@ fn collectLocalsInSubtree(
 }
 
 const CallScope = struct {
+    decode_alloc: Allocator,
     source: []const u8,
     scan: *const TopScan,
     local_callables: []const LocalTarget,
@@ -1721,6 +1956,8 @@ const CallScope = struct {
     context: Context,
     locals: []const []const u8,
     tainted: bool,
+    this_class: ?*const ClassThisInfo = null,
+    this_ineligible_reason: ?[]const u8 = null,
 };
 
 fn walkParameterDefaultCalls(
@@ -1779,12 +2016,27 @@ fn walkCallsInSubtree(
         try recordJsxInvocation(builder, call_ctx.source, caller_index, node);
     }
 
+    var child_ctx = call_ctx;
+    // Nested functions, generators, and object-literal methods introduce an
+    // independent `this` binding; ordinary arrow functions inherit lexical
+    // `this` unless they carry an explicit `this` parameter (ADR 034 Rule 5).
+    if (std.mem.eql(u8, kind, "function_expression") or
+        std.mem.eql(u8, kind, "function_declaration") or
+        std.mem.eql(u8, kind, "generator_function") or
+        std.mem.eql(u8, kind, "generator_function_declaration") or
+        std.mem.eql(u8, kind, "method_definition") or
+        (std.mem.eql(u8, kind, "arrow_function") and hasExplicitThisParameter(node, call_ctx.source)))
+    {
+        child_ctx.this_class = null;
+        child_ctx.this_ineligible_reason = "lexical `this` is rebound by an enclosing nested function or object-literal method";
+    }
+
     var children = node.namedChildren();
     while (children.next()) |child| {
         try walkCallsInSubtree(
             gpa,
             builder,
-            call_ctx,
+            child_ctx,
             caller_index,
             child,
             uncovered,
@@ -1958,6 +2210,57 @@ fn recordCallExpression(
                                 }
                                 try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "the namespace import alias is bound more than once in module value scope");
                                 return;
+                            }
+                        }
+                        const unwrapped_obj = unwrapParens(obj);
+                        if (std.mem.eql(u8, unwrapped_obj.kind(), "super")) {
+                            try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "calls through `super` are not resolved");
+                            return;
+                        }
+                        if (std.mem.eql(u8, unwrapped_obj.kind(), "this")) {
+                            if (call_ctx.tainted) {
+                                try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "the unit or enclosing callable uses `with`, direct `eval`, or exceeds traversal depth");
+                                return;
+                            }
+                            if (call_ctx.this_ineligible_reason) |why| {
+                                try addUnresolvedCall(builder, caller_index, call_node, source, name, null, why);
+                                return;
+                            }
+                            const cls_info = call_ctx.this_class orelse {
+                                try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "`this` call is outside a covered class instance method");
+                                return;
+                            };
+                            if (cls_info.ineligible_reason) |why| {
+                                try addUnresolvedCall(builder, caller_index, call_node, source, name, null, why);
+                                return;
+                            }
+                            if (call_ctx.scan.has_dynamic_this_mutation) {
+                                try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "dynamic mutation of `this` or a prototype was observed in this source unit");
+                                return;
+                            }
+                            const decoded_prop = try decodeJsIdentifier(call_ctx.decode_alloc, raw_prop);
+                            if (call_ctx.scan.mutated_properties.contains(decoded_prop)) {
+                                try addUnresolvedCall(builder, caller_index, call_node, source, name, null, "reassignment, update, or deletion of this member property was observed in this source unit");
+                                return;
+                            }
+                            switch (cls_info.lookupPrivateTarget(decoded_prop)) {
+                                .eligible => |target_index| {
+                                    const written = try builder.dupe(fn_node.text(source));
+                                    try builder.addRelationship(.{
+                                        .kind = .calls,
+                                        .source = .{ .entity = caller_index },
+                                        .target = .{ .local = target_index },
+                                        .evidence = evidenceOf(builder, call_node, written),
+                                        .resolution = .{ .fact = .{
+                                            .method = "same-class private instance method call through lexical this",
+                                        } },
+                                    });
+                                    return;
+                                },
+                                .ineligible => |why| {
+                                    try addUnresolvedCall(builder, caller_index, call_node, source, name, null, why);
+                                    return;
+                                },
                             }
                         }
                     }
@@ -2358,6 +2661,792 @@ fn methodSignatureMatchesImpl(sig: ts.Node, source: []const u8, list: []const Me
     const name_node = sig.childByFieldName("name") orelse return false;
     if (!std.mem.eql(u8, name_node.kind(), "property_identifier")) return false;
     return hasMethodImpl(list, name_node.text(source), hasAnonymousToken(sig, "static"));
+}
+
+fn classHasExtends(cls_decl: ts.Node) bool {
+    var children = cls_decl.namedChildren();
+    while (children.next()) |child| {
+        if (!std.mem.eql(u8, child.kind(), "class_heritage")) continue;
+        if (hasNamedChildKind(child, "extends_clause")) return true;
+    }
+    return false;
+}
+
+fn accessibilityModifier(node: ts.Node, source: []const u8) ?[]const u8 {
+    var children = node.namedChildren();
+    while (children.next()) |child| {
+        if (std.mem.eql(u8, child.kind(), "accessibility_modifier")) {
+            return child.text(source);
+        }
+    }
+    return null;
+}
+
+fn hasExplicitThisParameter(fn_node: ts.Node, source: []const u8) bool {
+    const params = fn_node.childByFieldName("parameters") orelse return false;
+    var list = params.namedChildren();
+    while (list.next()) |param| {
+        const pkind = param.kind();
+        if (!std.mem.eql(u8, pkind, "required_parameter") and !std.mem.eql(u8, pkind, "optional_parameter")) continue;
+        if (param.childByFieldName("pattern")) |pat| {
+            if (std.mem.eql(u8, pat.kind(), "this") or (std.mem.eql(u8, pat.kind(), "identifier") and std.mem.eql(u8, pat.text(source), "this"))) {
+                return true;
+            }
+        }
+        if (param.childByFieldName("name")) |name_node| {
+            if (std.mem.eql(u8, name_node.kind(), "this") or (std.mem.eql(u8, name_node.kind(), "identifier") and std.mem.eql(u8, name_node.text(source), "this"))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn plainMemberName(name_node: ts.Node, source: []const u8) ?[]const u8 {
+    const kind = name_node.kind();
+    if (std.mem.eql(u8, kind, "property_identifier")) return name_node.text(source);
+    if (std.mem.eql(u8, kind, "string")) return plainStringLiteral(name_node, source);
+    return null;
+}
+
+fn collectConstructorParamProperties(
+    gpa: Allocator,
+    ctor_node: ts.Node,
+    source: []const u8,
+    cls_info: *ClassThisInfo,
+) Allocator.Error!void {
+    const params = ctor_node.childByFieldName("parameters") orelse return;
+    var list = params.namedChildren();
+    while (list.next()) |param| {
+        const pkind = param.kind();
+        if (!std.mem.eql(u8, pkind, "required_parameter") and !std.mem.eql(u8, pkind, "optional_parameter")) continue;
+        const is_param_prop = accessibilityModifier(param, source) != null or hasAnonymousToken(param, "readonly");
+        if (!is_param_prop) continue;
+        var names: std.ArrayList([]const u8) = .empty;
+        defer names.deinit(gpa);
+        if (param.childByFieldName("pattern")) |pat| {
+            try collectPatternIdentifiers(gpa, pat, source, &names);
+        } else if (param.childByFieldName("name")) |name_node| {
+            try collectPatternIdentifiers(gpa, name_node, source, &names);
+        }
+        for (names.items) |prop_name| {
+            const rec = try cls_info.entryPtr(gpa, prop_name);
+            rec.has_field_or_param_prop = true;
+        }
+    }
+}
+
+fn unwrapParens(node: ts.Node) ts.Node {
+    var cur = node;
+    while (std.mem.eql(u8, cur.kind(), "parenthesized_expression")) {
+        if (cur.childByFieldName("type") != null) break;
+        if (cur.namedChildCount() != 1) break;
+        const inner = cur.namedChild(0) orelse break;
+        cur = inner;
+    }
+    return cur;
+}
+
+fn unwrapMutationTarget(node: ts.Node) ts.Node {
+    var cur = node;
+    while (true) {
+        const k = cur.kind();
+        if (std.mem.eql(u8, k, "parenthesized_expression")) {
+            if (cur.namedChildCount() != 1) break;
+            cur = cur.namedChild(0) orelse break;
+        } else if (std.mem.eql(u8, k, "non_null_expression") or
+            std.mem.eql(u8, k, "as_expression") or
+            std.mem.eql(u8, k, "satisfies_expression"))
+        {
+            cur = cur.namedChild(0) orelse break;
+        } else {
+            break;
+        }
+    }
+    return cur;
+}
+
+/// Decodes ECMAScript `\uXXXX` and `\u{...}` escapes inside an identifier so
+/// `self` and `s\u0065lf` compare equal. Returns `raw` directly without
+/// allocating when it contains no backslash.
+fn decodeJsIdentifier(arena: Allocator, raw: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.indexOfScalar(u8, raw, '\\') == null) return raw;
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < raw.len) {
+        if (raw[i] == '\\' and i + 1 < raw.len and raw[i + 1] == 'u') {
+            if (i + 2 < raw.len and raw[i + 2] == '{') {
+                if (std.mem.indexOfScalarPos(u8, raw, i + 3, '}')) |close_idx| {
+                    const hex = raw[i + 3 .. close_idx];
+                    if (hex.len > 0) {
+                        if (std.fmt.parseInt(u21, hex, 16)) |cp| {
+                            if (cp <= 0x10FFFF and !(cp >= 0xD800 and cp <= 0xDFFF)) {
+                                var utf8_buf: [4]u8 = undefined;
+                                if (std.unicode.utf8Encode(cp, &utf8_buf)) |len| {
+                                    try out.appendSlice(arena, utf8_buf[0..len]);
+                                    i = close_idx + 1;
+                                    continue;
+                                } else |_| {}
+                            }
+                        } else |_| {}
+                    }
+                }
+            } else if (i + 6 <= raw.len) {
+                const hex = raw[i + 2 .. i + 6];
+                if (std.fmt.parseInt(u21, hex, 16)) |cp| {
+                    if (!(cp >= 0xD800 and cp <= 0xDFFF)) {
+                        var utf8_buf: [4]u8 = undefined;
+                        if (std.unicode.utf8Encode(cp, &utf8_buf)) |len| {
+                            try out.appendSlice(arena, utf8_buf[0..len]);
+                            i += 6;
+                            continue;
+                        } else |_| {}
+                    }
+                } else |_| {}
+            }
+        }
+        try out.append(arena, raw[i]);
+        i += 1;
+    }
+    return out.items;
+}
+
+const BindingKey = struct {
+    scope_start: u32,
+    scope_end: u32,
+    name: []const u8,
+};
+
+const BindingKeyContext = struct {
+    pub fn hash(_: @This(), k: BindingKey) u64 {
+        var hasher = std.hash.Wyhash.init(0);
+        hasher.update(std.mem.asBytes(&k.scope_start));
+        hasher.update(std.mem.asBytes(&k.scope_end));
+        hasher.update(k.name);
+        return hasher.final();
+    }
+
+    pub fn eql(_: @This(), a: BindingKey, b: BindingKey) bool {
+        return a.scope_start == b.scope_start and
+            a.scope_end == b.scope_end and
+            std.mem.eql(u8, a.name, b.name);
+    }
+};
+
+const AliasSet = std.HashMapUnmanaged(BindingKey, void, BindingKeyContext, std.hash_map.default_max_load_percentage);
+
+fn lookupBindingKey(stack: []const BindingKey, name: []const u8) ?BindingKey {
+    var i = stack.len;
+    while (i > 0) {
+        i -= 1;
+        if (std.mem.eql(u8, stack[i].name, name)) return stack[i];
+    }
+    return null;
+}
+
+fn isPrototypeOrThis(
+    decode_alloc: Allocator,
+    node: ts.Node,
+    source: []const u8,
+    scope_stack: []const BindingKey,
+    this_aliases: *const AliasSet,
+) Allocator.Error!bool {
+    const unwrapped = unwrapMutationTarget(node);
+    const k = unwrapped.kind();
+    if (std.mem.eql(u8, k, "this")) return true;
+    if (std.mem.eql(u8, k, "identifier")) {
+        const decoded = try decodeJsIdentifier(decode_alloc, unwrapped.text(source));
+        const key = lookupBindingKey(scope_stack, decoded) orelse return false;
+        return this_aliases.contains(key);
+    }
+    if (std.mem.eql(u8, k, "member_expression")) {
+        if (unwrapped.childByFieldName("property")) |prop| {
+            if (std.mem.eql(u8, prop.kind(), "property_identifier")) {
+                const decoded_prop = try decodeJsIdentifier(decode_alloc, prop.text(source));
+                if (std.mem.eql(u8, decoded_prop, "prototype")) return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn isDynamicObjectMutationCall(
+    decode_alloc: Allocator,
+    call_node: ts.Node,
+    source: []const u8,
+    scope_stack: []const BindingKey,
+    this_aliases: *const AliasSet,
+) Allocator.Error!bool {
+    const raw_fn = call_node.childByFieldName("function") orelse return false;
+    const fn_node = unwrapMutationTarget(raw_fn);
+    if (!std.mem.eql(u8, fn_node.kind(), "member_expression")) return false;
+    const raw_obj = fn_node.childByFieldName("object") orelse return false;
+    const obj = unwrapMutationTarget(raw_obj);
+    const prop = fn_node.childByFieldName("property") orelse return false;
+    if (!std.mem.eql(u8, obj.kind(), "identifier") or !std.mem.eql(u8, prop.kind(), "property_identifier")) return false;
+    const obj_name = try decodeJsIdentifier(decode_alloc, obj.text(source));
+    const prop_name = try decodeJsIdentifier(decode_alloc, prop.text(source));
+    const matches = (std.mem.eql(u8, obj_name, "Object") and
+        (std.mem.eql(u8, prop_name, "assign") or
+            std.mem.eql(u8, prop_name, "defineProperty") or
+            std.mem.eql(u8, prop_name, "defineProperties"))) or
+        (std.mem.eql(u8, obj_name, "Reflect") and
+            (std.mem.eql(u8, prop_name, "set") or
+                std.mem.eql(u8, prop_name, "defineProperty") or
+                std.mem.eql(u8, prop_name, "deleteProperty")));
+    if (!matches) return false;
+    const args = call_node.childByFieldName("arguments") orelse return false;
+    var list = args.namedChildren();
+    while (list.next()) |arg| {
+        if (isComment(arg.kind())) continue;
+        return try isPrototypeOrThis(decode_alloc, arg, source, scope_stack, this_aliases);
+    }
+    return false;
+}
+
+const MutWalkFrame = union(enum) {
+    enter: ts.Node,
+    exit_block: usize,
+    exit_fn: struct { prev_len: usize, prev_rebound: bool },
+};
+
+const MutWalkMode = enum {
+    collect_aliases,
+    collect_mutations,
+};
+
+fn pushChildrenReversed(
+    gpa: Allocator,
+    frames: *std.ArrayList(MutWalkFrame),
+    node: ts.Node,
+) Allocator.Error!void {
+    const count = node.namedChildCount();
+    var i: u32 = count;
+    while (i > 0) {
+        i -= 1;
+        if (node.namedChild(i)) |child| {
+            try frames.append(gpa, .{ .enter = child });
+        }
+    }
+}
+
+fn pushDecodedPatternBindings(
+    gpa: Allocator,
+    decode_alloc: Allocator,
+    pattern: ts.Node,
+    source: []const u8,
+    scope_stack: *std.ArrayList(BindingKey),
+    scope_start: u32,
+    scope_end: u32,
+) Allocator.Error!void {
+    var names: std.ArrayList([]const u8) = .empty;
+    defer names.deinit(gpa);
+    try collectPatternIdentifiers(gpa, pattern, source, &names);
+    for (names.items) |raw_name| {
+        const decoded = try decodeJsIdentifier(decode_alloc, raw_name);
+        try scope_stack.append(gpa, .{
+            .scope_start = scope_start,
+            .scope_end = scope_end,
+            .name = decoded,
+        });
+    }
+}
+
+fn pushLexicalDeclarationBindings(
+    gpa: Allocator,
+    decode_alloc: Allocator,
+    raw_stmt: ts.Node,
+    source: []const u8,
+    scope_stack: *std.ArrayList(BindingKey),
+    scope_start: u32,
+    scope_end: u32,
+) Allocator.Error!void {
+    const decl_stmt = if (std.mem.eql(u8, raw_stmt.kind(), "export_statement"))
+        raw_stmt.childByFieldName("declaration") orelse return
+    else
+        raw_stmt;
+    const dkind = decl_stmt.kind();
+    if (std.mem.eql(u8, dkind, "lexical_declaration")) {
+        var decls = decl_stmt.namedChildren();
+        while (decls.next()) |declarator| {
+            if (!std.mem.eql(u8, declarator.kind(), "variable_declarator")) continue;
+            const name_node = declarator.childByFieldName("name") orelse continue;
+            if (std.mem.eql(u8, name_node.kind(), "identifier")) {
+                const decoded = try decodeJsIdentifier(decode_alloc, name_node.text(source));
+                try scope_stack.append(gpa, .{
+                    .scope_start = scope_start,
+                    .scope_end = scope_end,
+                    .name = decoded,
+                });
+            } else {
+                try pushDecodedPatternBindings(gpa, decode_alloc, name_node, source, scope_stack, scope_start, scope_end);
+            }
+        }
+    } else if (std.mem.eql(u8, dkind, "function_declaration") or
+        std.mem.eql(u8, dkind, "generator_function_declaration") or
+        std.mem.eql(u8, dkind, "class_declaration") or
+        std.mem.eql(u8, dkind, "abstract_class_declaration"))
+    {
+        if (decl_stmt.childByFieldName("name")) |name_node| {
+            const decoded = try decodeJsIdentifier(decode_alloc, name_node.text(source));
+            try scope_stack.append(gpa, .{
+                .scope_start = scope_start,
+                .scope_end = scope_end,
+                .name = decoded,
+            });
+        }
+    }
+}
+
+fn isVarHoistBoundary(kind: []const u8) bool {
+    return std.mem.eql(u8, kind, "method_definition") or
+        std.mem.eql(u8, kind, "arrow_function") or
+        std.mem.eql(u8, kind, "function_expression") or
+        std.mem.eql(u8, kind, "function_declaration") or
+        std.mem.eql(u8, kind, "generator_function") or
+        std.mem.eql(u8, kind, "generator_function_declaration") or
+        std.mem.eql(u8, kind, "class") or
+        std.mem.eql(u8, kind, "class_declaration") or
+        std.mem.eql(u8, kind, "abstract_class_declaration") or
+        std.mem.eql(u8, kind, "class_static_block");
+}
+
+fn preScanHoistedVars(
+    gpa: Allocator,
+    decode_alloc: Allocator,
+    container: ts.Node,
+    source: []const u8,
+    scope_stack: *std.ArrayList(BindingKey),
+    fn_start: u32,
+    fn_end: u32,
+) Allocator.Error!void {
+    var stack: std.ArrayList(ts.Node) = .empty;
+    defer stack.deinit(gpa);
+    const top_count = container.namedChildCount();
+    var i: u32 = top_count;
+    while (i > 0) {
+        i -= 1;
+        if (container.namedChild(i)) |child| try stack.append(gpa, child);
+    }
+
+    while (stack.pop()) |node| {
+        const kind = node.kind();
+        if (isTypeOnlySubtree(kind) or isVarHoistBoundary(kind)) continue;
+        if (std.mem.eql(u8, kind, "variable_declaration")) {
+            var decls = node.namedChildren();
+            while (decls.next()) |declarator| {
+                if (!std.mem.eql(u8, declarator.kind(), "variable_declarator")) continue;
+                const name_node = declarator.childByFieldName("name") orelse continue;
+                try pushDecodedPatternBindings(gpa, decode_alloc, name_node, source, scope_stack, fn_start, fn_end);
+            }
+            continue;
+        }
+        if (std.mem.eql(u8, kind, "for_in_statement") and hasAnonymousToken(node, "var")) {
+            if (node.childByFieldName("left")) |left| {
+                try pushDecodedPatternBindings(gpa, decode_alloc, left, source, scope_stack, fn_start, fn_end);
+            }
+            if (node.childByFieldName("body")) |body| {
+                try stack.append(gpa, body);
+            }
+            continue;
+        }
+        const count = node.namedChildCount();
+        var j: u32 = count;
+        while (j > 0) {
+            j -= 1;
+            if (node.namedChild(j)) |child| try stack.append(gpa, child);
+        }
+    }
+}
+
+fn pushCallableParamBindings(
+    gpa: Allocator,
+    decode_alloc: Allocator,
+    callable_node: ts.Node,
+    source: []const u8,
+    scope_stack: *std.ArrayList(BindingKey),
+    scope_start: u32,
+    scope_end: u32,
+    allow_this_default: bool,
+    this_aliases_opt: ?*AliasSet,
+) Allocator.Error!void {
+    if (callable_node.childByFieldName("parameter")) |single| {
+        try pushDecodedPatternBindings(gpa, decode_alloc, single, source, scope_stack, scope_start, scope_end);
+    }
+    if (callable_node.childByFieldName("parameters")) |params| {
+        var list = params.namedChildren();
+        while (list.next()) |param| {
+            const pkind = param.kind();
+            if (std.mem.eql(u8, pkind, "required_parameter") or std.mem.eql(u8, pkind, "optional_parameter")) {
+                if (param.childByFieldName("pattern")) |pat| {
+                    if (std.mem.eql(u8, pat.kind(), "identifier")) {
+                        const decoded = try decodeJsIdentifier(decode_alloc, pat.text(source));
+                        const key: BindingKey = .{
+                            .scope_start = scope_start,
+                            .scope_end = scope_end,
+                            .name = decoded,
+                        };
+                        try scope_stack.append(gpa, key);
+                        if (this_aliases_opt) |this_aliases| {
+                            if (allow_this_default) {
+                                if (param.childByFieldName("value")) |val| {
+                                    if (std.mem.eql(u8, unwrapMutationTarget(val).kind(), "this")) {
+                                        try this_aliases.put(gpa, key, {});
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        try pushDecodedPatternBindings(gpa, decode_alloc, pat, source, scope_stack, scope_start, scope_end);
+                    }
+                }
+            } else if (std.mem.eql(u8, pkind, "rest_pattern")) {
+                try pushDecodedPatternBindings(gpa, decode_alloc, param, source, scope_stack, scope_start, scope_end);
+            }
+        }
+    }
+}
+
+fn markDirectThisAlias(
+    gpa: Allocator,
+    decode_alloc: Allocator,
+    source: []const u8,
+    scope_stack: []const BindingKey,
+    this_aliases: *AliasSet,
+    target_node: ts.Node,
+    value_node: ts.Node,
+) Allocator.Error!void {
+    const unwrapped_target = unwrapMutationTarget(target_node);
+    if (!std.mem.eql(u8, unwrapped_target.kind(), "identifier")) return;
+    if (!std.mem.eql(u8, unwrapMutationTarget(value_node).kind(), "this")) return;
+    const decoded = try decodeJsIdentifier(decode_alloc, unwrapped_target.text(source));
+    const key = lookupBindingKey(scope_stack, decoded) orelse return;
+    try this_aliases.put(gpa, key, {});
+}
+
+fn walkPropertyMutations(
+    gpa: Allocator,
+    decode_alloc: Allocator,
+    root: ts.Node,
+    source: []const u8,
+    scan: *TopScan,
+    this_aliases: *AliasSet,
+    mode: MutWalkMode,
+) Allocator.Error!void {
+    var scope_stack: std.ArrayList(BindingKey) = .empty;
+    defer scope_stack.deinit(gpa);
+    var this_rebound = true;
+
+    const root_range = root.range();
+    var top_stmts = root.namedChildren();
+    while (top_stmts.next()) |stmt| {
+        try pushLexicalDeclarationBindings(gpa, decode_alloc, stmt, source, &scope_stack, root_range.start_byte, root_range.end_byte);
+    }
+    try preScanHoistedVars(gpa, decode_alloc, root, source, &scope_stack, root_range.start_byte, root_range.end_byte);
+
+    var frames: std.ArrayList(MutWalkFrame) = .empty;
+    defer frames.deinit(gpa);
+    try pushChildrenReversed(gpa, &frames, root);
+
+    while (frames.pop()) |frame| {
+        switch (frame) {
+            .exit_block => |prev_len| {
+                scope_stack.shrinkRetainingCapacity(prev_len);
+            },
+            .exit_fn => |saved| {
+                scope_stack.shrinkRetainingCapacity(saved.prev_len);
+                this_rebound = saved.prev_rebound;
+            },
+            .enter => |node| {
+                const kind = node.kind();
+                if (isTypeOnlySubtree(kind)) continue;
+                const nr = node.range();
+
+                if (std.mem.eql(u8, kind, "method_definition")) {
+                    try frames.append(gpa, .{ .exit_fn = .{
+                        .prev_len = scope_stack.items.len,
+                        .prev_rebound = this_rebound,
+                    } });
+                    this_rebound = false;
+                    try pushCallableParamBindings(
+                        gpa,
+                        decode_alloc,
+                        node,
+                        source,
+                        &scope_stack,
+                        nr.start_byte,
+                        nr.end_byte,
+                        !this_rebound,
+                        if (mode == .collect_aliases) this_aliases else null,
+                    );
+                    if (node.childByFieldName("body")) |body| {
+                        try preScanHoistedVars(gpa, decode_alloc, body, source, &scope_stack, nr.start_byte, nr.end_byte);
+                        try frames.append(gpa, .{ .enter = body });
+                    }
+                    if (node.childByFieldName("parameters")) |params| try frames.append(gpa, .{ .enter = params });
+                    continue;
+                }
+
+                if (std.mem.eql(u8, kind, "public_field_definition") and !hasAnonymousToken(node, "static")) {
+                    try frames.append(gpa, .{ .exit_fn = .{
+                        .prev_len = scope_stack.items.len,
+                        .prev_rebound = this_rebound,
+                    } });
+                    this_rebound = false;
+                    try pushChildrenReversed(gpa, &frames, node);
+                    continue;
+                }
+
+                if (std.mem.eql(u8, kind, "arrow_function")) {
+                    try frames.append(gpa, .{ .exit_fn = .{
+                        .prev_len = scope_stack.items.len,
+                        .prev_rebound = this_rebound,
+                    } });
+                    if (hasExplicitThisParameter(node, source)) this_rebound = true;
+                    try pushCallableParamBindings(
+                        gpa,
+                        decode_alloc,
+                        node,
+                        source,
+                        &scope_stack,
+                        nr.start_byte,
+                        nr.end_byte,
+                        !this_rebound,
+                        if (mode == .collect_aliases) this_aliases else null,
+                    );
+                    if (node.childByFieldName("body")) |body| {
+                        try preScanHoistedVars(gpa, decode_alloc, body, source, &scope_stack, nr.start_byte, nr.end_byte);
+                    }
+                    try pushChildrenReversed(gpa, &frames, node);
+                    continue;
+                }
+
+                if (std.mem.eql(u8, kind, "function_expression") or
+                    std.mem.eql(u8, kind, "function_declaration") or
+                    std.mem.eql(u8, kind, "generator_function") or
+                    std.mem.eql(u8, kind, "generator_function_declaration"))
+                {
+                    try frames.append(gpa, .{ .exit_fn = .{
+                        .prev_len = scope_stack.items.len,
+                        .prev_rebound = this_rebound,
+                    } });
+                    this_rebound = true;
+                    if (node.childByFieldName("name")) |name_node| {
+                        const decoded = try decodeJsIdentifier(decode_alloc, name_node.text(source));
+                        try scope_stack.append(gpa, .{
+                            .scope_start = nr.start_byte,
+                            .scope_end = nr.end_byte,
+                            .name = decoded,
+                        });
+                    }
+                    try pushCallableParamBindings(gpa, decode_alloc, node, source, &scope_stack, nr.start_byte, nr.end_byte, false, null);
+                    if (node.childByFieldName("body")) |body| {
+                        try preScanHoistedVars(gpa, decode_alloc, body, source, &scope_stack, nr.start_byte, nr.end_byte);
+                    }
+                    try pushChildrenReversed(gpa, &frames, node);
+                    continue;
+                }
+
+                if (std.mem.eql(u8, kind, "class") or
+                    std.mem.eql(u8, kind, "class_declaration") or
+                    std.mem.eql(u8, kind, "abstract_class_declaration") or
+                    std.mem.eql(u8, kind, "class_static_block"))
+                {
+                    try frames.append(gpa, .{ .exit_fn = .{
+                        .prev_len = scope_stack.items.len,
+                        .prev_rebound = this_rebound,
+                    } });
+                    this_rebound = true;
+                    if (std.mem.eql(u8, kind, "class")) {
+                        if (node.childByFieldName("name")) |name_node| {
+                            const decoded = try decodeJsIdentifier(decode_alloc, name_node.text(source));
+                            try scope_stack.append(gpa, .{
+                                .scope_start = nr.start_byte,
+                                .scope_end = nr.end_byte,
+                                .name = decoded,
+                            });
+                        }
+                    }
+                    try pushChildrenReversed(gpa, &frames, node);
+                    continue;
+                }
+
+                if (std.mem.eql(u8, kind, "statement_block") or
+                    std.mem.eql(u8, kind, "for_statement") or
+                    std.mem.eql(u8, kind, "for_in_statement") or
+                    std.mem.eql(u8, kind, "catch_clause") or
+                    std.mem.eql(u8, kind, "switch_body"))
+                {
+                    try frames.append(gpa, .{ .exit_block = scope_stack.items.len });
+                    if (std.mem.eql(u8, kind, "statement_block")) {
+                        var stmts = node.namedChildren();
+                        while (stmts.next()) |stmt| {
+                            try pushLexicalDeclarationBindings(gpa, decode_alloc, stmt, source, &scope_stack, nr.start_byte, nr.end_byte);
+                        }
+                    } else if (std.mem.eql(u8, kind, "switch_body")) {
+                        var clauses = node.namedChildren();
+                        while (clauses.next()) |clause| {
+                            const ckind = clause.kind();
+                            if (std.mem.eql(u8, ckind, "switch_case") or std.mem.eql(u8, ckind, "switch_default")) {
+                                var stmts = clause.namedChildren();
+                                while (stmts.next()) |stmt| {
+                                    try pushLexicalDeclarationBindings(gpa, decode_alloc, stmt, source, &scope_stack, nr.start_byte, nr.end_byte);
+                                }
+                            }
+                        }
+                    } else if (std.mem.eql(u8, kind, "for_statement")) {
+                        if (node.childByFieldName("initializer")) |init_node| {
+                            try pushLexicalDeclarationBindings(gpa, decode_alloc, init_node, source, &scope_stack, nr.start_byte, nr.end_byte);
+                        }
+                    } else if (std.mem.eql(u8, kind, "for_in_statement")) {
+                        if (node.childByFieldName("kind") != null) {
+                            if (!hasAnonymousToken(node, "var")) {
+                                if (node.childByFieldName("left")) |left| {
+                                    try pushDecodedPatternBindings(gpa, decode_alloc, left, source, &scope_stack, nr.start_byte, nr.end_byte);
+                                }
+                            }
+                        } else if (mode == .collect_mutations) {
+                            if (node.childByFieldName("left")) |left| {
+                                try recordMutatedTarget(gpa, decode_alloc, left, source, scan, scope_stack.items, this_aliases);
+                            }
+                        }
+                    } else if (std.mem.eql(u8, kind, "catch_clause")) {
+                        if (node.childByFieldName("parameter")) |param| {
+                            try pushDecodedPatternBindings(gpa, decode_alloc, param, source, &scope_stack, nr.start_byte, nr.end_byte);
+                        }
+                    }
+                    try pushChildrenReversed(gpa, &frames, node);
+                    continue;
+                }
+
+                if (mode == .collect_aliases) {
+                    if (std.mem.eql(u8, kind, "variable_declarator")) {
+                        if (!this_rebound) {
+                            if (node.childByFieldName("name")) |name_node| {
+                                if (node.childByFieldName("value")) |val_node| {
+                                    try markDirectThisAlias(gpa, decode_alloc, source, scope_stack.items, this_aliases, name_node, val_node);
+                                }
+                            }
+                        }
+                    } else if (std.mem.eql(u8, kind, "assignment_expression")) {
+                        if (!this_rebound) {
+                            if (node.childByFieldName("left")) |left| {
+                                if (node.childByFieldName("right")) |right| {
+                                    try markDirectThisAlias(gpa, decode_alloc, source, scope_stack.items, this_aliases, left, right);
+                                }
+                            }
+                        }
+                    } else if (std.mem.eql(u8, kind, "augmented_assignment_expression")) {
+                        if (!this_rebound and
+                            (hasAnonymousToken(node, "||=") or
+                                hasAnonymousToken(node, "??=") or
+                                hasAnonymousToken(node, "&&=")))
+                        {
+                            if (node.childByFieldName("left")) |left| {
+                                if (node.childByFieldName("right")) |right| {
+                                    try markDirectThisAlias(gpa, decode_alloc, source, scope_stack.items, this_aliases, left, right);
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if (std.mem.eql(u8, kind, "assignment_expression") or
+                        std.mem.eql(u8, kind, "augmented_assignment_expression"))
+                    {
+                        if (node.childByFieldName("left")) |left| {
+                            try recordMutatedTarget(gpa, decode_alloc, left, source, scan, scope_stack.items, this_aliases);
+                        }
+                    } else if (std.mem.eql(u8, kind, "update_expression")) {
+                        if (node.childByFieldName("argument")) |arg| {
+                            try recordMutatedTarget(gpa, decode_alloc, arg, source, scan, scope_stack.items, this_aliases);
+                        }
+                    } else if (std.mem.eql(u8, kind, "unary_expression") and hasAnonymousToken(node, "delete")) {
+                        if (node.childByFieldName("argument")) |arg| {
+                            try recordMutatedTarget(gpa, decode_alloc, arg, source, scan, scope_stack.items, this_aliases);
+                        }
+                    } else if (std.mem.eql(u8, kind, "call_expression")) {
+                        if (try isDynamicObjectMutationCall(decode_alloc, node, source, scope_stack.items, this_aliases)) {
+                            scan.has_dynamic_this_mutation = true;
+                        }
+                    }
+                }
+                try pushChildrenReversed(gpa, &frames, node);
+            },
+        }
+    }
+}
+
+/// Records property names written, updated, or deleted anywhere in the unit,
+/// plus dynamic writes against `this`, direct lexically-in-scope same-method
+/// `this` aliases (with ECMAScript identifier escapes decoded), or a
+/// `.prototype` object (ADR 034 Rule 5). Multi-hop alias chains and arbitrary
+/// helper wrappers remain outside static Rule 5 scope.
+fn collectPropertyMutations(
+    gpa: Allocator,
+    decode_alloc: Allocator,
+    root: ts.Node,
+    source: []const u8,
+    scan: *TopScan,
+) Allocator.Error!void {
+    var this_aliases: AliasSet = .empty;
+    defer this_aliases.deinit(gpa);
+    try walkPropertyMutations(gpa, decode_alloc, root, source, scan, &this_aliases, .collect_aliases);
+    try walkPropertyMutations(gpa, decode_alloc, root, source, scan, &this_aliases, .collect_mutations);
+}
+
+fn recordMutatedTarget(
+    gpa: Allocator,
+    decode_alloc: Allocator,
+    target: ts.Node,
+    source: []const u8,
+    scan: *TopScan,
+    scope_stack: []const BindingKey,
+    this_aliases: *const AliasSet,
+) Allocator.Error!void {
+    var stack: std.ArrayList(ts.Node) = .empty;
+    defer stack.deinit(gpa);
+    try stack.append(gpa, target);
+    while (stack.pop()) |raw_node| {
+        const node = unwrapMutationTarget(raw_node);
+        const kind = node.kind();
+        if (isTypeOnlySubtree(kind)) continue;
+        if (std.mem.eql(u8, kind, "member_expression")) {
+            if (node.childByFieldName("property")) |prop| {
+                if (std.mem.eql(u8, prop.kind(), "property_identifier")) {
+                    const decoded = try decodeJsIdentifier(decode_alloc, prop.text(source));
+                    try scan.mutated_properties.put(gpa, decoded, {});
+                }
+            }
+            continue;
+        }
+        if (std.mem.eql(u8, kind, "subscript_expression")) {
+            if (node.childByFieldName("index")) |index_node| {
+                const unwrapped_index = unwrapMutationTarget(index_node);
+                if (plainStringLiteral(unwrapped_index, source)) |lit| {
+                    try scan.mutated_properties.put(gpa, lit, {});
+                    continue;
+                }
+            }
+            if (node.childByFieldName("object")) |obj_node| {
+                if (try isPrototypeOrThis(decode_alloc, obj_node, source, scope_stack, this_aliases)) {
+                    scan.has_dynamic_this_mutation = true;
+                }
+            }
+            continue;
+        }
+        if (std.mem.eql(u8, kind, "pair_pattern")) {
+            if (node.childByFieldName("value")) |value| try stack.append(gpa, value);
+            continue;
+        }
+        if (std.mem.eql(u8, kind, "assignment_pattern") or std.mem.eql(u8, kind, "object_assignment_pattern")) {
+            if (node.childByFieldName("left")) |left| try stack.append(gpa, left);
+            continue;
+        }
+        if (std.mem.eql(u8, kind, "array_pattern") or std.mem.eql(u8, kind, "object_pattern") or std.mem.eql(u8, kind, "rest_pattern")) {
+            var children = node.namedChildren();
+            while (children.next()) |child| try stack.append(gpa, child);
+        }
+    }
 }
 
 const UnpackedExport = union(enum) {

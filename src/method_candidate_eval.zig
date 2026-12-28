@@ -153,10 +153,14 @@ const Corpus = struct {
         return out.items;
     }
 
-    /// What `semidx_references` returns for one entity at its default arguments.
+    /// What `semidx_references` returns for one entity at its default limits,
+    /// claims from tests included.
     fn mentions(self: Corpus, entity: model.EntityId) !struct { listed: []const model.AssertionId, total: usize } {
         var map: std.json.ObjectMap = .empty;
         try map.put(self.arena, "entity_id", .{ .integer = @backingInt(entity) });
+        // The object form, whose items carry ids, and tests with the rest.
+        try map.put(self.arena, "detail", .{ .string = "compact" });
+        try map.put(self.arena, "tests", .{ .string = "include" });
         var body: std.Io.Writer.Allocating = .init(self.arena);
         var stringify: std.json.Stringify = .{ .writer = &body.writer };
         var ctx: mcp.tools.Context = .{ .arena = self.arena, .snapshot = self.snapshot, .evidence_text = false };

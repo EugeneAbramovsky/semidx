@@ -106,6 +106,12 @@ pub const DraftDiagnostic = struct {
     message: []const u8,
 };
 
+/// A call no relationship of the batch covers; see `model.UnanalyzedCall`.
+pub const DraftUnanalyzedCall = struct {
+    name: []const u8,
+    row: u32,
+};
+
 /// One frontend's complete account of one source unit.
 ///
 /// An empty `entities` list means "the frontend found nothing" only when no
@@ -118,6 +124,7 @@ pub const FrontendBatch = struct {
     relationships: []const DraftRelationship,
     diagnostics: []const DraftDiagnostic,
     dependencies: []const DraftDependency,
+    unanalyzed_calls: []const DraftUnanalyzedCall = &.{},
 
     pub fn hasBlockingDiagnostic(self: FrontendBatch) bool {
         for (self.diagnostics) |diagnostic| {
@@ -143,6 +150,7 @@ pub const BatchBuilder = struct {
     relationships: std.ArrayList(DraftRelationship),
     diagnostics: std.ArrayList(DraftDiagnostic),
     dependencies: std.ArrayList(DraftDependency),
+    unanalyzed_calls: std.ArrayList(DraftUnanalyzedCall),
 
     pub fn init(gpa: Allocator, unit: model.SourceUnitId, capabilities: Capabilities) BatchBuilder {
         return .{
@@ -154,6 +162,7 @@ pub const BatchBuilder = struct {
             .relationships = .empty,
             .diagnostics = .empty,
             .dependencies = .empty,
+            .unanalyzed_calls = .empty,
         };
     }
 
@@ -162,6 +171,7 @@ pub const BatchBuilder = struct {
         self.relationships.deinit(self.gpa);
         self.diagnostics.deinit(self.gpa);
         self.dependencies.deinit(self.gpa);
+        self.unanalyzed_calls.deinit(self.gpa);
         self.arena.deinit();
         self.* = undefined;
     }
@@ -236,6 +246,10 @@ pub const BatchBuilder = struct {
         });
     }
 
+    pub fn addUnanalyzedCall(self: *BatchBuilder, name: []const u8, row: u32) Allocator.Error!void {
+        try self.unanalyzed_calls.append(self.gpa, .{ .name = try self.dupe(name), .row = row });
+    }
+
     pub fn batch(self: *const BatchBuilder) FrontendBatch {
         return .{
             .unit = self.unit,
@@ -244,6 +258,7 @@ pub const BatchBuilder = struct {
             .relationships = self.relationships.items,
             .diagnostics = self.diagnostics.items,
             .dependencies = self.dependencies.items,
+            .unanalyzed_calls = self.unanalyzed_calls.items,
         };
     }
 };

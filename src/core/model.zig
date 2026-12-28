@@ -412,6 +412,22 @@ pub const Diagnostic = struct {
     revision: u64,
 };
 
+/// A call the source makes at a place its frontend recorded no relationship
+/// for (ADR 037).
+///
+/// It is not a claim about a caller or a target, so it is neither an assertion
+/// nor counted as one. It says where a call by this name was seen and left
+/// unread, so that an answer about the name can say so instead of staying
+/// silent.
+pub const UnanalyzedCall = struct {
+    unit: SourceUnitId,
+    /// The last name of the callee as the source wrote it: `m` for `a.b.m()`.
+    name: []const u8,
+    /// The row that name is on, counted from zero: in a chain written over
+    /// several lines, not the row the chain starts on.
+    row: u32,
+};
+
 pub const IdentityEventKind = enum {
     /// Correspondence established: the entity kept its id across the edit.
     preserved,

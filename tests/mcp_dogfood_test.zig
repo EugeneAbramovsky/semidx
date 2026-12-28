@@ -242,7 +242,7 @@ test "dogfood: the agent habit loop over a copy of this repository, through stdi
     try testing.expectEqualStrings("frontend.zig", definition.get("existence").?.object.get("producer").?.object.get("name").?.string);
 
     // -- references: the caller is a fact ----------------------------------------
-    const by_id = try std.fmt.allocPrint(arena, "{{\"entity_id\":{d}}}", .{definition_id});
+    const by_id = try std.fmt.allocPrint(arena, "{{\"entity_id\":{d},\"detail\":\"compact\"}}", .{definition_id});
     const references = try gate.call(4, "semidx_references", by_id);
     var caller_fact = false;
     for (references.get("relationships").?.array.items) |relationship| {
@@ -329,7 +329,7 @@ test "dogfood: the agent habit loop over a copy of this repository, through stdi
     // Before Plan 006 every `protocol.writeString(...)` was an unresolved
     // designator, so references listed only same-unit callers.
     var imported_bytes: usize = undefined;
-    const imported = try gate.sizedCall(22, "semidx_references", "{\"name\":\"" ++ imported_name ++ "\",\"path\":\"" ++ imported_path ++ "\",\"limit\":1000,\"max_response_bytes\":2000000}", &imported_bytes);
+    const imported = try gate.sizedCall(22, "semidx_references", "{\"detail\":\"compact\",\"name\":\"" ++ imported_name ++ "\",\"path\":\"" ++ imported_path ++ "\",\"limit\":1000,\"max_response_bytes\":2000000}", &imported_bytes);
     try testing.expect(!imported.get("truncated").?.bool);
     try testing.expectEqualStrings("compact", imported.get("budget").?.object.get("detail").?.string);
     var full_imported_bytes: usize = undefined;
@@ -437,7 +437,7 @@ test "dogfood: the agent habit loop over a copy of this repository, through stdi
     try testing.expectEqual(@as(i64, 0), scan_outcome.get("added").?.integer);
     try testing.expectEqual(@as(i64, 0), scan_outcome.get("removed").?.integer);
 
-    const probe = try gate.call(7, "semidx_references", "{\"name\":\"dogfoodProbeCallee\",\"path\":\"" ++ definition_path ++ "\"}");
+    const probe = try gate.call(7, "semidx_references", "{\"detail\":\"compact\",\"name\":\"dogfoodProbeCallee\",\"path\":\"" ++ definition_path ++ "\"}");
     try testing.expectEqual(second_revision, revisionOf(probe));
     try gate.require(probe.get("relationships_total").?.integer == 1, "new_snapshot_observed", "the refreshed snapshot does not show the call added by the edit", .{});
     const probe_call = probe.get("relationships").?.array.items[0];

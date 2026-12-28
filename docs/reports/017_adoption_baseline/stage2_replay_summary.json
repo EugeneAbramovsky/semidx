@@ -1,0 +1,1193 @@
+{
+  "schema_version": "017-replay-summary-v1",
+  "server_binary_sha256": "63b1ab8fa14f914c7da3368d20e2416eced9c5cf3870763571cd631b2a607b2e",
+  "protocol_era": "2026-07-28",
+  "parameters": {
+    "detail": "compact",
+    "max_response_bytes": 32000,
+    "references_limit": 100,
+    "references_mention_limit": 50,
+    "context_depth": 2,
+    "context_relationship_limit": 50,
+    "blocks_per_card": 2,
+    "warmups_per_block": 5,
+    "measured_reps_per_block": 15
+  },
+  "startup_probes": [
+    {
+      "corpus": "petclinic",
+      "n_success": 3,
+      "n_failed": 0,
+      "durations_ns": [
+        35369166,
+        30449459,
+        27560708
+      ],
+      "p50_ns": 30449459,
+      "p95_ns": 35369166,
+      "peak_server_rss_bytes": 32768
+    },
+    {
+      "corpus": "dubbo",
+      "n_success": 3,
+      "n_failed": 0,
+      "durations_ns": [
+        4260234375,
+        4249287833,
+        4283445958
+      ],
+      "p50_ns": 4260234375,
+      "p95_ns": 4283445958,
+      "peak_server_rss_bytes": 229621760
+    },
+    {
+      "corpus": "hadoop",
+      "n_success": 3,
+      "n_failed": 0,
+      "durations_ns": [
+        40006171833,
+        38446571375,
+        38576441458
+      ],
+      "p50_ns": 38576441458,
+      "p95_ns": 40006171833,
+      "peak_server_rss_bytes": 1172586496
+    },
+    {
+      "corpus": "semidx",
+      "n_success": 3,
+      "n_failed": 0,
+      "durations_ns": [
+        388686334,
+        372591417,
+        368092250
+      ],
+      "p50_ns": 372591417,
+      "p95_ns": 388686334,
+      "peak_server_rss_bytes": 47841280
+    }
+  ],
+  "cards": [
+    {
+      "card_id": "petclinic-locate",
+      "corpus": "petclinic",
+      "card_type": "locate",
+      "blocks": [
+        {
+          "block": 0,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            4638542,
+            4729374,
+            4664333,
+            4643834,
+            4791084
+          ],
+          "last_5_ns": [
+            4604875,
+            4621709,
+            4563167,
+            4587375,
+            4574166
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 32768,
+          "rss_end_bytes": 32768,
+          "exit_code": 0
+        },
+        {
+          "block": 1,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            4747418,
+            4621750,
+            4641291,
+            4703166,
+            4702458
+          ],
+          "last_5_ns": [
+            4647500,
+            4653082,
+            4640834,
+            4638418,
+            4638416
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 32768,
+          "rss_end_bytes": 32768,
+          "exit_code": 0
+        }
+      ],
+      "censored_reason": null,
+      "wall_ns": 272757500,
+      "reset_and_startup_ns": 131723581,
+      "n_success": 30,
+      "n_failed": 0,
+      "p50_ns": 4642042,
+      "p95_ns": 5401876,
+      "peak_server_rss_bytes": 32768,
+      "per_op_stats": [
+        {
+          "op": "semidx_sync",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 1152125,
+          "p95_ns": 1230416
+        },
+        {
+          "op": "semidx_outline",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 1170250,
+          "p95_ns": 1209042
+        },
+        {
+          "op": "semidx_repo_map",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 1152875,
+          "p95_ns": 1219292
+        },
+        {
+          "op": "semidx_find_definitions",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 1160375,
+          "p95_ns": 1229625
+        }
+      ]
+    },
+    {
+      "card_id": "petclinic-impact",
+      "corpus": "petclinic",
+      "card_type": "impact",
+      "blocks": [
+        {
+          "block": 0,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            4707332,
+            4704708,
+            4790083,
+            4765333,
+            4917666
+          ],
+          "last_5_ns": [
+            4713707,
+            4708084,
+            4688582,
+            4758291,
+            4690500
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 32768,
+          "rss_end_bytes": 32768,
+          "exit_code": 0
+        },
+        {
+          "block": 1,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            4745000,
+            4713666,
+            4697418,
+            4708624,
+            4912833
+          ],
+          "last_5_ns": [
+            4670084,
+            4666792,
+            4678875,
+            4778834,
+            4777710
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 32768,
+          "rss_end_bytes": 32768,
+          "exit_code": 0
+        }
+      ],
+      "censored_reason": null,
+      "wall_ns": 279170625,
+      "reset_and_startup_ns": 136512374,
+      "n_success": 30,
+      "n_failed": 0,
+      "p50_ns": 4713666,
+      "p95_ns": 5033959,
+      "peak_server_rss_bytes": 32768,
+      "per_op_stats": [
+        {
+          "op": "semidx_sync",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 1160083,
+          "p95_ns": 1228959
+        },
+        {
+          "op": "semidx_find_definitions",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 1163959,
+          "p95_ns": 1232167
+        },
+        {
+          "op": "semidx_references",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 1166334,
+          "p95_ns": 1273333
+        },
+        {
+          "op": "semidx_context",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 1212583,
+          "p95_ns": 1321041
+        }
+      ]
+    },
+    {
+      "card_id": "petclinic-edit",
+      "corpus": "petclinic",
+      "card_type": "edit",
+      "blocks": [
+        {
+          "block": 0,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            5897833,
+            5944333,
+            5871001,
+            5672543,
+            5621208
+          ],
+          "last_5_ns": [
+            5434499,
+            5458792,
+            5536418,
+            5512500,
+            5645543
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 32768,
+          "rss_end_bytes": 32768,
+          "exit_code": 0
+        },
+        {
+          "block": 1,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            5758749,
+            5951792,
+            5859667,
+            6045125,
+            5823709
+          ],
+          "last_5_ns": [
+            5552749,
+            5532250,
+            5440917,
+            5619625,
+            7428958
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 32768,
+          "rss_end_bytes": 32768,
+          "exit_code": 0
+        }
+      ],
+      "censored_reason": null,
+      "wall_ns": 464888291,
+      "reset_and_startup_ns": 292224871,
+      "n_success": 30,
+      "n_failed": 0,
+      "p50_ns": 5621208,
+      "p95_ns": 6907917,
+      "peak_server_rss_bytes": 32768,
+      "edit_entity_id_preserved": true,
+      "edit_baseline_state_restored": true,
+      "per_op_stats": [
+        {
+          "op": "semidx_context_stale",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 1195250,
+          "p95_ns": 1296125
+        },
+        {
+          "op": "semidx_sync_after_edit",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 1928291,
+          "p95_ns": 2176958
+        },
+        {
+          "op": "semidx_find_definitions_after_edit",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 1194667,
+          "p95_ns": 1304667
+        },
+        {
+          "op": "semidx_context_after_edit",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 1281875,
+          "p95_ns": 1409834
+        }
+      ]
+    },
+    {
+      "card_id": "dubbo-locate",
+      "corpus": "dubbo",
+      "card_type": "locate",
+      "blocks": [
+        {
+          "block": 0,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            401483833,
+            396258500,
+            396763543,
+            395375875,
+            397710458
+          ],
+          "last_5_ns": [
+            396855208,
+            397821500,
+            397969250,
+            394023958,
+            400592333
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 234061824,
+          "rss_end_bytes": 234061824,
+          "exit_code": 0
+        },
+        {
+          "block": 1,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            398696292,
+            398713459,
+            398194627,
+            396738917,
+            397820792
+          ],
+          "last_5_ns": [
+            397346499,
+            396083542,
+            396006918,
+            398207127,
+            397427375
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 234094592,
+          "rss_end_bytes": 234094592,
+          "exit_code": 0
+        }
+      ],
+      "censored_reason": null,
+      "wall_ns": 24010304583,
+      "reset_and_startup_ns": 12080234119,
+      "n_success": 30,
+      "n_failed": 0,
+      "p50_ns": 397427375,
+      "p95_ns": 401627125,
+      "peak_server_rss_bytes": 234094592,
+      "per_op_stats": [
+        {
+          "op": "semidx_sync",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 98997750,
+          "p95_ns": 100020125
+        },
+        {
+          "op": "semidx_outline",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 99308833,
+          "p95_ns": 100567583
+        },
+        {
+          "op": "semidx_repo_map",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 98866875,
+          "p95_ns": 99859791
+        },
+        {
+          "op": "semidx_find_definitions",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 99993792,
+          "p95_ns": 100813000
+        }
+      ]
+    },
+    {
+      "card_id": "dubbo-impact",
+      "corpus": "dubbo",
+      "card_type": "impact",
+      "blocks": [
+        {
+          "block": 0,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            405596751,
+            398016666,
+            404839999,
+            429387458,
+            399852251
+          ],
+          "last_5_ns": [
+            398539834,
+            397939959,
+            400289584,
+            405201792,
+            401331042
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 235749376,
+          "rss_end_bytes": 235749376,
+          "exit_code": 0
+        },
+        {
+          "block": 1,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            399289043,
+            401055333,
+            399998833,
+            401024999,
+            398706374
+          ],
+          "last_5_ns": [
+            398592250,
+            400173375,
+            400092082,
+            400729041,
+            401324791
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 235225088,
+          "rss_end_bytes": 235225088,
+          "exit_code": 0
+        }
+      ],
+      "censored_reason": null,
+      "wall_ns": 24100455208,
+      "reset_and_startup_ns": 12018821126,
+      "n_success": 30,
+      "n_failed": 0,
+      "p50_ns": 400348624,
+      "p95_ns": 429387458,
+      "peak_server_rss_bytes": 235749376,
+      "per_op_stats": [
+        {
+          "op": "semidx_sync",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 99144083,
+          "p95_ns": 102194625
+        },
+        {
+          "op": "semidx_find_definitions",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 100302166,
+          "p95_ns": 103544375
+        },
+        {
+          "op": "semidx_references",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 100300125,
+          "p95_ns": 102563334
+        },
+        {
+          "op": "semidx_context",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 100570292,
+          "p95_ns": 103158416
+        }
+      ]
+    },
+    {
+      "card_id": "dubbo-edit",
+      "corpus": "dubbo",
+      "card_type": "edit",
+      "blocks": [
+        {
+          "block": 0,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            421265916,
+            419965041,
+            420594083,
+            470604165,
+            423298708
+          ],
+          "last_5_ns": [
+            416219208,
+            417877252,
+            438712708,
+            431894874,
+            450571376
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 1871282176,
+          "rss_end_bytes": 1817051136,
+          "exit_code": 0
+        },
+        {
+          "block": 1,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            416489666,
+            419034250,
+            417995833,
+            416324708,
+            421884792
+          ],
+          "last_5_ns": [
+            457001083,
+            427796416,
+            430417624,
+            433789208,
+            431956125
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 1871757312,
+          "rss_end_bytes": 1817526272,
+          "exit_code": 0
+        }
+      ],
+      "censored_reason": null,
+      "wall_ns": 33844797583,
+      "reset_and_startup_ns": 21069685420,
+      "n_success": 30,
+      "n_failed": 0,
+      "p50_ns": 419965041,
+      "p95_ns": 457001083,
+      "peak_server_rss_bytes": 1871757312,
+      "edit_entity_id_preserved": true,
+      "edit_baseline_state_restored": true,
+      "per_op_stats": [
+        {
+          "op": "semidx_context_stale",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 99249084,
+          "p95_ns": 114113334
+        },
+        {
+          "op": "semidx_sync_after_edit",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 119020250,
+          "p95_ns": 133043041
+        },
+        {
+          "op": "semidx_find_definitions_after_edit",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 100676375,
+          "p95_ns": 104471833
+        },
+        {
+          "op": "semidx_context_after_edit",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 101248125,
+          "p95_ns": 115755416
+        }
+      ]
+    },
+    {
+      "card_id": "hadoop-locate",
+      "corpus": "hadoop",
+      "card_type": "locate",
+      "blocks": [
+        {
+          "block": 0,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            1323529375,
+            1266143542,
+            1261632084,
+            1264371250,
+            1267486667
+          ],
+          "last_5_ns": [
+            1272595418,
+            1262094168,
+            1268678501,
+            1274810041,
+            1290731374
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 1193705472,
+          "rss_end_bytes": 1193705472,
+          "exit_code": 0
+        },
+        {
+          "block": 1,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            1258846792,
+            1262837958,
+            1263985250,
+            1264957959,
+            1318172249
+          ],
+          "last_5_ns": [
+            1269124666,
+            1261199459,
+            1263588582,
+            1259691375,
+            1265666625
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 1194967040,
+          "rss_end_bytes": 1194967040,
+          "exit_code": 0
+        }
+      ],
+      "censored_reason": null,
+      "wall_ns": 128125295375,
+      "reset_and_startup_ns": 90046914498,
+      "n_success": 30,
+      "n_failed": 0,
+      "p50_ns": 1264957959,
+      "p95_ns": 1318172249,
+      "peak_server_rss_bytes": 1194967040,
+      "per_op_stats": [
+        {
+          "op": "semidx_sync",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 314519042,
+          "p95_ns": 319590333
+        },
+        {
+          "op": "semidx_outline",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 315628167,
+          "p95_ns": 320864208
+        },
+        {
+          "op": "semidx_repo_map",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 314445209,
+          "p95_ns": 323249750
+        },
+        {
+          "op": "semidx_find_definitions",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 320145875,
+          "p95_ns": 323294875
+        }
+      ]
+    },
+    {
+      "card_id": "hadoop-impact",
+      "corpus": "hadoop",
+      "card_type": "impact",
+      "blocks": [
+        {
+          "block": 0,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            1336004376,
+            1281368709,
+            1274380333,
+            1276292208,
+            1279748832
+          ],
+          "last_5_ns": [
+            1273060499,
+            1272725124,
+            1276216458,
+            1277385959,
+            1275618542
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 1187315712,
+          "rss_end_bytes": 1187315712,
+          "exit_code": 0
+        },
+        {
+          "block": 1,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            1270592499,
+            1275031085,
+            1272910083,
+            1278162334,
+            1271595624
+          ],
+          "last_5_ns": [
+            1271851666,
+            1277269959,
+            1274114416,
+            1269733001,
+            1269611875
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 1187332096,
+          "rss_end_bytes": 1187332096,
+          "exit_code": 0
+        }
+      ],
+      "censored_reason": null,
+      "wall_ns": 127032303083,
+      "reset_and_startup_ns": 88717082127,
+      "n_success": 30,
+      "n_failed": 0,
+      "p50_ns": 1275240500,
+      "p95_ns": 1281368709,
+      "peak_server_rss_bytes": 1187332096,
+      "per_op_stats": [
+        {
+          "op": "semidx_sync",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 314238208,
+          "p95_ns": 318171500
+        },
+        {
+          "op": "semidx_find_definitions",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 320537500,
+          "p95_ns": 325258250
+        },
+        {
+          "op": "semidx_references",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 319577834,
+          "p95_ns": 321390250
+        },
+        {
+          "op": "semidx_context",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 320337666,
+          "p95_ns": 323438042
+        }
+      ]
+    },
+    {
+      "card_id": "hadoop-edit",
+      "corpus": "hadoop",
+      "card_type": "edit",
+      "blocks": [
+        {
+          "block": 0,
+          "n_success": 3,
+          "n_failed": 0,
+          "first_5_ns": [
+            1385413208,
+            1415717875,
+            1430100250
+          ],
+          "last_5_ns": [
+            1385413208,
+            1415717875,
+            1430100250
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 4307238912,
+          "rss_end_bytes": 4307238912,
+          "exit_code": null
+        }
+      ],
+      "censored_reason": "server_rss_cap_exceeded",
+      "wall_ns": 55828974083,
+      "reset_and_startup_ns": 51597742750,
+      "n_success": 3,
+      "n_failed": 0,
+      "p50_ns": 1415717875,
+      "p95_ns": 1430100250,
+      "peak_server_rss_bytes": 4307238912,
+      "edit_entity_id_preserved": true,
+      "edit_baseline_state_restored": true,
+      "per_op_stats": [
+        {
+          "op": "semidx_context_stale",
+          "n_success": 3,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 315069667,
+          "p95_ns": 327240542
+        },
+        {
+          "op": "semidx_sync_after_edit",
+          "n_success": 3,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 446877083,
+          "p95_ns": 475242208
+        },
+        {
+          "op": "semidx_find_definitions_after_edit",
+          "n_success": 3,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 321321625,
+          "p95_ns": 321380250
+        },
+        {
+          "op": "semidx_context_after_edit",
+          "n_success": 3,
+          "n_failed": 0,
+          "truncated_count": 3,
+          "p50_ns": 320220000,
+          "p95_ns": 322011333
+        }
+      ]
+    },
+    {
+      "card_id": "semidx-locate",
+      "corpus": "semidx",
+      "card_type": "locate",
+      "blocks": [
+        {
+          "block": 0,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            16149126,
+            16332375,
+            16258584,
+            16037043,
+            16277709
+          ],
+          "last_5_ns": [
+            16439583,
+            16033041,
+            15969958,
+            16239209,
+            16080042
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 59047936,
+          "rss_end_bytes": 59047936,
+          "exit_code": 0
+        },
+        {
+          "block": 1,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            16311541,
+            16291668,
+            16398293,
+            16218041,
+            16145625
+          ],
+          "last_5_ns": [
+            16008458,
+            16033042,
+            16026584,
+            16136373,
+            16072667
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 59031552,
+          "rss_end_bytes": 59031552,
+          "exit_code": 0
+        }
+      ],
+      "censored_reason": null,
+      "wall_ns": 1427110750,
+      "reset_and_startup_ns": 941636162,
+      "n_success": 30,
+      "n_failed": 0,
+      "p50_ns": 16145625,
+      "p95_ns": 16439583,
+      "peak_server_rss_bytes": 59047936,
+      "per_op_stats": [
+        {
+          "op": "semidx_sync",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 4022834,
+          "p95_ns": 4175625
+        },
+        {
+          "op": "semidx_outline",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 4029167,
+          "p95_ns": 4105334
+        },
+        {
+          "op": "semidx_repo_map",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 4012125,
+          "p95_ns": 4063542
+        },
+        {
+          "op": "semidx_find_definitions",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 4059292,
+          "p95_ns": 4234584
+        }
+      ]
+    },
+    {
+      "card_id": "semidx-impact",
+      "corpus": "semidx",
+      "card_type": "impact",
+      "blocks": [
+        {
+          "block": 0,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            16459207,
+            16645251,
+            16410501,
+            16776416,
+            16713708
+          ],
+          "last_5_ns": [
+            16388417,
+            16160833,
+            16305041,
+            16301292,
+            16421126
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 59047936,
+          "rss_end_bytes": 59047936,
+          "exit_code": 0
+        },
+        {
+          "block": 1,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            16195414,
+            16424583,
+            16517668,
+            16332708,
+            16608959
+          ],
+          "last_5_ns": [
+            16488125,
+            16244791,
+            16379125,
+            16481583,
+            16467709
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 59047936,
+          "rss_end_bytes": 59047936,
+          "exit_code": 0
+        }
+      ],
+      "censored_reason": null,
+      "wall_ns": 1404652875,
+      "reset_and_startup_ns": 911578000,
+      "n_success": 30,
+      "n_failed": 0,
+      "p50_ns": 16431501,
+      "p95_ns": 16713708,
+      "peak_server_rss_bytes": 59047936,
+      "per_op_stats": [
+        {
+          "op": "semidx_sync",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 4028291,
+          "p95_ns": 4075750
+        },
+        {
+          "op": "semidx_find_definitions",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 4057917,
+          "p95_ns": 4154917
+        },
+        {
+          "op": "semidx_references",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 4128459,
+          "p95_ns": 4239500
+        },
+        {
+          "op": "semidx_context",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 4180500,
+          "p95_ns": 4568292
+        }
+      ]
+    },
+    {
+      "card_id": "semidx-edit",
+      "corpus": "semidx",
+      "card_type": "edit",
+      "blocks": [
+        {
+          "block": 0,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            20109208,
+            20141958,
+            20788917,
+            20220042,
+            20013667
+          ],
+          "last_5_ns": [
+            20584791,
+            20168250,
+            20868124,
+            20432541,
+            20455791
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 66633728,
+          "rss_end_bytes": 66633728,
+          "exit_code": 0
+        },
+        {
+          "block": 1,
+          "n_success": 15,
+          "n_failed": 0,
+          "first_5_ns": [
+            20372415,
+            20382334,
+            20383374,
+            20382001,
+            20350917
+          ],
+          "last_5_ns": [
+            20375834,
+            20301250,
+            20532876,
+            20501458,
+            20252457
+          ],
+          "rss_start_bytes": 32768,
+          "rss_peak_bytes": 66600960,
+          "rss_end_bytes": 66600960,
+          "exit_code": 0
+        }
+      ],
+      "censored_reason": null,
+      "wall_ns": 2054103833,
+      "reset_and_startup_ns": 1443303875,
+      "n_success": 30,
+      "n_failed": 0,
+      "p50_ns": 20363416,
+      "p95_ns": 20788917,
+      "peak_server_rss_bytes": 66633728,
+      "edit_entity_id_preserved": true,
+      "edit_baseline_state_restored": true,
+      "per_op_stats": [
+        {
+          "op": "semidx_context_stale",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 4021209,
+          "p95_ns": 4242875
+        },
+        {
+          "op": "semidx_sync_after_edit",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 7906917,
+          "p95_ns": 8081916
+        },
+        {
+          "op": "semidx_find_definitions_after_edit",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 4259625,
+          "p95_ns": 4424750
+        },
+        {
+          "op": "semidx_context_after_edit",
+          "n_success": 30,
+          "n_failed": 0,
+          "truncated_count": 0,
+          "p50_ns": 4120458,
+          "p95_ns": 4206459
+        }
+      ]
+    }
+  ]
+}

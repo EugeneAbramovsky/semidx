@@ -8,7 +8,8 @@ Cursor, and any other agent that runs local MCP servers. It reads your repositor
 into a semantic code graph and answers one question well: can this function reach
 that one, and through which calls?
 
-[Quick start](#quick-start) · [Languages](#languages) ·
+[Quick start](#quick-start) · [When it pays off](#when-it-pays-off) ·
+[Tell your agent](#tell-your-agent) · [Languages](#languages) ·
 [Limits](#know-the-limits) · [MCP reference](docs/mcp/local_preview.md)
 
 ## See The Difference
@@ -51,22 +52,21 @@ You need macOS 15 or later on Apple silicon, or Linux on x86-64 or arm64.
 brew install eugeneabramovsky/tap/semidx
 ```
 
-**2. Connect your agent.** Run its command from the root of the repository you
-want to index.
+**2. Connect your agent.**
 
-Antigravity:
+Antigravity (applies to every workspace you open):
 
 ```sh
-agy mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"
+agy mcp add semidx "$(command -v semidx-mcp)"
 ```
 
-Claude Code:
+Claude Code (run from the root of the repository to index):
 
 ```sh
 claude mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"
 ```
 
-Codex:
+Codex (run from the root of the repository to index):
 
 ```sh
 codex mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"
@@ -80,6 +80,9 @@ own:
 > Use semidx to trace the calls from `handleInvoice` to `parseCurrency`, and
 > show the file and line of each step.
 
+An agent does not always think of a new tool by itself. A
+[few lines in its instructions](#tell-your-agent) help.
+
 Prefer npm? `npm install -g semidx` (Node.js 18 or later) installs the same
 binary. Archives with checksums are on the
 [releases page](https://github.com/EugeneAbramovsky/semidx/releases). On Intel
@@ -90,7 +93,8 @@ Macs and Windows, [build from source](#build-from-source).
 - **Every step has an address.** You get the file and line of each call, so you
   can check the answer instead of trusting it.
 - **"I don't know" is an answer.** Proven calls and unresolved ones are never
-  mixed. A matching name is not treated as a call.
+  mixed. A matching name is not treated as a call, and a call in code semidx did
+  not analyze is listed with its line instead of being left out.
 - **No answers from old code.** If files changed since the last sync, semidx
   refuses to answer until the graph is updated.
 - **Your code stays local.** The server needs no account, API key, or
@@ -100,6 +104,73 @@ Macs and Windows, [build from source](#build-from-source).
 - **Small and quick to start.** One native binary: a 2.7 MB download, 17 MB on
   disk, nothing else to install. Dubbo's 4,050 Java files were ready in about
   five seconds on an Apple M4.
+
+## When It Pays Off
+
+Ask who calls a method, and a text search returns every line with that name. How
+much your agent has to read depends on how many files define it. Median length of
+the answer in characters, for methods of Dubbo:
+
+| Files that define the name | Share of methods | Text search | semidx |
+| --- | ---: | ---: | ---: |
+| 1 | 28% | **386** | 1,436 |
+| 2 to 5 | 31% | **1,362** | 1,759 |
+| 6 to 20 | 24% | 8,646 | **4,177** |
+| more than 20 | 17% | 56,058 | **21,860** |
+
+So: for a name that exists once, search the text. For `get`, `run`, `route`, or
+`build`, ask semidx. The table counts text, not mistakes: it does not show that an
+agent answers better.
+[How it was measured](docs/mcp/local_preview.md#what-an-answer-costs)
+
+Look elsewhere if:
+
+- your code is in a language [not listed below](#languages). Go, Rust, C#, C++,
+  and plain JavaScript are not read at all;
+- the names in your project are mostly unique, or it fits into a few files. Text
+  search is enough;
+- most calls are decided at run time, by reflection, dependency injection, or
+  callbacks. You would get many unresolved calls and few paths;
+- the repository has more than 20,000 source files. semidx indexes the first
+  20,000 and reports the rest as left out.
+
+## Tell Your Agent
+
+Copy this into the `AGENTS.md` or `CLAUDE.md` of your project:
+
+```markdown
+## Using semidx
+
+Use semidx to learn how code is connected:
+
+- who calls or uses something: `semidx_references`
+- what a change may break: `semidx_impact`
+- whether one function leads to another: `semidx_call_path`
+- where a name is defined: `semidx_find_definitions`
+
+Use text search for strings, comments, settings, and languages
+`semidx_health` does not list. It is also enough for a distinctive name that
+is probably defined only once.
+
+### Workflow
+
+- Call `semidx_sync` before the first query and after every edit.
+- Pass `name` and `path`. If you do not know the path, pass the name alone:
+  when several files define it, you get candidates to choose from.
+- Answers give `path:line`, not code. Read the lines you need.
+- Calls from tests are counted, not listed. Pass `tests: "include"` to
+  `semidx_references` before you refactor.
+
+### Reading an answer about callers
+
+- `relationships`: proven calls and references.
+- `unresolved_mentions`: the name is used here, but its target is not known.
+- `unanalyzed_calls`: a call by this name in code semidx does not analyze,
+  such as a constructor or a field initializer. Open the line.
+
+An empty `relationships` does not mean "unused". Before you remove or rename
+anything, check the other two lists and search the text.
+```
 
 ## Updating
 
@@ -118,11 +189,13 @@ its own path, so the running server cannot see the change.
 ## Languages
 
 Eight languages are built in. The
-[score](docs/spec/capability_matrix.md#call-coverage-scores) sums up how much of
-a language's calls semidx can follow. Each language name links to its exact scope
-and limits.
+[score](docs/spec/capability_matrix.md#call-coverage-scores) is not a share of
+calls: it adds up to two points for each of five abilities, which are finding
+definitions, following calls within a file, following them across files, choosing
+among functions of one name, and knowing the project layout. Each language name
+links to its exact scope and limits.
 
-| Language | Call coverage /10 | What works |
+| Language | Abilities, points of 10 | What works |
 | --- | --- | --- |
 | [Java](docs/spec/capability_matrix.md#java) | **8/10** | Selected static and typed-receiver calls within Java source-root visibility |
 | [Kotlin](docs/spec/capability_matrix.md#kotlin) | **4/10** default, **7/10** opt-in | Selected same-type calls and, with `--kotlin-closed-root`, selected zero-argument top-level and typed-parameter calls |
@@ -142,7 +215,10 @@ and limits.
 - **It is not a search engine.** semidx looks definitions up by exact name. Keep
   your text search for everything else.
 - **The graph lives in memory.** It is rebuilt at every start, and files are not
-  watched.
+  watched. On an Apple M4, Dubbo's 4,050 files take 5 seconds and 330 MB, and
+  Hadoop's 12,900 files take about 48 seconds and 1.5 GB.
+- **It stops at 20,000 source files.** What does not fit is reported, not indexed.
+  `--exclude <dir>` leaves out generated copies; `.gitignore` is not read.
 - **The interface is young.** Tool names and result fields may change between
   releases.
 
@@ -166,10 +242,13 @@ repository. Use the absolute path that `command -v semidx-mcp` prints:
 }
 ```
 
-One server indexes one repository. The Claude Code command above applies only to
-the repository you ran it in. Codex and Antigravity save theirs for all projects,
-so give each repository its own server name, or use a project file instead:
-`.codex/config.toml` or `.agents/mcp_config.json`.
+One server indexes one repository. `agy mcp add` writes to
+`~/.gemini/config/mcp_config.json` for all projects, and Antigravity starts the
+server in the open workspace, so leaving `--root` off lets one entry serve
+every workspace; put workspace-specific options in `.agents/mcp_config.json`
+(trusted workspaces). The Claude Code command applies only to the repository you
+ran it in. Codex saves its entry for all projects, so give each repository its
+own server name, or use `.codex/config.toml` in a trusted project.
 
 A good first session follows this loop:
 
@@ -210,7 +289,9 @@ zig build run -- fixtures/vertical-slice/java/Greeter.java
 locations, including `-Dgrammars-dir=` and `-Dtree-sitter-prefix=`.
 
 To use a source build from an MCP client, run `zig build` and register
-`scripts/semidx-mcp.sh` from your checkout as the command.
+`zig-out/bin/semidx-mcp` from your checkout as the command (`scripts/semidx-mcp.sh`
+runs the installed release by default and uses `zig-out/bin/semidx-mcp` only
+with `--dev` when indexing the `semidx` checkout itself).
 
 ## How semidx Thinks
 
@@ -234,7 +315,15 @@ and verification scenario families live in [CONFORMANCE.md](CONFORMANCE.md).
 
 ## For Agents
 
-If you are an AI agent reading this repository, start with:
+**You were given semidx as a tool.** The server's own instructions tell you when to
+call it, and [Tell your agent](#tell-your-agent) has the short form. What an answer
+about callers costs: about 1,400 characters for a name one file defines, 4,000 for
+a name six to twenty files define, and at most 32,000 unless you raise
+`max_response_bytes`. A name alone, defined in several
+files, returns the candidates: repeat the call with a path. Do not infer that
+nothing calls a function because `relationships` is empty.
+
+**You are working on semidx itself.** Start with:
 
 - [RULES.md](RULES.md) for repository instructions and source-of-truth routing;
 - [MEMORY.md](MEMORY.md) for current implementation reality, known gaps, and
@@ -245,8 +334,8 @@ If you are an AI agent reading this repository, start with:
 - [docs/design/001_project_roadmap.md](docs/design/001_project_roadmap.md) for
   current direction.
 
-Do not infer unsupported semantic relationships from names, grep hits, or
-unresolved designators. semidx's useful difference is not that it knows
+Either way, do not infer relationships from names, grep hits, or unresolved
+designators. semidx's useful difference is not that it knows
 everything; it is that it says how each answer was produced and how far that
 answer was resolved.
 

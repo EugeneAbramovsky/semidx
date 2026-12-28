@@ -4,7 +4,7 @@ doc_type: "follow_up"
 lifecycle: "active"
 status: "open"
 agent_action: "use_as_input_for_future_plan_only"
-updated: "2026-09-14"
+updated: "2026-12-27"
 ---
 
 # Zig Logical Negation Calls
@@ -28,7 +28,9 @@ The pinned Zig grammar parses a logical negation applied to a call, such as
 `error_union_type` with source text like `!helper`. The Zig frontend records the
 call as unresolved with that designator and does not emit a false `CALLS` fact.
 
-The behavior is honest but incomplete: calls under `!` are undercounted.
+The behavior is honest but incomplete: calls under `!` are undercounted. Since
+[ADR 037](../adr/037_tell_where_calls_were_not_analyzed.md) an answer about
+`helper` lists them as `unanalyzed_calls`.
 
 ## Why Deferred
 

@@ -4,7 +4,7 @@ doc_type: "reference"
 lifecycle: "active"
 status: "active"
 agent_action: "reference_for_context"
-updated: "2026-12-22"
+updated: "2026-12-28"
 ---
 
 # Local MCP Preview
@@ -51,8 +51,8 @@ You may infer:
 You must not infer:
 
 - that no caller exists because `semidx_references` lists none. Coverage is
-  narrow (see [Limits](#limits)); unsupported constructs and unresolved calls
-  are reported through diagnostics and resolution, not as absence;
+  narrow (see [Limits](#limits)); unresolved calls and calls in code no frontend
+  analyzed are listed beside the callers, not as callers;
 - that an unresolved designator such as `print` refers to a definition with
   that name. It is the name a producer read and could not resolve, and the same
   is true of an `unresolved_mentions` item: a mention is a name match over
@@ -65,7 +65,7 @@ You must not infer:
 
 ## Install
 
-`0.2.0` is prebuilt for macOS 15 or later on Apple silicon and for Linux on
+`0.3.0` is prebuilt for macOS 15 or later on Apple silicon and for Linux on
 x86-64 and arm64. Every channel installs the same `semidx-mcp` binary for a
 platform. The macOS binary links only system libraries; the Linux binaries are
 static and run on any distribution. None needs Zig or tree-sitter at run time:
@@ -74,10 +74,10 @@ static and run on any distribution. None needs Zig or tree-sitter at run time:
 | --- | --- |
 | Homebrew (macOS and Linux) | `brew install eugeneabramovsky/tap/semidx` |
 | npm (Node.js 18 or later) | `npm install -g semidx` |
-| GitHub Release | `semidx-0.2.0-<platform>.tar.gz` and its `.sha256` from the [`v0.2.0` release](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.2.0), where `<platform>` is `macos-arm64`, `linux-x64`, or `linux-arm64` |
+| GitHub Release | `semidx-0.3.0-<platform>.tar.gz` and its `.sha256` from the [`v0.3.0` release](https://github.com/EugeneAbramovsky/semidx/releases/tag/v0.3.0), where `<platform>` is `macos-arm64`, `linux-x64`, or `linux-arm64` |
 | MCP Registry | `io.github.EugeneAbramovsky/semidx`, which points at the npm package |
 
-`semidx-mcp --version` prints `semidx-mcp 0.2.0`. [Updates](#updates) says how
+`semidx-mcp --version` prints `semidx-mcp 0.3.0`. [Updates](#updates) says how
 to find and install a newer release. npm installs `semidx` with one optional
 platform package, `semidx-darwin-arm64`, `semidx-linux-x64`, or
 `semidx-linux-arm64`, and its `semidx-mcp` command is a Node.js script that starts
@@ -85,7 +85,7 @@ that package's binary. Without the platform package, for example after
 `--omit=optional` or on another platform, the command names what is missing and
 exits 1. The macOS binary is ad hoc signed and not notarized: an archive
 downloaded with a web browser can be refused by Gatekeeper until its quarantine
-attribute is removed. The [release notes](../releases/v0.2.0.md) give the
+attribute is removed. The [release notes](../releases/v0.3.0.md) give the
 digests, the remedy, and the systems each binary was checked on. On Intel Macs
 and Windows, build from source.
 
@@ -137,7 +137,7 @@ From the root of a semidx checkout:
 ./scripts/check-zig-version.sh
 ./scripts/setup-tree-sitter-grammars.sh   # prepares the pinned sources and translate-c locally
 zig build                                  # installs zig-out/bin/semidx-mcp
-zig-out/bin/semidx-mcp --version           # semidx-mcp 0.2.0
+zig-out/bin/semidx-mcp --version           # semidx-mcp 0.3.0
 zig build test-mcp                         # optional: unit tests and the stdio smoke test
 zig build dogfood                          # optional: habit loop and refresh recovery on a copy of this repository
 zig build preview-gate                     # optional: the habit loop gate, dogfood plus a small fixture profile
@@ -151,8 +151,9 @@ prerequisite and the flags that point at it (`-Dgrammars-dir=`,
 
 ```sh
 zig-out/bin/semidx-mcp --root /path/to/repository
-scripts/semidx-mcp.sh --root /path/to/repository # stable launcher for MCP clients
-zig build mcp -- --root .                  # same, through the build system
+scripts/semidx-mcp.sh --root /path/to/repository # runs the installed release (--installed kept for compatibility)
+scripts/semidx-mcp.sh --dev                # runs zig-out/bin/semidx-mcp for this semidx checkout only
+zig build mcp -- --root .                  # source build through the build system
 ```
 
 | Option | Meaning |
@@ -160,6 +161,8 @@ zig build mcp -- --root .                  # same, through the build system
 | `--root <dir>` | Directory to index. Default: the current directory. Result paths are relative to it and `/`-separated. |
 | `--kotlin-closed-root <dir>` | Repeatable opt-in: a directory relative to `--root` (`.` for the whole root) that holds one independent source-only Kotlin/JVM compilation. You assert that its Kotlin files, the Kotlin stdlib and the JDK are the compilation's only inputs: no generated or Java sources, friend modules, compiler plugins or other libraries. semidx reads no build file and does not check this. Inside such a root, Kotlin signature types, bare top-level calls and calls on typed parameters can become cross-file facts ([ADR 023](../adr/023_kotlin_cross_file_symbols_within_explicit_jvm_roots.md), [capability matrix](../spec/capability_matrix.md#kotlin)). A directory the scan skips inside a root, such as `build`, `target`, `.cache` or `.git`, keeps that root open, because the compiler reads it: the root's lookups stay unresolved and name the directory. Name a source directory without any skipped descendants. A root of `.` with a skipped `.git` directory stays open. An absolute path, a `..` segment, an overlap, a duplicate, a symbolic link, an excluded directory, or a directory missing at startup stops startup with exit status 1 and names the reason on stderr. Changing the roots takes a new process. |
 | `--clojure-closed-root <dir>` | Opt-in, at most once: a directory relative to `--root` (`.` for the whole root) that you assert is the only project source entry on the Clojure classpath, with the standard Clojure runtime and JDK and no alternate `.cljc` or AOT resources, generated declarations, or custom loading. semidx reads no build file and does not check this. Inside it, `(alias/name ...)` in an ordinary `defn` can become a cross-file fact to the one public fixed-arity `defn` of the required namespace's `.clj` resource ([ADR 028](../adr/028_clojure_aliased_calls_within_a_closed_source_root.md), [capability matrix](../spec/capability_matrix.md#clojure)). An absolute path, a `..` segment, a symbolic link, an excluded directory, or a directory missing at startup stops startup with exit status 1 and names the reason on stderr; giving it twice is a usage error. Changing it takes a new process. |
+| `--test-path <path>` | Repeatable: a file or directory relative to `--root` that holds test code besides the places told by convention. `semidx_references` counts claims from test code apart. See [Lines And Tests](#lines-and-tests). Default: none. |
+| `--exclude <dir>` | Repeatable: a directory relative to `--root` that is left out of the index, such as generated copies that git ignores; semidx does not read `.gitignore`. It matches that one path, not every directory of the name. `semidx_health` with `detail: "full"` lists it under `excluded`; `skipped: false` means the scan met no such directory ([ADR 036](../adr/036_leave_out_directories_named_by_path.md)). Default: none. |
 | `--allow-evidence-text` | Opt-in: include the source text producers recorded as evidence for each claim, at most 400 bytes per claim. Off by default. See [Source Text](#source-text). |
 | `--call-path-max-candidates <n>` | Lower the [call path](#call-paths) candidate budget from its qualified default of 100,000 to `n`, at least 1. A larger value is a usage error. |
 | `--version` | Print `semidx-mcp <product version>` to stdout and exit. |
@@ -204,29 +207,36 @@ Streams and exit status:
 ## Configure A Local Client
 
 Any MCP client that launches stdio servers from a command and arguments can
-start it. With an installed `semidx-mcp`, run one of these from the root of the
-repository to index:
+start it. With an installed `semidx-mcp`, run the command for your client (from
+the root of the repository to index for Claude Code and Codex):
 
 ```sh
-agy mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"      # Antigravity
-claude mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"   # Claude Code
+agy mcp add semidx "$(command -v semidx-mcp)"                       # Antigravity (all workspaces)
+claude mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"   # Claude Code (this repository)
 codex mcp add semidx -- "$(command -v semidx-mcp)" --root "$PWD"    # Codex
 ```
 
-Claude Code keeps the entry for that repository only. Codex and Antigravity keep
-it for all projects, so use a different server name per repository there, or a
-project file: `.codex/config.toml` (trusted projects) or
-`.agents/mcp_config.json`.
+`agy mcp add` writes to `~/.gemini/config/mcp_config.json`, which applies to all
+projects. Antigravity starts local `stdio` servers in the active workspace
+directory, so omitting `--root` lets one global `semidx` entry index whichever
+workspace is open; passing `--root "$PWD"` to `agy mcp add` would pin every
+workspace to that single directory. When one workspace needs its own `--root`
+or language options such as `--kotlin-closed-root` or `--clojure-closed-root`,
+put that entry in `<workspace>/.agents/mcp_config.json` (loaded once the
+workspace is trusted). Claude Code keeps its entry for that repository only.
+Codex keeps its entry for all projects, so use a different server name per
+repository there, or `.codex/config.toml` in a trusted project.
 
-For clients that read an `mcpServers` map, such as a project `.mcp.json` or
-Cursor's `.cursor/mcp.json`, use the installed `semidx-mcp` or, from a source build, the stable launcher:
+For clients that read an `mcpServers` map, such as a project `.mcp.json`,
+Antigravity's `.agents/mcp_config.json`, or Cursor's `.cursor/mcp.json`, use
+the installed `semidx-mcp` binary or the stable launcher:
 
 ```json
 {
   "mcpServers": {
     "semidx": {
       "type": "stdio",
-      "command": "/path/to/semidx/scripts/semidx-mcp.sh",
+      "command": "/opt/homebrew/bin/semidx-mcp",
       "args": ["--root", "/path/to/repository"]
     }
   }
@@ -234,8 +244,10 @@ Cursor's `.cursor/mcp.json`, use the installed `semidx-mcp` or, from a source bu
 ```
 
 Use absolute paths for committed or shared project configuration: a client may
-start the server from any working directory. Other clients have their own
-configuration format; the command and arguments are the same.
+start the server from any working directory. On a platform without a prebuilt
+release, point `command` at `/path/to/semidx/zig-out/bin/semidx-mcp` after
+`zig build`. Other clients have their own configuration format; the command and
+arguments are the same.
 
 `--root` names a local working copy on this machine: the repository your agent
 works on, not the semidx checkout that built the binary. One binary serves any
@@ -243,12 +255,19 @@ number of repositories. Register it once per repository with a different
 `--root`, or run separate processes; each process indexes one root and shares
 nothing with the others.
 
-For local personal configuration, `scripts/semidx-mcp.sh` may be registered
-without `args`. In that mode it indexes `SEMIDX_ROOT` when that environment
-variable is set, otherwise the Git root of the process working directory. If
-neither exists, it exits with a usage error instead of indexing an arbitrary
-directory. Prefer explicit `--root` in project `.mcp.json` files because client
-working directories are not universal.
+`scripts/semidx-mcp.sh` runs the released `semidx-mcp` that Homebrew or npm
+installed by default (`--installed` remains accepted for compatibility): the
+one on `PATH`, or else the one in Homebrew's default prefixes, since a client
+started from the desktop may lack that prefix on `PATH`. It rejects
+`<checkout>/zig-out/bin` on `PATH` and exits 1 when no release is installed
+rather than falling back to the source build. Without `--root`, it indexes
+`SEMIDX_ROOT` when set, otherwise the Git root of the process working
+directory — useful in a global client config such as Antigravity's
+`~/.gemini/config/mcp_config.json`, where the client spawns the server in the
+active workspace — and exits 2 with a usage error if neither exists.
+`scripts/semidx-mcp.sh --dev` runs `<checkout>/zig-out/bin/semidx-mcp`, only
+when the target root resolves to that `semidx` checkout itself; pointing
+`--dev` at any other repository exits 2.
 
 ### Data Leaving The Server
 
@@ -278,7 +297,7 @@ Read this before registering semidx with a client that uses a hosted model.
 Call `semidx_sync` first, every session and after every edit: it is what makes
 every later call's `in_sync` trustworthy rather than assumed. Then discover
 progressively: learn where to look, then open a small map, then ask focused
-questions. Every step uses the default compact
+questions. Every step uses its default
 [detail level](#detail-levels-and-budgets) and response budget.
 
 `semidx_sync` and every call after it are dependent calls, not independent
@@ -367,15 +386,16 @@ defaults, and maxima the server validates.
 
 | Tool | Arguments (defaults) | Returns |
 | --- | --- | --- |
-| `semidx_health` | `detail` (`compact` or `full`) | Product version, root, snapshot revision, refresh recovery state (`recovery`: rebuild count, a rebuilt index awaiting publication, a rebuild still needed), unit counts by analysis state and language, entity and assertion counts, per-language parser availability and declared coverage, diagnostic counts, the last scan outcome, whether evidence text is enabled, and `updates` (see [Updates](#updates)). `full` adds `closed_roots`: for `kotlin` and `clojure`, whether the opt-in is `enabled` and each configured root of the published snapshot as `closed` or `open`. An open root carries a `reason` (`root_unavailable`, `unit_budget`, `scan_diagnostic`, `omitted_directory`, `java_input`, `pending_or_stale_unit` or `unclosed_unit`, first applicable in that order) and, when one is known, the byte-least root-relative `reason_path` behind it. A change on disk shows only after `semidx_sync` publishes it. |
+| `semidx_health` | `detail` (`compact` or `full`) | Product version, root, snapshot revision, refresh recovery state (`recovery`: rebuild count, a rebuilt index awaiting publication, a rebuild still needed), unit counts by analysis state and language, entity and assertion counts, per-language parser availability and declared coverage, diagnostic counts, the last scan outcome, whether evidence text is enabled, and `updates` (see [Updates](#updates)). `full` adds `preflight_scans`, `call_path` (`enabled`, `candidate_budget`), `test_code` (the rule behind `tests` of `semidx_references`, and the units under each `--test-path`), and `closed_roots`: for `kotlin` and `clojure`, whether the opt-in is `enabled` and each configured root of the published snapshot as `closed` or `open`. An open root carries a `reason` (`root_unavailable`, `unit_budget`, `scan_diagnostic`, `omitted_directory`, `java_input`, `pending_or_stale_unit` or `unclosed_unit`, first applicable in that order) and, when one is known, the byte-least root-relative `reason_path` behind it. A change on disk shows only after `semidx_sync` publishes it. |
 | `semidx_outline` | `path_prefix` (a directory; omitted for the root), `language`, `limit` (100, max 1000 entries), `max_response_bytes`, `cursor` | The directories and files directly under `path_prefix`, sorted by name, with counts and no definitions. See [Outline](#outline). |
 | `semidx_repo_map` | `path_prefix`, `language`, `limit` (100, max 1000 files), `definitions_per_file` (50, max 500), `detail` (`compact`), `max_response_bytes`, `cursor` | Units sorted by path, each with its analysis state, diagnostic counts, and top-level definitions (definitions with an empty container path), plus the number of nested definitions. `path_prefix` is a plain string prefix of unit paths. `compact` gives each unit's `id`, `path`, `language`, and `analysis`, and each definition's `id`, `role`, `name`, `freshness`, and `range` lines; `full` gives the unit's revisions and entity id and each definition as an entity with its `evidence`. |
 | `semidx_find_definitions` | `name`, `path`, `language`, `role`, `freshness` (`current`), `resolution` (`any`), `limit` (50, max 500), `max_response_bytes`, `cursor` | Definitions matching every given filter, each with its existence claim's resolution, producer, and freshness. `snapshot.token` binds the returned ids to this snapshot and process for `semidx_call_path`. |
-| `semidx_references` | `entity_id`, or `name` with optional `path`/`language`; `direction` (`incoming`), `freshness` (`current`), `resolution` (`any`), `limit` (100, max 1000), `mention_limit` (50, max 500), `detail` (`compact`), `max_response_bytes`, `cursor` | The target definitions (at most 50, on every page), the `REFERENCES`/`CALLS` relationships into them (`incoming`) or out of them (`outgoing`), and `unresolved_mentions` (see below). A call is one occurrence and is listed once. `compact` renders each target once, with its existence claim, and names a relationship end that is a target by `id` alone; `full` renders both ends of every relationship. |
+| `semidx_references` | `entity_id`, or `name` with optional `path`/`language`; `direction` (`incoming`), `freshness` (`current`), `resolution` (`any`), `limit` (100, max 1000), `mention_limit` (50, max 500), `detail` (`lines`), `tests` (`count`), `max_response_bytes`, `cursor` | The target definitions (at most 50, on every page), the `REFERENCES`/`CALLS` relationships into them (`incoming`) or out of them (`outgoing`), and `unresolved_mentions` (see below). A call is one occurrence and is listed once. `lines` renders one string per place, and answers a name that several files define with its candidates; `tests` says what becomes of claims from test code (see [Lines And Tests](#lines-and-tests)). `compact` renders each target once, with its existence claim, and names a relationship end that is a target by `id` alone; `full` renders both ends of every relationship. |
 | `semidx_context` | `entity_id`, `name` (with optional `path`/`language`), or `path` alone for a source unit; `freshness` (`current`), `direction` (`both`), `depth` (1, max 3), `relationship_limit` (50, max 500, per direction), `diagnostic_limit` (50, max 500), `detail` (`compact`), `max_response_bytes` | Up to 10 focus entities, each with its unit's analysis state, incoming and outgoing relationships of every kind (only those `direction` includes), the unit's diagnostics, and the entity's last identity event. `compact` names the focus end of each relationship by `id` alone and renders the other end, resolutions, producers, evidence, and diagnostics without their full fields; `full` renders them all. `depth` 2 or 3 adds a [traversal](#traversal). |
 | `semidx_sync` | none | Idempotent scan/compare/publish ([ADR 014](../adr/014_distinguish_snapshot_analysis_from_working_copy_sync.md) D3): scans the root, compares its source-state identity with the published snapshot's, and either leaves the snapshot untouched (`changed: false`) or reconciles and publishes once (`changed: true`). Same result shape as `semidx_refresh`. |
 | `semidx_refresh` | none | A compatibility alias for `semidx_sync` over the same operation, keeping its historical field names: `previous_revision`, `entity_ids_preserved` (false when this call published an index rebuilt after a failure), the scan outcome (unchanged, changed, renamed, added, removed, analyzed, ambiguous renames, invalidated), unit counts, and diagnostic counts — plus `changed`, `snapshot.source_state_id`, and `working_copy` (see below). |
 | `semidx_call_path` | `from_entity_id`, `to_entity_id`, `snapshot_token` (all required); `max_hops` (omitted: no hop bound); `max_response_bytes` | One shortest chain of current fact `CALLS` from the first definition to the second, with every hop's call site and producer, or a scoped negative, a work-limit stop, or a proof too large for the response budget. See [Call Paths](#call-paths). |
+| `semidx_impact` (experimental) | `target` (required `{path, name, line?}`), `from` (optional `{path, name, line?}`), `max_hops`, `limit` (50, max 500), `mention_limit` (50, max 500), `max_response_bytes` | Single-request bounded impact answer over one preflight-checked snapshot without a separate `semidx_find_definitions` or `snapshot.token` round-trip. Returns locator lookup outcomes, bounded incoming current facts (`CALLS` before `REFERENCES`), `candidate_unresolved_mentions`, and, when both locators resolve, the internal shortest-path proof or negative witness. See [Focused Impact](#focused-impact). |
 | `semidx_rank_context` (experimental, only when `--enable-jev-ranking` consent is complete) | `query`; `entity_id`, `name` (with optional `path`/`language`), or `path`; `freshness` (`current`), `direction` (`both`), `depth` (1, max 3), `relationship_limit` (50, max 500), `candidate_limit` (20, max 32), `max_response_bytes` | The same focus and candidate selection as `semidx_context`, plus a `ranking` block: `kind: "approximate_projection"`, `status` (`"ranked"` or `"unavailable"`), provider/model/destination/category provenance, and a `ranking.probability`/`ranking.original_position` per candidate. Every selected candidate is always present; only order and the `ranking` block ever depend on the provider. Absent from `tools/list` and rejected as an unknown tool when ranking is not enabled. See [ADR 013](../adr/013_optional_jev_ranking_projection.md) and [Plan 015](../plans/015_optional_jev_ranking_projection.md). |
 
 `freshness` is `current`, `stale`, or `any`. `resolution` is `any`, `fact`,
@@ -405,10 +425,10 @@ over the same files with different `--kotlin-closed-root` lists or
 `--clojure-closed-root` values report the same `source_state_id` and can publish
 different Kotlin or Clojure facts. `semidx_outline`,
 `semidx_repo_map`, `semidx_find_definitions`, `semidx_references`,
-`semidx_context`, and `semidx_rank_context` run this comparison as a
+`semidx_context`, `semidx_call_path`, `semidx_impact`, and `semidx_rank_context` run this comparison as a
 fail-closed preflight (ADR 014 D4) immediately before answering: a match
 (`status: "in_sync"`) is the only way to reach a successful result from one of
-them, so `working_copy.status` in a successful result from these six is
+them, so `working_copy.status` in a successful result from these tools is
 always `"in_sync"`; a mismatch or scan failure returns a tool error naming
 `semidx_sync` as the next step instead (see [Errors](#errors)) and renders no
 graph data. `semidx_health` runs the same comparison but never fails closed:
@@ -418,7 +438,7 @@ diagnose a mismatch rather than being blocked by one. `semidx_sync` and
 `semidx_refresh` report the post-operation state, always `"in_sync"`, since a
 completed sync is itself the comparison.
 
-The product version (`0.2.0`) is reported by `--version`, in
+The product version (`0.3.0`) is reported by `--version`, in
 `serverInfo.version`, and as `product_version` in `semidx_health`. It versions
 the binary and its behavior; it is not a semantic contract version.
 
@@ -482,7 +502,7 @@ graph values behind both levels are the same.
   `freshness`, `evidence`): it carries no `existence`, `extension`, or entity
   revisions. For a definition's existence claim, producer, and resolution, use
   `semidx_find_definitions` or `semidx_context`.
-- **`compact`** (the default) renders a subset of the same fields under the
+- **`compact`** (the default, except in `semidx_references`) renders a subset of the same fields under the
   same names and JSON types, with one exception: a definition listed by
   `semidx_repo_map` carries `range` directly instead of `evidence`, because
   its unit is the file it is listed under. Under `--allow-evidence-text` its
@@ -517,7 +537,7 @@ resolution or producer. The evidence-text opt-in applies at both levels.
 | `semidx_outline` | `limit`, `max_response_bytes` |
 | `semidx_repo_map` | `detail`, `limit`, `definitions_per_file`, `max_response_bytes` |
 | `semidx_find_definitions` | `limit`, `max_response_bytes` |
-| `semidx_references` | `detail`, `limit`, `mention_limit`, `target_limit` (50), `max_response_bytes` |
+| `semidx_references` | `detail`, `tests`, `limit`, `mention_limit`, `target_limit` (50), `max_response_bytes` |
 | `semidx_context` | `detail`, `direction`, `depth`, `relationship_limit`, `diagnostic_limit`, `focus_limit` (10), `max_response_bytes` |
 
 Budgets select whole items before rendering. A result is never cut in the
@@ -529,6 +549,52 @@ This section and the five below own the preview terms *outline*, *response
 budget*, *narrowing hint*, *cursor*, and *traversal*. They are MCP output
 mechanics: none of them changes what the graph records or what a query
 selects.
+
+### Lines And Tests
+
+`semidx_references` answers with `detail: "lines"` unless asked otherwise
+([ADR 035](../adr/035_answer_references_in_lines_and_count_tests_apart.md)).
+Every item of its lists is one string:
+
+| List | Line |
+| --- | --- |
+| `targets`, `candidates` | `path:first-last name (role, id 12)` |
+| `relationships`, incoming | `path:line caller` |
+| `relationships`, outgoing | `path:line -> callee callee-path:line` |
+| `unresolved_mentions` | `path:line writer -> name [1: reason]`, then `[1]` for the same reason |
+| `unanalyzed_calls`, incoming | `path:line` |
+| `unanalyzed_calls`, outgoing | `path:line -> name` |
+
+`line_format` names the producer an unmarked line speaks for: such a line is a
+current `CALLS` fact. What differs stands in brackets: `references`,
+`unresolved target_entity`, `approximate 0.8`, `stale`, `by <producer>`, and
+`to id 12` when the answer is about several definitions of one file. A caller
+outside any definition is `(top level)`. Source text is not rendered in lines,
+also with `--allow-evidence-text`.
+
+A name that several files define is answered with `ambiguous_name: true` and
+`candidates`, code before tests, and with no relationship list. Repeat the call
+with the `path` or `entity_id` of the one you mean. `compact` and `full` answer
+for all of them at once.
+
+`tests` works at every `detail`:
+
+- `count` (the default) leaves claims made from test code out and reports how
+  many as `relationships_omitted_in_tests`,
+  `unresolved_mentions_omitted_in_tests`, and
+  `unanalyzed_calls_omitted_in_tests`; the totals do not include them. An
+  unanalyzed call is told to be test code by its file alone. Claims
+  about a definition that is itself test code are listed;
+- `include` lists them with the rest;
+- `only` lists nothing else.
+
+Test code is what a frontend records with the role `test`, what lies under a
+directory `test`, `tests`, `Tests`, or `__tests__` or a source set such as
+`src/commonTest`, what has a test's file name (`*_test.exs`, `test_*.py`,
+`*.spec.ts`, `*Test.java`, and so on), and what `--test-path` names. It is a
+convention of this server, not a graph claim. `semidx_health` with
+`detail: "full"` lists it as `test_code`; a configured place with 0 units is
+most likely a typo.
 
 ### Outline
 
@@ -639,6 +705,40 @@ are never counted in `relationships_total`.
 An empty section is a result. A definition nothing names returns
 `unresolved_mentions: []` with a total of 0, which says the graph holds no such
 claim — not that the server does not support the question.
+
+### What An Answer Costs
+
+An answer about callers in lines has a fixed part of about 1,200 characters and
+one short line per place. Compared with a text search for `name(` on 400 methods
+of Dubbo, it is longer for a name that one to five files define and shorter for a
+name that more files define. The count includes everything the tool returns, with
+`limit` and `mention_limit` raised to 500 so that nothing is cut; the text search
+includes definitions, comments, and tests
+([report 044](../reports/044_text_volume_of_caller_answers.md)). It measures the
+volume of text and says nothing about the quality of an agent's work.
+
+### Unanalyzed Calls
+
+Every frontend covers part of its language. `unanalyzed_calls` lists the lines
+where a call by the definition's name, in its language, stands in code the
+frontend recorded nothing about: a constructor, a field initializer, a nested
+class, a test block, or a file that does not parse. Read those lines: who calls
+what there is not known, and the server says no more than that a call is there
+([ADR 037](../adr/037_tell_where_calls_were_not_analyzed.md)).
+
+With `direction=outgoing` the list holds the unanalyzed calls inside the
+definition, each with the name it calls. `mention_limit` cuts the list, and
+`unanalyzed_calls_total` and `unanalyzed_calls_truncated` say so. A
+`resolution` filter does not hide them. `compact` and `full` return objects with
+`path`, `line`, and `name`.
+
+`semidx_impact` returns the same list for its target. A `semidx_call_path` with
+`no_path` adds `unanalyzed_calls_to_target_name` when there are any, and proposes
+`inspect_callers`.
+
+Only calls and object creation are listed. A function passed as a value, a
+method reference, an annotation, or a name in a string is not: search the text
+before you remove something.
 
 ### Cursors
 
@@ -805,6 +905,60 @@ question with a hop bound only when the two hop counts together fit that bound:
 two segments of two hops each are a four-hop route, so after a work-limit stop
 under `max_hops: 2` the bounded question stays undetermined. Claiming a
 shortest path needs a `found` result for the original pair.
+
+## Focused Impact
+
+`semidx_impact` (experimental, offered whenever call-path search is enabled)
+composes path-qualified endpoint lookup, incoming current facts, unresolved
+candidate mentions, and the existing call-path search into **one**
+preflight-checked request over the published snapshot, with no caller-supplied
+`snapshot.token` or second scan:
+
+```json
+{"target":{"path":"src/example.ts","name":"changed"},"from":{"path":"src/main.ts","name":"entry"}}
+```
+
+**Locators.** Each locator takes an exact, normalized root-relative `path`
+(rejecting absolute paths, backslashes, `.` / `..` segments, empty segments,
+and trailing slashes as invalid input), an exact definition `name`, and an
+optional 1-based `line` inside the declaration range to disambiguate same-name
+definitions in one unit. Outcomes are:
+
+- `resolved`: the unique live, current definition in a current unit, rendered
+  with compact entity metadata;
+- `not_found`: with `reason` `unit_not_indexed` or `no_matching_definition`;
+- `ambiguous`: bounded `candidates` (up to 20, ordered by location) with
+  `candidates_total` and `candidates_truncated`;
+- `unavailable`: the unit exists but its analysis is not `current`, with
+  `unit_analysis` and bounded `diagnostics` (up to 5).
+
+**Incoming facts and candidates.** For a resolved `target`, `incoming_facts`
+returns bounded incoming current `fact` assertions (`limit` 50, max 500),
+placing direct `CALLS` ahead of `REFERENCES`, reporting `incoming_calls_total`,
+`incoming_references_total`, `incoming_facts_total`, and
+`incoming_facts_truncated`. Repeated entity metadata is deduplicated to
+`{"id": …}` while keeping distinct call sites. `candidate_unresolved_mentions`
+(`mention_limit` 50, max 500) lists same-language current `unresolved` claims
+matching `target.name` byte for byte (`CALLS` before `REFERENCES`), each marked
+`candidate: true` with its explanation; candidates never establish an edge
+([ADR 003](../adr/003_reject_name_match_assertions.md)).
+
+**Call path.** When `from` is present and both locators resolve to distinct
+definitions, `call_path` runs the same BFS rules and candidate budget as
+`semidx_call_path` (reported in `semidx_health` `detail: "full"` under
+`call_path` alongside `preflight_scans`). A fitting proof is emitted whole
+before supplementary lists are filled; otherwise `response_limit_reached`
+reports `required_path_bytes`. On `no_path`, `unresolved_example` prefers a
+reached unresolved call whose designator name equals `target.name` within the
+same budget, reporting `unresolved_example_matched_target_name`.
+
+`budget_exhausted`, `omitted_by_budget`, and `narrowing_hints` report section
+truncation, including `locator.truncated: true` when an oversized locator echo
+is bounded (at most 256 bytes per field, or less when remaining
+`max_response_bytes` is smaller) and `omitted_by_budget.unresolved_example` when
+`unresolved_example_omitted: true`. Like `semidx_call_path`, `semidx_impact`
+never emits `source_text`, even when the server is started with
+`--allow-evidence-text`.
 
 ## Source Text
 
