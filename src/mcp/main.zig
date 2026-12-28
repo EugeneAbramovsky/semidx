@@ -54,7 +54,7 @@ const usage =
 ;
 
 pub fn main(init: std.process.Init) !void {
-    const gpa = init.gpa;
+    const gpa = mcp.server_allocator.choose(init.gpa);
     const io = init.io;
 
     var stderr_buffer: [4096]u8 = undefined;

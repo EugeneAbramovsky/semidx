@@ -349,3 +349,55 @@ Stage 3 interpretation:
   reproduced `server_rss_cap_exceeded` outcome itself is the Rule 2 trigger.
 - Disposable `dubbo` working tree verified clean after all runs. No hosted
   agent sessions or real-client probes were executed (`blocked`).
+
+## Follow-Up: Where The Memory Went
+
+Status: **cause found and corrected; memory lanes to be repeated on the
+corrected server as a separate data set** (2026-12-27, backlog item 11).
+
+The Stage 2 and Stage 3 records above stand. An independent check recomputed
+the 12 card timings and peaks from the raw records and they agree. It adds what
+the resident size alone could not show.
+
+**The growth is bounded on `dubbo`.** At the end of each `dubbo-edit` cycle
+the resident size rises by about 103 MiB for the first 15 edit+restore pairs
+and then stays at about 1,733 MiB. The `~75 MiB` per pair given in Stage 2 is
+the average over both phases.
+
+**Live data does not grow.** The measured `f99ce8b` server ran on private
+copies of the corpora while `footprint` and `vmmap -summary` read its memory:
+
+| Corpus | Changed syncs | Live allocations | Process footprint | Freed blocks still mapped (`Malloc Large (empty)`) |
+| --- | ---: | --- | --- | --- |
+| `dubbo` | `450` (fresh names) | `197.6` → `198.7 MB` | `217 MB` → `1.4 GB`, peak `1.7 GB` | `17 MB` → `1.2 GB` |
+| `hadoop` | `10` (edit+restore) | `1.0` → `1.0 GB` | `1.1` → `3.9 GB` | `106 MB` → `1.9 GB` resident + `1.0 GB` swapped |
+
+So this is neither a leak nor retained history. Each changed sync builds a new
+snapshot from arrays of many megabytes and frees the previous one; the C
+allocator of macOS keeps the freed blocks mapped and charges them to the
+process. Whether the growth on `hadoop` is bounded was not measured.
+
+**Variants, one mechanism at a time** (`dubbo`, 20 edit+restore pairs, same
+build):
+
+| Variant | Footprint after the run | Peak | Changed sync, median |
+| --- | ---: | ---: | ---: |
+| C allocator (as before) | `1,725 MB` | `1,777 MB` | `128 ms` |
+| `malloc_zone_pressure_relief` after each sync | `1,726 MB` | `1,778 MB` | `128 ms` |
+| Blocks from 128 KiB mapped directly, smaller ones as before | `193 MB` | `279 MB` | `136 ms` |
+| `std.heap.smp_allocator` | `226 MB` | `312 MB` | `136 ms` |
+
+On `hadoop` (10 pairs, both run at the same time) the last two stayed at
+`970 MB` and `1,056 MB`. The server now uses `std.heap.smp_allocator` on macOS
+([`server_allocator.zig`](../../src/mcp/server_allocator.zig)): it needs no
+allocator code of our own, for about 30 MB more on `dubbo`. Other platforms
+keep the C allocator, since nothing was measured there.
+
+**Corrections to the record above**
+
+- A first probe with the driver of `4751f2b` ran at 13:19 and was cut off at
+  `camel`; the Stage 2 table shows the second probe. `camel` was therefore
+  probed twice, not once as planned. In the first probe the host was short of
+  memory; in the second the server held `684` to `777 MiB` until the `180 s`
+  limit.
+- The sanitized `runs.jsonl` that the plan asks for is not committed yet.
