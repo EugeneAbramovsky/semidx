@@ -139,18 +139,37 @@ Look elsewhere if:
 Copy this into the `AGENTS.md` or `CLAUDE.md` of your project:
 
 ```markdown
-## Finding out how code is connected
+## Using semidx
 
-- Who calls a function, what a change may reach, where a name is defined: ask
-  semidx before searching the text. For strings, comments, settings, and
-  languages `semidx_health` does not list, search the text.
-- Call `semidx_sync` first in every session and after every edit.
-- Give the name and the path of the file that defines it:
-  `semidx_references {"name": "route", "path": "src/Router.java"}`.
-- Answers give places, not source. Read the lines they name.
-- `relationships` are proven. `unresolved_mentions` and `unanalyzed_calls` are
-  lines to read, not callers. Before you remove or rename something, read them
-  and search the text too.
+Use semidx to learn how code is connected:
+
+- who calls or uses something: `semidx_references`
+- what a change may break: `semidx_impact`
+- whether one function leads to another: `semidx_call_path`
+- where a name is defined: `semidx_find_definitions`
+
+Use text search for strings, comments, settings, and languages
+`semidx_health` does not list. It is also enough for a distinctive name that
+is probably defined only once.
+
+### Workflow
+
+- Call `semidx_sync` before the first query and after every edit.
+- Pass `name` and `path`. If you do not know the path, pass the name alone:
+  when several files define it, you get candidates to choose from.
+- Answers give `path:line`, not code. Read the lines you need.
+- Calls from tests are counted, not listed. Pass `tests: "include"` to
+  `semidx_references` before you refactor.
+
+### Reading an answer about callers
+
+- `relationships`: proven calls and references.
+- `unresolved_mentions`: the name is used here, but its target is not known.
+- `unanalyzed_calls`: a call by this name in code semidx does not analyze,
+  such as a constructor or a field initializer. Open the line.
+
+An empty `relationships` does not mean "unused". Before you remove or rename
+anything, check the other two lists and search the text.
 ```
 
 ## Updating
