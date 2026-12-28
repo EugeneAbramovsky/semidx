@@ -8,7 +8,8 @@ Cursor, and any other agent that runs local MCP servers. It reads your repositor
 into a semantic code graph and answers one question well: can this function reach
 that one, and through which calls?
 
-[Quick start](#quick-start) · [Languages](#languages) ·
+[Quick start](#quick-start) · [When it pays off](#when-it-pays-off) ·
+[Tell your agent](#tell-your-agent) · [Languages](#languages) ·
 [Limits](#know-the-limits) · [MCP reference](docs/mcp/local_preview.md)
 
 ## See The Difference
@@ -79,6 +80,9 @@ own:
 > Use semidx to trace the calls from `handleInvoice` to `parseCurrency`, and
 > show the file and line of each step.
 
+An agent does not always think of a new tool by itself. A
+[few lines in its instructions](#tell-your-agent) help.
+
 Prefer npm? `npm install -g semidx` (Node.js 18 or later) installs the same
 binary. Archives with checksums are on the
 [releases page](https://github.com/EugeneAbramovsky/semidx/releases). On Intel
@@ -89,7 +93,8 @@ Macs and Windows, [build from source](#build-from-source).
 - **Every step has an address.** You get the file and line of each call, so you
   can check the answer instead of trusting it.
 - **"I don't know" is an answer.** Proven calls and unresolved ones are never
-  mixed. A matching name is not treated as a call.
+  mixed. A matching name is not treated as a call, and a call in code semidx did
+  not analyze is listed with its line instead of being left out.
 - **No answers from old code.** If files changed since the last sync, semidx
   refuses to answer until the graph is updated.
 - **Your code stays local.** The server needs no account, API key, or
@@ -99,6 +104,54 @@ Macs and Windows, [build from source](#build-from-source).
 - **Small and quick to start.** One native binary: a 2.7 MB download, 17 MB on
   disk, nothing else to install. Dubbo's 4,050 Java files were ready in about
   five seconds on an Apple M4.
+
+## When It Pays Off
+
+Ask who calls a method, and a text search returns every line with that name. How
+much your agent has to read depends on how many files define it. Median length of
+the answer in characters, for methods of Dubbo:
+
+| Files that define the name | Share of methods | Text search | semidx |
+| --- | ---: | ---: | ---: |
+| 1 | 28% | **386** | 1,436 |
+| 2 to 5 | 31% | **1,362** | 1,759 |
+| 6 to 20 | 24% | 8,646 | **4,177** |
+| more than 20 | 17% | 56,058 | **21,860** |
+
+So: for a name that exists once, search the text. For `get`, `run`, `route`, or
+`build`, ask semidx. The table counts text, not mistakes: it does not show that an
+agent answers better.
+[How it was measured](docs/mcp/local_preview.md#what-an-answer-costs)
+
+Look elsewhere if:
+
+- your code is in a language [not listed below](#languages). Go, Rust, C#, C++,
+  and plain JavaScript are not read at all;
+- the names in your project are mostly unique, or it fits into a few files. Text
+  search is enough;
+- most calls are decided at run time, by reflection, dependency injection, or
+  callbacks. You would get many unresolved calls and few paths;
+- the repository has more than 20,000 source files. semidx indexes the first
+  20,000 and reports the rest as left out.
+
+## Tell Your Agent
+
+Copy this into the `AGENTS.md` or `CLAUDE.md` of your project:
+
+```markdown
+## Finding out how code is connected
+
+- Who calls a function, what a change may reach, where a name is defined: ask
+  semidx before searching the text. For strings, comments, settings, and
+  languages `semidx_health` does not list, search the text.
+- Call `semidx_sync` first in every session and after every edit.
+- Give the name and the path of the file that defines it:
+  `semidx_references {"name": "route", "path": "src/Router.java"}`.
+- Answers give places, not source. Read the lines they name.
+- `relationships` are proven. `unresolved_mentions` and `unanalyzed_calls` are
+  lines to read, not callers. Before you remove or rename something, read them
+  and search the text too.
+```
 
 ## Updating
 
@@ -117,11 +170,13 @@ its own path, so the running server cannot see the change.
 ## Languages
 
 Eight languages are built in. The
-[score](docs/spec/capability_matrix.md#call-coverage-scores) sums up how much of
-a language's calls semidx can follow. Each language name links to its exact scope
-and limits.
+[score](docs/spec/capability_matrix.md#call-coverage-scores) is not a share of
+calls: it adds up to two points for each of five abilities, which are finding
+definitions, following calls within a file, following them across files, choosing
+among functions of one name, and knowing the project layout. Each language name
+links to its exact scope and limits.
 
-| Language | Call coverage /10 | What works |
+| Language | Abilities, points of 10 | What works |
 | --- | --- | --- |
 | [Java](docs/spec/capability_matrix.md#java) | **8/10** | Selected static and typed-receiver calls within Java source-root visibility |
 | [Kotlin](docs/spec/capability_matrix.md#kotlin) | **4/10** default, **7/10** opt-in | Selected same-type calls and, with `--kotlin-closed-root`, selected zero-argument top-level and typed-parameter calls |
@@ -141,7 +196,10 @@ and limits.
 - **It is not a search engine.** semidx looks definitions up by exact name. Keep
   your text search for everything else.
 - **The graph lives in memory.** It is rebuilt at every start, and files are not
-  watched.
+  watched. On an Apple M4, Dubbo's 4,050 files take 5 seconds and 330 MB, and
+  Hadoop's 12,900 files take about 48 seconds and 1.5 GB.
+- **It stops at 20,000 source files.** What does not fit is reported, not indexed.
+  `--exclude <dir>` leaves out generated copies; `.gitignore` is not read.
 - **The interface is young.** Tool names and result fields may change between
   releases.
 
@@ -238,7 +296,15 @@ and verification scenario families live in [CONFORMANCE.md](CONFORMANCE.md).
 
 ## For Agents
 
-If you are an AI agent reading this repository, start with:
+**You were given semidx as a tool.** The server's own instructions tell you when to
+call it, and [Tell your agent](#tell-your-agent) has the short form. What an answer
+about callers costs: about 1,400 characters for a name one file defines, 4,000 for
+a name six to twenty files define, and at most 32,000 unless you raise
+`max_response_bytes`. A name alone, defined in several
+files, returns the candidates: repeat the call with a path. Do not infer that
+nothing calls a function because `relationships` is empty.
+
+**You are working on semidx itself.** Start with:
 
 - [RULES.md](RULES.md) for repository instructions and source-of-truth routing;
 - [MEMORY.md](MEMORY.md) for current implementation reality, known gaps, and
@@ -249,8 +315,8 @@ If you are an AI agent reading this repository, start with:
 - [docs/design/001_project_roadmap.md](docs/design/001_project_roadmap.md) for
   current direction.
 
-Do not infer unsupported semantic relationships from names, grep hits, or
-unresolved designators. semidx's useful difference is not that it knows
+Either way, do not infer relationships from names, grep hits, or unresolved
+designators. semidx's useful difference is not that it knows
 everything; it is that it says how each answer was produced and how far that
 answer was resolved.
 

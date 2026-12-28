@@ -706,6 +706,17 @@ An empty section is a result. A definition nothing names returns
 `unresolved_mentions: []` with a total of 0, which says the graph holds no such
 claim — not that the server does not support the question.
 
+### What An Answer Costs
+
+An answer about callers in lines has a fixed part of about 1,200 characters and
+one short line per place. Compared with a text search for `name(` on 400 methods
+of Dubbo, it is longer for a name that one to five files define and shorter for a
+name that more files define. The count includes everything the tool returns, with
+`limit` and `mention_limit` raised to 500 so that nothing is cut; the text search
+includes definitions, comments, and tests
+([report 044](../reports/044_text_volume_of_caller_answers.md)). It measures the
+volume of text and says nothing about the quality of an agent's work.
+
 ### Unanalyzed Calls
 
 Every frontend covers part of its language. `unanalyzed_calls` lists the lines

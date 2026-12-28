@@ -75,8 +75,9 @@ to be sure before something is removed.
   and definitions left out: 7,474 lines. The lines the search found and the
   answer did not were comments, SQL, annotations, declarations, and one fixture
   that is broken on purpose.
-- Memory and start time of a release build do not change measurably: Dubbo
-  331 MB before and after, start 5.2 s and 5.1 s.
+- Cost in a release build, one start each before and after: Dubbo 331 MB both
+  times, 5.2 s and 5.1 s; Hadoop with 12,900 files 1,508 and 1,515 MB, 45.6 s and
+  47.7 s. A changed sync of Dubbo has a median of 157 ms before and 154 ms after.
 
 ## Constitutional Decision Test
 
