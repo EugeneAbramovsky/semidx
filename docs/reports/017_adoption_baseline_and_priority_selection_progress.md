@@ -352,8 +352,8 @@ Stage 3 interpretation:
 
 ## Follow-Up: Where The Memory Went
 
-Status: **cause found and corrected; memory lanes to be repeated on the
-corrected server as a separate data set** (2026-12-27, backlog item 11).
+Status: **cause found and corrected; both edit cards and the memory lane
+repeated on the corrected server, all complete** (2026-12-27, backlog item 11).
 
 The Stage 2 and Stage 3 records above stand. An independent check recomputed
 the 12 card timings and peaks from the raw records and they agree. It adds what
@@ -392,6 +392,28 @@ On `hadoop` (10 pairs, both run at the same time) the last two stayed at
 ([`server_allocator.zig`](../../src/mcp/server_allocator.zig)): it needs no
 allocator code of our own, for about 30 MB more on `dubbo`. Other platforms
 keep the C allocator, since nothing was measured there.
+
+**Repeat on the corrected server.** Server of `20f6a5c` (SHA-256
+`48b6a5e01ca89789726f45ba41f305df61c84f6214718f7d2aa8423caac5c6ca`), the same
+frozen driver, cards, edits and corpora; records in
+[`memory_fix_20f6a5c/`](017_adoption_baseline/memory_fix_20f6a5c/manifest.json).
+
+| Card | `n` | Censored | Seq `p50` (before) | Seq `p95` (before) | Peak server RSS (before) |
+| --- | ---: | --- | ---: | ---: | ---: |
+| `dubbo-edit` | `30` | `none` | `438 ms` (`420`) | `449 ms` (`457`) | `299.8 MiB` (`1,785.0`) |
+| `hadoop-edit` | `30` | `none` | `1,472 ms` (`1,416`, `n=3`) | `1,609 ms` (`1,430`, `n=3`) | `1,528.8 MiB` (cap hit at `4,107.7`) |
+
+| Run (`N = 1000`) | Cycles | Baseline | End median RSS | Peak server RSS | Growth beyond control |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `measured_churn_1` | `1,000 / 1,000` | `217.5 MiB` | `247.4 MiB` | `331.8 MiB` | `29.6 MiB` |
+| `measured_churn_2` | `1,000 / 1,000` | `217.5 MiB` | `247.4 MiB` | `327.6 MiB` | `29.6 MiB` |
+| `measured_control` | `1,000 / 1,000` | `217.6 MiB` | `217.9 MiB` | `236.5 MiB` | n/a |
+
+Both churn runs stay below the `128 MiB` threshold of Stage 3, so the
+allocation-study trigger is not met. The remaining 29.6 MiB came over 6,000
+changed syncs with fresh names; what it consists of was not examined. The result
+holds for `dubbo`, macOS and 1,000 cycles. The cards without edits were not
+repeated.
 
 **Corrections to the record above**
 

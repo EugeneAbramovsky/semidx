@@ -1,0 +1,430 @@
+{
+  "schema_version": "017-memory-summary-v1",
+  "corpus": "dubbo",
+  "server_binary_sha256": "48b6a5e01ca89789726f45ba41f305df61c84f6214718f7d2aa8423caac5c6ca",
+  "protocol_era": "2026-07-28",
+  "calibration_sha256": "9bc8241b725a727eadbca8cd592a679b58ce86e7355cfb50e8434e27b4343bb9",
+  "c_sec": 0.77506899591,
+  "o_sec": 5.9707239990000005,
+  "frozen_N": 1000,
+  "status": "completed",
+  "control_growth_bytes": 262144,
+  "churn_1_excess_growth_bytes": 31080448,
+  "churn_2_excess_growth_bytes": 31080448,
+  "churn_1_threshold_bytes": 134217728,
+  "churn_2_threshold_bytes": 134217728,
+  "allocation_study_triggered": false,
+  "fresh_comparison_state_matches_baseline": true,
+  "runs": [
+    {
+      "run_label": "measured_churn_1",
+      "kind": "churn",
+      "status": "completed",
+      "target_cycles": 1000,
+      "completed_cycles": 1000,
+      "all_states_restored": true,
+      "startup_and_baseline_ns": 5632242084,
+      "cleanup_ns": 33438041,
+      "total_wall_ns": 797074329459,
+      "max_cycle_ns": 858473375,
+      "max_health_ns": 121302333,
+      "baseline_rss_median_bytes": 228098048,
+      "end_rss_median_bytes": 259440640,
+      "peak_server_rss_bytes": 347914240,
+      "peak_driver_rss_bytes": 19890176,
+      "effective_server_rss_cap_bytes": 764968960,
+      "baseline_source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+      "rss_samples": 3160,
+      "rss_missing": 0,
+      "exit_code": 0,
+      "signal": null,
+      "killed": false,
+      "health_snapshots": [
+        {
+          "cycle": 0,
+          "duration_ns": 121302333,
+          "server_rss_bytes": 228098048,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 100,
+          "duration_ns": 106252917,
+          "server_rss_bytes": 241909760,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 200,
+          "duration_ns": 106654333,
+          "server_rss_bytes": 256098304,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 300,
+          "duration_ns": 106659084,
+          "server_rss_bytes": 245956608,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 400,
+          "duration_ns": 105789792,
+          "server_rss_bytes": 257196032,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 500,
+          "duration_ns": 105953500,
+          "server_rss_bytes": 253296640,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 600,
+          "duration_ns": 107058959,
+          "server_rss_bytes": 274333696,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 700,
+          "duration_ns": 105431333,
+          "server_rss_bytes": 268140544,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 800,
+          "duration_ns": 108502167,
+          "server_rss_bytes": 272646144,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 900,
+          "duration_ns": 105993334,
+          "server_rss_bytes": 273481728,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 1000,
+          "duration_ns": 107008625,
+          "server_rss_bytes": 274104320,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        }
+      ]
+    },
+    {
+      "run_label": "measured_churn_2",
+      "kind": "churn",
+      "status": "completed",
+      "target_cycles": 1000,
+      "completed_cycles": 1000,
+      "all_states_restored": true,
+      "startup_and_baseline_ns": 5627274833,
+      "cleanup_ns": 37870833,
+      "total_wall_ns": 804284631458,
+      "max_cycle_ns": 956996875,
+      "max_health_ns": 139761708,
+      "baseline_rss_median_bytes": 228098048,
+      "end_rss_median_bytes": 259440640,
+      "peak_server_rss_bytes": 343490560,
+      "peak_driver_rss_bytes": 2899968,
+      "effective_server_rss_cap_bytes": 764968960,
+      "baseline_source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+      "rss_samples": 3196,
+      "rss_missing": 0,
+      "exit_code": 0,
+      "signal": null,
+      "killed": false,
+      "health_snapshots": [
+        {
+          "cycle": 0,
+          "duration_ns": 122082209,
+          "server_rss_bytes": 228098048,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 100,
+          "duration_ns": 106901166,
+          "server_rss_bytes": 233832448,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 200,
+          "duration_ns": 108427084,
+          "server_rss_bytes": 247840768,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 300,
+          "duration_ns": 107367625,
+          "server_rss_bytes": 252248064,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 400,
+          "duration_ns": 139761708,
+          "server_rss_bytes": 247742464,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 500,
+          "duration_ns": 106235459,
+          "server_rss_bytes": 311001088,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 600,
+          "duration_ns": 107231958,
+          "server_rss_bytes": 262127616,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 700,
+          "duration_ns": 105587917,
+          "server_rss_bytes": 333135872,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 800,
+          "duration_ns": 107125084,
+          "server_rss_bytes": 271597568,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 900,
+          "duration_ns": 106950750,
+          "server_rss_bytes": 262897664,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 1000,
+          "duration_ns": 106865875,
+          "server_rss_bytes": 318160896,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245977,"current":{"fact":108814,"unresolved":137163,"approximate":0},"stale":0}}
+        }
+      ]
+    },
+    {
+      "run_label": "measured_control",
+      "kind": "control",
+      "status": "completed",
+      "target_cycles": 1000,
+      "completed_cycles": 1000,
+      "all_states_restored": true,
+      "startup_and_baseline_ns": 5705753042,
+      "cleanup_ns": 33210584,
+      "total_wall_ns": 628499809000,
+      "max_cycle_ns": 721314458,
+      "max_health_ns": 139752000,
+      "baseline_rss_median_bytes": 228179968,
+      "end_rss_median_bytes": 228442112,
+      "peak_server_rss_bytes": 247988224,
+      "peak_driver_rss_bytes": 2899968,
+      "effective_server_rss_cap_bytes": 765050880,
+      "baseline_source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+      "rss_samples": 2501,
+      "rss_missing": 0,
+      "exit_code": 0,
+      "signal": null,
+      "killed": false,
+      "health_snapshots": [
+        {
+          "cycle": 0,
+          "duration_ns": 139752000,
+          "server_rss_bytes": 228179968,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 100,
+          "duration_ns": 107809375,
+          "server_rss_bytes": 242139136,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 200,
+          "duration_ns": 107527375,
+          "server_rss_bytes": 246808576,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 300,
+          "duration_ns": 105229583,
+          "server_rss_bytes": 233914368,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 400,
+          "duration_ns": 106402833,
+          "server_rss_bytes": 247988224,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 500,
+          "duration_ns": 108317542,
+          "server_rss_bytes": 233488384,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 600,
+          "duration_ns": 108135834,
+          "server_rss_bytes": 245170176,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 700,
+          "duration_ns": 105208833,
+          "server_rss_bytes": 244432896,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 800,
+          "duration_ns": 104400750,
+          "server_rss_bytes": 242319360,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 900,
+          "duration_ns": 103922042,
+          "server_rss_bytes": 231194624,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        },
+        {
+          "cycle": 1000,
+          "duration_ns": 106146375,
+          "server_rss_bytes": 242319360,
+          "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+          "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+          "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+          "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+        }
+      ]
+    }
+  ],
+  "fresh_comparison": {
+    "run_label": "fresh_comparison",
+    "kind": "fresh_comparison",
+    "status": "completed",
+    "target_cycles": 0,
+    "completed_cycles": 0,
+    "all_states_restored": true,
+    "startup_and_baseline_ns": 5695778458,
+    "cleanup_ns": 16525750,
+    "total_wall_ns": 5836166917,
+    "max_cycle_ns": 0,
+    "max_health_ns": 123765333,
+    "baseline_rss_median_bytes": 228114432,
+    "end_rss_median_bytes": 228114432,
+    "peak_server_rss_bytes": 247660544,
+    "peak_driver_rss_bytes": 2916352,
+    "effective_server_rss_cap_bytes": 764985344,
+    "baseline_source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+    "rss_samples": 24,
+    "rss_missing": 0,
+    "exit_code": 0,
+    "signal": null,
+    "killed": false,
+    "health_snapshots": [
+      {
+        "cycle": 0,
+        "duration_ns": 123765333,
+        "server_rss_bytes": 228114432,
+        "source_state_id": "4cae99fa1acbe2cb79d132c0ce42b31a634ad8503d52659b2a9b2e06124e41eb",
+        "units": {"total":4050,"pending":0,"current":4050,"stale":0,"by_language":{"java":4050,"clojure":0,"zig":0,"python":0,"elixir":0,"kotlin":0,"swift":0,"typescript":0}},
+        "diagnostics": {"analysis_unavailable":0,"analysis_failed":0,"unsupported_construct":23266,"confirmed_absence":107},
+        "graph": {"entities":{"repository":1,"file":4050,"definition":29531,"stale":0},"assertions":{"recorded":245975,"current":{"fact":108812,"unresolved":137163,"approximate":0},"stale":0}}
+      }
+    ]
+  }
+}
